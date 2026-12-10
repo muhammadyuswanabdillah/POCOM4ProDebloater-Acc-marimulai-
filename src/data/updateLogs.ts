@@ -1,0 +1,439 @@
+export type UpdateCategory =
+  | 'WebUSB & Inti'
+  | 'Backup & File'
+  | 'Optimasi & Layar'
+  | 'Privasi & Iklan'
+  | 'Kontrol & Utilitas'
+  | 'UI & Keamanan';
+
+export interface UpdateLogItem {
+  id: string;
+  version: string;
+  batchTitle: string;
+  category: UpdateCategory;
+  title: string;
+  description: string;
+  highlights: string[];
+}
+
+export const UPDATE_CATEGORIES: Array<'Semua' | UpdateCategory> = [
+  'Semua',
+  'Kontrol & Utilitas',
+  'Optimasi & Layar',
+  'Backup & File',
+  'Privasi & Iklan',
+  'UI & Keamanan',
+  'WebUSB & Inti',
+];
+
+export const UPDATE_LOGS: UpdateLogItem[] = [
+  // === v1.9 ===
+  {
+    id: 'v1.9-live-logcat',
+    version: 'v1.9',
+    batchTitle: 'Diagnostik Lanjutan, Skenario & Mode Offline PWA',
+    category: 'Kontrol & Utilitas',
+    title: 'Live Logcat & Pelacak Crash / ANR Real-Time',
+    description:
+      'Memantau log sistem Android langsung via WebUSB dengan filter level Error/Fatal/Crash, pencarian paket, pembersihan buffer, serta ekspor log ke .TXT.',
+    highlights: [
+      'Deteksi otomatis indikasi FATAL EXCEPTION, ANR, dan proses force close',
+      'Mode Live Auto-Refresh setiap 2,5 detik atau pengambilan snapshot manual',
+    ],
+  },
+  {
+    id: 'v1.9-battery-diagnostics',
+    version: 'v1.9',
+    batchTitle: 'Diagnostik Lanjutan, Skenario & Mode Offline PWA',
+    category: 'Kontrol & Utilitas',
+    title: 'Audit Kesehatan Baterai, Siklus Pengisian & Top Drain Apps',
+    description:
+      'Membaca estimasi kapasitas baterai asli (mAh vs 5.000 mAh desain), siklus cas, arus mA/Watt, dan daftar aplikasi paling banyak mengonsumsi daya.',
+    highlights: [
+      'Pembacaan charge_counter, cycle_count, dan arus cas secara langsung',
+      'Aksi 1-klik Batasi Background untuk aplikasi yang paling boros baterai',
+    ],
+  },
+  {
+    id: 'v1.9-scenarios-appops',
+    version: 'v1.9',
+    batchTitle: 'Diagnostik Lanjutan, Skenario & Mode Offline PWA',
+    category: 'Optimasi & Layar',
+    title: 'Profil Skenario 1-Klik, Rollback Total & Audit AppOps Per Aplikasi',
+    description:
+      'Menambahkan paket profil Gaming Turnamen, Hemat Baterai Ekstrem, Harian Ringkas, Rollback Pabrik, serta pemeriksa langsung 13 izin AppOps per aplikasi.',
+    highlights: [
+      'Pemulihan 1-klik untuk mengembalikan layar, DPI, animasi, Doze & DNS ke default',
+      'Tambahan aturan AppOps untuk Wake Lock, Background, Clipboard, dan Overlay',
+    ],
+  },
+  {
+    id: 'v1.9-pwa-offline',
+    version: 'v1.9',
+    batchTitle: 'Diagnostik Lanjutan, Skenario & Mode Offline PWA',
+    category: 'UI & Keamanan',
+    title: 'Dukungan Aplikasi Offline (PWA Standalone Installable)',
+    description:
+      'POCO M4 Pro Debloater kini dapat dipasang sebagai aplikasi standalone di desktop maupun perangkat mobile serta tetap berfungsi saat offline.',
+    highlights: [
+      'Service Worker precache untuk seluruh aset UI dan ikon POCO Debloat',
+      'Tombol Pasang App terintegrasi di header beserta indikator mode offline',
+    ],
+  },
+
+  // === v1.8 ===
+  {
+    id: 'v1.8-app-lock-pin',
+    version: 'v1.8',
+    batchTitle: 'Keamanan & Perlindungan Aplikasi',
+    category: 'UI & Keamanan',
+    title: 'Kunci PIN Aplikasi & Auto-Lock Kriptografis (PBKDF2-SHA256)',
+    description:
+      'Melindungi akses WebUSB ADB, terminal shell, dan gudang cadangan lokal dengan layar kunci PIN yang di-hash PBKDF2-SHA256 dan penguncian otomatis saat browser diam.',
+    highlights: [
+      'Hash PIN menggunakan 120.000 iterasi PBKDF2-SHA256 dengan salt acak 16-byte',
+      'Jeda tunggu otomatis anti-brute-force serta opsi Auto-Lock 3, 5, atau 15 menit',
+    ],
+  },
+  {
+    id: 'v1.8-rsa-strict-guard',
+    version: 'v1.8',
+    batchTitle: 'Keamanan & Perlindungan Aplikasi',
+    category: 'UI & Keamanan',
+    title: 'Manajemen Kunci RSA WebUSB & Mode Ketat Terminal ADB',
+    description:
+      'Menampilkan sidik jari SHA-256 kunci RSA WebUSB serta fitur putar/reset kunci dan pemblokir perintah destruktif di Terminal ADB Shell.',
+    highlights: [
+      'Putar atau hapus kunci RSA WebUSB agar sesi komputer bersama mudah dicabut',
+      'Mode Ketat memblokir perintah berisiko seperti dd, mkfs, wipe, reboot EDL, dan su',
+    ],
+  },
+  {
+    id: 'v1.8-input-sanitization',
+    version: 'v1.8',
+    batchTitle: 'Keamanan & Perlindungan Aplikasi',
+    category: 'UI & Keamanan',
+    title: 'Validasi Ketat Skrip, Impor JSON, CSV & Pembersihan Darurat',
+    description:
+      'Memperketat validasi Package ID, path APK, DNS hostname, netralisasi formula CSV, sanitasi impor profil JSON, serta tombol hapus seluruh data lokal darurat.',
+    highlights: [
+      'Menyaring skema profil JSON dan mencegah injeksi perintah pada skrip .bat / .sh',
+      'Tombol pembersihan darurat untuk menghapus cadangan IndexedDB, kunci RSA, dan log lokal',
+    ],
+  },
+
+  // === v1.7 ===
+  {
+    id: 'v1.7-ram-audit',
+    version: 'v1.7',
+    batchTitle: 'Audit Proses, Kontrol HP & DNS Lanjutan',
+    category: 'Kontrol & Utilitas',
+    title: 'Audit Proses Aktif & Konsumsi RAM (Live Top Processes)',
+    description:
+      'Memindai 25 proses teratas yang paling banyak memakan memori lewat dumpsys meminfo langsung dari Monitor HP & Daya.',
+    highlights: [
+      'Menampilkan nama aplikasi, package ID, PID, dan pemakaian RAM (MB)',
+      'Aksi cepat Force Stop, Batasi Background, dan Tambah ke Debloat',
+    ],
+  },
+  {
+    id: 'v1.7-gaming-res',
+    version: 'v1.7',
+    batchTitle: 'Audit Proses, Kontrol HP & DNS Lanjutan',
+    category: 'Optimasi & Layar',
+    title: 'Mode Resolusi Layar Gaming (HD+ 720×1600 vs FHD+)',
+    description:
+      'Menurunkan resolusi layar sementara ke HD+ untuk meringankan beban GPU saat bermain game berat dan menghemat baterai.',
+    highlights: [
+      'Deteksi resolusi fisik & override aktif via wm size',
+      'Satu klik beralih ke 720p atau Reset FHD+ bawaan',
+    ],
+  },
+  {
+    id: 'v1.7-system-tweaks',
+    version: 'v1.7',
+    batchTitle: 'Audit Proses, Kontrol HP & DNS Lanjutan',
+    category: 'Optimasi & Layar',
+    title: 'UFS 2.2 Trim, Kompilasi ART, Wi-Fi/BLE Scan Off & Stay Awake',
+    description:
+      'Empat tweak sistem tambahan untuk menjaga kecepatan penyimpanan internal, respons aplikasi setelah update, dan efisiensi daya.',
+    highlights: [
+      'sm fstrim & cmd package bg-dexopt-job non-root',
+      'Nonaktifkan pemindaian Wi-Fi & Bluetooth latar belakang',
+    ],
+  },
+  {
+    id: 'v1.7-remote-input',
+    version: 'v1.7',
+    batchTitle: 'Audit Proses, Kontrol HP & DNS Lanjutan',
+    category: 'Kontrol & Utilitas',
+    title: 'Keyboard PC → HP & Tombol Navigasi Virtual',
+    description:
+      'Mengirim teks atau kata sandi panjang dari keyboard komputer langsung ke kolom input aktif di layar POCO M4 Pro.',
+    highlights: [
+      'Tombol virtual Home, Back, Recent Apps, Power, Volume, Play/Pause, dan Notifikasi',
+      'Mendukung mode langsung WebUSB maupun salin perintah offline',
+    ],
+  },
+  {
+    id: 'v1.7-adb-terminal',
+    version: 'v1.7',
+    batchTitle: 'Audit Proses, Kontrol HP & DNS Lanjutan',
+    category: 'Kontrol & Utilitas',
+    title: 'Terminal ADB Shell Interaktif di Browser',
+    description:
+      'Menjalankan perintah adb shell kustom langsung dari browser tanpa perlu membuka terminal atau Command Prompt terpisah.',
+    highlights: [
+      'Tombol contoh perintah cepat (getprop, wm size, dumpsys battery, IP Wi-Fi)',
+      'Riwayat output monospace lengkap dengan konfirmasi perintah berbahaya',
+    ],
+  },
+  {
+    id: 'v1.7-export-inventory',
+    version: 'v1.7',
+    batchTitle: 'Audit Proses, Kontrol HP & DNS Lanjutan',
+    category: 'Backup & File',
+    title: 'Ekspor Daftar Aplikasi Terpasang (.CSV & .TXT)',
+    description:
+      'Mengekspor seluruh daftar aplikasi pengguna dan sistem di POCO M4 Pro lengkap dengan nama, tipe, status kurasi, dan lokasi path APK.',
+    highlights: [
+      'Mendukung format spreadsheet .CSV dan laporan teks .TXT',
+      'Mengambil path file APK secara otomatis melalui pm list packages -f',
+    ],
+  },
+  {
+    id: 'v1.7-dns-network',
+    version: 'v1.7',
+    batchTitle: 'Audit Proses, Kontrol HP & DNS Lanjutan',
+    category: 'Privasi & Iklan',
+    title: 'Pilihan Penyedia Private DNS & Cek Status Jaringan HP',
+    description:
+      'Memilih penyedia Private DNS pemblokir iklan/malware dan mengecek IP Wi-Fi serta konfigurasi DNS aktif di ponsel.',
+    highlights: [
+      'Pilihan AdGuard DNS, Cloudflare Security, Quad9, AdGuard Family, dan NextDNS kustom',
+      'Opsi mematikan DNS Pribadi dan cek status jaringan langsung via USB',
+    ],
+  },
+
+  // === v1.6 ===
+  {
+    id: 'v1.6-confirm-modal',
+    version: 'v1.6',
+    batchTitle: 'Keamanan Tindakan & Umpan Balik Proses',
+    category: 'UI & Keamanan',
+    title: 'Popup Konfirmasi Global Sebelum Setiap Tindakan',
+    description:
+      'Mencegah kesalahan klik dengan dialog konfirmasi khusus sebelum menjalankan eksekusi debloat, transfer file, backup, atau perintah sistem.',
+    highlights: [
+      'Ringkasan target paket, file, atau perintah ADB ditampilkan sebelum disetujui',
+      'Mode peringatan merah untuk tindakan berisiko seperti hapus permanen atau reboot',
+    ],
+  },
+  {
+    id: 'v1.6-process-notif',
+    version: 'v1.6',
+    batchTitle: 'Keamanan Tindakan & Umpan Balik Proses',
+    category: 'UI & Keamanan',
+    title: 'Notifikasi Proses Real-Time (Mulai, Dalam Proses, Selesai)',
+    description:
+      'Memberikan informasi status langsung dalam tiga tahap untuk setiap aksi yang sedang berlangsung maupun yang telah selesai.',
+    highlights: [
+      'Progress bar dinamis dengan persentase dan keterangan langkah aktif',
+      'Status akhir berhasil atau gagal yang jelas tanpa mengganggu area kerja',
+    ],
+  },
+
+  // === v1.5 ===
+  {
+    id: 'v1.5-file-browser',
+    version: 'v1.5',
+    batchTitle: 'Transfer File HP ↔ Komputer',
+    category: 'Backup & File',
+    title: 'Penjelajah Memori Internal HP (/sdcard) & Folder Cepat',
+    description:
+      'Menelusuri folder media dan dokumen di POCO M4 Pro langsung dari browser sebelum memindahkan data ke komputer.',
+    highlights: [
+      'Akses pintasan DCIM, Pictures, Download, WhatsApp, Movies, dan Documents',
+      'Pemindaian kapasitas masing-masing folder utama dalam satuan MB/GB',
+    ],
+  },
+  {
+    id: 'v1.5-file-transfer',
+    version: 'v1.5',
+    batchTitle: 'Transfer File HP ↔ Komputer',
+    category: 'Backup & File',
+    title: 'Transfer File Dua Arah & Arsip Folder .TAR (HP ↔ PC)',
+    description:
+      'Menyalin file satuan atau banyak item sekaligus antara penyimpanan internal HP dan komputer via kabel USB ADB.',
+    highlights: [
+      'Unduh file terpilih ke PC atau arsipkan banyak folder menjadi satu file .tar',
+      'Kirim file dari PC ke folder target HP dan ekstrak arsip .tar kembali ke /sdcard',
+    ],
+  },
+
+  // === v1.4 ===
+  {
+    id: 'v1.4-device-monitor',
+    version: 'v1.4',
+    batchTitle: 'Monitor Kesehatan, Pembersih Log & Sideloader',
+    category: 'Kontrol & Utilitas',
+    title: 'Monitor Kesehatan Perangkat, Kontrol Daya & Screenshot USB',
+    description:
+      'Membaca metrik sensor perangkat keras POCO M4 Pro secara langsung serta menangkap layar tanpa menekan tombol fisik.',
+    highlights: [
+      'Pantau persentase baterai, suhu (°C), voltase, RAM bebas, dan penyimpanan /data',
+      'Tombol reboot Normal/Recovery/Fastboot dan tangkapan layar PNG instan',
+    ],
+  },
+  {
+    id: 'v1.4-junk-cleaner',
+    version: 'v1.4',
+    batchTitle: 'Monitor Kesehatan, Pembersih Log & Sideloader',
+    category: 'Optimasi & Layar',
+    title: 'Pembersih Log Debug MIUI/MediaTek & Folder Sisa Aplikasi',
+    description:
+      'Menemukan folder log tersembunyi dan folder data yatim yang membebani ruang penyimpanan setelah aplikasi dihapus.',
+    highlights: [
+      'Memindai MIUI/debug_log, mtklog, debuglogger, ramdump, dan /sdcard/Android/data',
+      'Tersedia juga generator skrip pembersih log offline (.bat / .sh)',
+    ],
+  },
+  {
+    id: 'v1.4-batch-sideloader',
+    version: 'v1.4',
+    batchTitle: 'Monitor Kesehatan, Pembersih Log & Sideloader',
+    category: 'Kontrol & Utilitas',
+    title: 'Batch APK Sideloader & Daftar Pengganti Aplikasi Bersih',
+    description:
+      'Menginstal banyak file .apk dari komputer ke HP secara berurutan serta rekomendasi alternatif aplikasi tanpa iklan.',
+    highlights: [
+      'Instal banyak APK sekaligus dengan laporan sukses/gagal per file',
+      'Kurasi pengganti Mi Browser, Mi Video, Mi Music, Cleaner, dan Mi Notes',
+    ],
+  },
+
+  // === v1.3 ===
+  {
+    id: 'v1.3-live-inspector',
+    version: 'v1.3',
+    batchTitle: 'Inspeksi Aplikasi Langsung, DPI & Izin',
+    category: 'Kontrol & Utilitas',
+    title: 'Pemindai Semua Aplikasi HP (Live App Inspector)',
+    description:
+      'Menampilkan seluruh aplikasi pengguna dan sistem yang terpasang di perangkat dengan kontrol proses per aplikasi.',
+    highlights: [
+      'Filter Aplikasi Pengguna, Aplikasi Sistem, atau Semua Paket',
+      'Aksi cepat Force Stop, Hapus Cache Aman, Batasi Background, dan Backup APK',
+    ],
+  },
+  {
+    id: 'v1.3-dpi-90hz',
+    version: 'v1.3',
+    batchTitle: 'Inspeksi Aplikasi Langsung, DPI & Izin',
+    category: 'Optimasi & Layar',
+    title: 'Penyesuaian DPI Layar & Kunci Refresh Rate 90Hz',
+    description:
+      'Mengatur kerapatan piksel layar (360–480 DPI) sesuai kenyamanan mata serta mengunci layar POCO M4 Pro di 90Hz.',
+    highlights: [
+      'Preset DPI populer (360, 392, 440 bawaan, 480) dan slider presisi',
+      'Perintah konsisten user_refresh_rate, min_refresh_rate, dan peak_refresh_rate 90Hz',
+    ],
+  },
+  {
+    id: 'v1.3-bg-appops',
+    version: 'v1.3',
+    batchTitle: 'Inspeksi Aplikasi Langsung, DPI & Izin',
+    category: 'Privasi & Iklan',
+    title: 'Pembatas Background & Pembersih Izin Massal (AppOps Guard)',
+    description:
+      'Membatasi aplikasi boros baterai di latar belakang dan mencabut izin sensitif secara massal tanpa root.',
+    highlights: [
+      'Pindahkan aplikasi ke standby-bucket restricted & matikan RUN_IN_BACKGROUND',
+      'Cabut izin notifikasi promo, lokasi latar belakang, kamera/mikrofon, dan kontak',
+    ],
+  },
+
+  // === v1.2 ===
+  {
+    id: 'v1.2-apk-vault',
+    version: 'v1.2',
+    batchTitle: 'Gudang Cadangan Lokal & Pemulihan',
+    category: 'Backup & File',
+    title: 'Backup & Restore APK Lokal Otomatis (IndexedDB Browser)',
+    description:
+      'Menarik file APK (termasuk split APK) sebelum aplikasi dihapus agar dapat dipulihkan kembali kapan saja meski offline.',
+    highlights: [
+      'Opsi auto-backup APK sebelum menjalankan Uninstall Debloat',
+      'Mendukung impor file .apk dari PC dan penginstalan ulang via WebUSB atau skrip',
+    ],
+  },
+  {
+    id: 'v1.2-data-profile',
+    version: 'v1.2',
+    batchTitle: 'Gudang Cadangan Lokal & Pemulihan',
+    category: 'Backup & File',
+    title: 'Backup Data Aplikasi (.TAR) & Ekspor/Impor Profil (.JSON)',
+    description:
+      'Mengarsipkan folder eksternal aplikasi serta menyimpan konfigurasi debloat Anda ke file profil JSON yang portabel.',
+    highlights: [
+      'Arsipkan Android/data, media, dan obb menjadi satu file .tar lokal',
+      'Simpan dan pulihkan daftar paket pilihan, paket kustom, dan progres checklist iklan',
+    ],
+  },
+
+  // === v1.1 ===
+  {
+    id: 'v1.1-ad-checklist',
+    version: 'v1.1',
+    batchTitle: 'Pembersihan Iklan & Optimasi Dasar',
+    category: 'Privasi & Iklan',
+    title: 'Checklist Hapus Total Iklan MIUI & HyperOS',
+    description:
+      'Panduan terstruktur mematikan sakelar rekomendasi dan pelacakan iklan di aplikasi sistem Xiaomi.',
+    highlights: [
+      'Mencakup pencabutan MSA, System Daemon, Security, File Manager, Themes, dan Launcher',
+      'Progres checklist tersimpan otomatis di penyimpanan lokal browser',
+    ],
+  },
+  {
+    id: 'v1.1-anim-extm',
+    version: 'v1.1',
+    batchTitle: 'Pembersihan Iklan & Optimasi Dasar',
+    category: 'Optimasi & Layar',
+    title: 'Skala Animasi 0.5x, Matikan Memory Extension & Trim Cache',
+    description:
+      'Kumpulan tweak utama agar navigasi MIUI/HyperOS lebih responsif dan bebas micro-stutter akibat swap RAM virtual.',
+    highlights: [
+      'Mempercepat animasi jendela/transisi menjadi 0.5x dan membersihkan cache sistem',
+      'Menghentikan pengumpulan log upload diagnostik MIUI',
+    ],
+  },
+
+  // === v1.0 ===
+  {
+    id: 'v1.0-webusb-script',
+    version: 'v1.0',
+    batchTitle: 'Rilis Awal POCO M4 Pro Debloater',
+    category: 'WebUSB & Inti',
+    title: 'Koneksi WebUSB ADB Langsung & Generator Skrip (.BAT / .SH)',
+    description:
+      'Menjalankan perintah ADB langsung dari browser Chrome/Edge atau mengunduh skrip siap pakai untuk Windows, macOS, dan Linux.',
+    highlights: [
+      'Handshake WebUSB ADB lengkap dengan otorisasi RSA di browser',
+      'Mendukung mode Uninstall (User 0), Disable, dan Restore paket sistem',
+    ],
+  },
+  {
+    id: 'v1.0-curated-db',
+    version: 'v1.0',
+    batchTitle: 'Rilis Awal POCO M4 Pro Debloater',
+    category: 'WebUSB & Inti',
+    title: 'Kurasi Paket POCO M4 Pro 4G & 5G Anti-Bootloop',
+    description:
+      'Katalog paket teruji khusus chipset Helio G96 (fleur/miel) dan Dimensity 810 (evergreen) dengan pengunci Zona Kritis.',
+    highlights: [
+      'Profil cepat Hapus Iklan & Pelacak, Ringan Harian, dan Performa Gaming',
+      'Perkiraan penghematan RAM otomatis, tambah paket manual, dan log konsol eksekusi',
+    ],
+  },
+];

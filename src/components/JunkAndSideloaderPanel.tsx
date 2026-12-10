@@ -15,6 +15,8 @@ import {
   downloadTextFile,
   generateJunkCleanScript,
 } from '../utils/scriptGenerator';
+import { useProcessNotification } from './ProcessNotificationContext';
+import { isSafeHttpsUrl } from '../utils/security';
 
 export interface JunkFolderItem {
   path: string;
@@ -42,6 +44,7 @@ export const JunkAndSideloaderPanel: React.FC<JunkAndSideloaderPanelProps> = ({
   onCleanJunkPaths,
   onBatchInstallApks,
 }) => {
+  const { notifyQuickProcess, confirmAction } = useProcessNotification();
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
   const apkInputRef = useRef<HTMLInputElement | null>(null);
   const [installResults, setInstallResults] = useState<
@@ -81,6 +84,27 @@ export const JunkAndSideloaderPanel: React.FC<JunkAndSideloaderPanelProps> = ({
     const results = await onBatchInstallApks(files);
     setInstallResults(results);
     e.target.value = '';
+  };
+
+  const handleDownloadJunkScript = async (format: 'bat' | 'sh') => {
+    const filename = `poco-m4-pro-bersih-log.${format}`;
+    const title = `Skrip Pembersih Log (.${format.toUpperCase()})`;
+    const confirmed = await confirmAction({
+      title: `Unduh ${title}?`,
+      message:
+        'Skrip pembersih folder log debug MIUI & MediaTek akan diunduh ke komputer Anda.',
+      details: `File: ${filename}`,
+      confirmLabel: 'Unduh Skrip',
+    });
+    if (!confirmed) return;
+
+    downloadTextFile(filename, generateJunkCleanScript(format));
+    notifyQuickProcess(
+      title,
+      'Menyiapkan skrip pembersih MIUI/MTKLog...',
+      `Mengunduh ${filename}...`,
+      `${filename} selesai diunduh.`
+    );
   };
 
   return (
@@ -127,12 +151,7 @@ export const JunkAndSideloaderPanel: React.FC<JunkAndSideloaderPanelProps> = ({
 
             <button
               type="button"
-              onClick={() =>
-                downloadTextFile(
-                  'poco-m4-pro-bersih-log.bat',
-                  generateJunkCleanScript('bat')
-                )
-              }
+              onClick={() => handleDownloadJunkScript('bat')}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-100 text-slate-950 hover:bg-white transition-colors cursor-pointer whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" />
@@ -140,12 +159,7 @@ export const JunkAndSideloaderPanel: React.FC<JunkAndSideloaderPanelProps> = ({
             </button>
             <button
               type="button"
-              onClick={() =>
-                downloadTextFile(
-                  'poco-m4-pro-bersih-log.sh',
-                  generateJunkCleanScript('sh')
-                )
-              }
+              onClick={() => handleDownloadJunkScript('sh')}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" />
@@ -283,15 +297,17 @@ export const JunkAndSideloaderPanel: React.FC<JunkAndSideloaderPanelProps> = ({
                 <code className="text-[11px] font-mono text-slate-500 truncate mr-2">
                   {app.packageId}
                 </code>
-                <a
-                  href={app.playStoreUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-xs font-medium text-amber-400 hover:text-amber-300 shrink-0"
-                >
-                  <span>Play Store</span>
-                  <ExternalLink className="w-3 h-3" />
-                </a>
+                {isSafeHttpsUrl(app.playStoreUrl) && (
+                  <a
+                    href={app.playStoreUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-amber-400 hover:text-amber-300 shrink-0"
+                  >
+                    <span>Play Store</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
               </div>
             </div>
           ))}

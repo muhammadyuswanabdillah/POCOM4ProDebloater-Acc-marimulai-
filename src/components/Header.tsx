@@ -1,8 +1,16 @@
 import React from 'react';
-import { Usb, Unplug } from 'lucide-react';
+import { Usb, Unplug, Lock } from 'lucide-react';
 import { motion } from 'motion/react';
+import { PWAInstallButton } from './PWAInstallButton';
 
-export type ActiveTab = 'packages' | 'backup' | 'ads' | 'performance' | 'guide';
+export type ActiveTab =
+  | 'packages'
+  | 'backup'
+  | 'ads'
+  | 'performance'
+  | 'security'
+  | 'changelog'
+  | 'guide';
 
 interface HeaderProps {
   activeTab: ActiveTab;
@@ -10,6 +18,8 @@ interface HeaderProps {
   isUsbConnected: boolean;
   isConnecting: boolean;
   onToggleUsb: () => void;
+  isPinEnabled?: boolean;
+  onLockApp?: () => void;
 }
 
 const NAV_ITEMS: Array<{ id: ActiveTab; label: string }> = [
@@ -17,6 +27,8 @@ const NAV_ITEMS: Array<{ id: ActiveTab; label: string }> = [
   { id: 'backup', label: 'Backup & Restore' },
   { id: 'ads', label: 'Hapus Iklan' },
   { id: 'performance', label: 'Optimasi' },
+  { id: 'security', label: 'Keamanan' },
+  { id: 'changelog', label: 'Log Update' },
   { id: 'guide', label: 'Panduan ADB' },
 ];
 
@@ -26,10 +38,12 @@ export const Header: React.FC<HeaderProps> = ({
   isUsbConnected,
   isConnecting,
   onToggleUsb,
+  isPinEnabled,
+  onLockApp,
 }) => {
   return (
     <header className="sticky top-0 z-30 bg-[#0B0E15]/90 backdrop-blur-md border-b border-slate-800/90">
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4 lg:gap-6">
         <button
           type="button"
           onClick={() => onSelectTab('packages')}
@@ -40,7 +54,7 @@ export const Header: React.FC<HeaderProps> = ({
 
         <nav
           aria-label="Navigasi utama"
-          className="hidden md:flex items-center gap-6"
+          className="hidden lg:flex items-center gap-5"
         >
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
@@ -68,7 +82,21 @@ export const Header: React.FC<HeaderProps> = ({
           })}
         </nav>
 
-        <div className="flex items-center shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton />
+
+          {isPinEnabled && onLockApp && (
+            <button
+              type="button"
+              onClick={onLockApp}
+              title="Kunci layar aplikasi sekarang"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#12161F] text-slate-200 hover:border-amber-400/70 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span className="hidden sm:inline">Kunci</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onToggleUsb}
@@ -94,7 +122,7 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      <div className="md:hidden border-t border-slate-800/80 px-4 flex items-center gap-4 overflow-x-auto">
+      <div className="lg:hidden border-t border-slate-800/80 px-4 flex items-center gap-4 overflow-x-auto">
         {NAV_ITEMS.map((item) => {
           const isActive = activeTab === item.id;
           return (

@@ -21,6 +21,7 @@ import {
   generateUnixShellScript,
   generateWindowsBatScript,
 } from '../utils/scriptGenerator';
+import { useProcessNotification } from './ProcessNotificationContext';
 
 export interface LogEntry {
   id: string;
@@ -73,6 +74,7 @@ export const ExecutionSidebar: React.FC<ExecutionSidebarProps> = ({
   logs,
   onClearLogs,
 }) => {
+  const { notifyQuickProcess, confirmAction } = useProcessNotification();
   const [copiedType, setCopiedType] = useState<'adb' | 'ladb' | null>(null);
 
   const spec = DEVICE_SPECS[model];
@@ -86,6 +88,13 @@ export const ExecutionSidebar: React.FC<ExecutionSidebarProps> = ({
 
   const handleCopy = async (type: 'adb' | 'ladb') => {
     if (!hasSelection) return;
+    const confirmed = await confirmAction({
+      title: type === 'adb' ? 'Salin Perintah ADB?' : 'Salin Perintah LADB?',
+      message: `Sebanyak ${selectedIds.length} perintah (${mode}) akan disalin ke clipboard komputer Anda.`,
+      confirmLabel: 'Salin ke Clipboard',
+    });
+    if (!confirmed) return;
+
     const text =
       type === 'adb'
         ? selectedIds
@@ -103,21 +112,99 @@ export const ExecutionSidebar: React.FC<ExecutionSidebarProps> = ({
       await navigator.clipboard.writeText(text);
       setCopiedType(type);
       setTimeout(() => setCopiedType(null), 2000);
+      notifyQuickProcess(
+        type === 'adb' ? 'Salin Perintah ADB' : 'Salin Perintah LADB',
+        `Menyiapkan ${selectedIds.length} perintah ${mode}...`,
+        'Menyalin ke clipboard komputer...',
+        `${selectedIds.length} perintah berhasil disalin ke clipboard.`
+      );
     } catch {
       // Clipboard blocked fallback
     }
   };
 
-  const handleDownloadBat = () => {
+  const handleDownloadBat = async () => {
     if (!hasSelection) return;
+    const filename = `poco-m4-pro-${model}-${mode}.bat`;
+    const confirmed = await confirmAction({
+      title: 'Unduh Skrip Windows (.BAT)?',
+      message: `Skrip ADB otomatis untuk ${selectedIds.length} paket (mode ${mode}) akan diunduh ke komputer.`,
+      details: `File: ${filename}`,
+      confirmLabel: 'Unduh Skrip .BAT',
+    });
+    if (!confirmed) return;
+
     const content = generateWindowsBatScript(selectedIds, mode, model);
-    downloadTextFile(`poco-m4-pro-${model}-${mode}.bat`, content);
+    downloadTextFile(filename, content);
+    notifyQuickProcess(
+      'Buat Skrip Windows (.BAT)',
+      `Menyiapkan skrip untuk ${selectedIds.length} paket...`,
+      `Mengunduh ${filename}...`,
+      `Skrip ${filename} selesai diunduh.`
+    );
   };
 
-  const handleDownloadSh = () => {
+  const handleDownloadSh = async () => {
     if (!hasSelection) return;
+    const filename = `poco-m4-pro-${model}-${mode}.sh`;
+    const confirmed = await confirmAction({
+      title: 'Unduh Skrip Mac/Linux (.SH)?',
+      message: `Skrip shell ADB untuk ${selectedIds.length} paket (mode ${mode}) akan diunduh ke komputer.`,
+      details: `File: ${filename}`,
+      confirmLabel: 'Unduh Skrip .SH',
+    });
+    if (!confirmed) return;
+
     const content = generateUnixShellScript(selectedIds, mode, model);
-    downloadTextFile(`poco-m4-pro-${model}-${mode}.sh`, content);
+    downloadTextFile(filename, content);
+    notifyQuickProcess(
+      'Buat Skrip Mac/Linux (.SH)',
+      `Menyiapkan skrip untuk ${selectedIds.length} paket...`,
+      `Mengunduh ${filename}...`,
+      `Skrip ${filename} selesai diunduh.`
+    );
+  };
+
+  const handleResetSelection = async () => {
+    const confirmed = await confirmAction({
+      title: 'Reset Semua Paket Pilihan?',
+      message: `Seluruh ${selectedIds.length} paket yang sedang dipilih di antrean akan dikosongkan.`,
+      confirmLabel: 'Ya, Reset Pilihan',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+    onClearSelection();
+  };
+
+  const handleModeSwitch = async (nextMode: ActionMode) => {
+    if (nextMode === mode) return;
+    const modeLabel =
+      nextMode === 'uninstall'
+        ? 'Uninstall (Hapus User 0)'
+        : nextMode === 'disable'
+        ? 'Disable (Nonaktifkan)'
+        : 'Restore (Pulihkan Paket)';
+    const confirmed = await confirmAction({
+      title: `Ubah Tindakan ADB ke ${nextMode.toUpperCase()}?`,
+      message:
+        nextMode === 'restore'
+          ? `Mode akan diubah ke ${modeLabel}. Anda juga dapat memilih paket Zona Kritis untuk pemulihan.`
+          : `Mode tindakan akan diubah ke ${modeLabel} untuk ${selectedIds.length} paket terpilih.`,
+      confirmLabel: 'Ubah Mode',
+    });
+    if (!confirmed) return;
+    onChangeMode(nextMode);
+  };
+
+  const handleClearLogsClick = async () => {
+    const confirmed = await confirmAction({
+      title: 'Bersihkan Riwayat Eksekusi USB?',
+      message: `Seluruh ${logs.length} baris log eksekusi pada sesi ini akan dihapus dari tampilan.`,
+      confirmLabel: 'Bersihkan Log',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+    onClearLogs();
   };
 
   return (
@@ -135,7 +222,7 @@ export const ExecutionSidebar: React.FC<ExecutionSidebarProps> = ({
           {hasSelection && (
             <button
               type="button"
-              onClick={onClearSelection}
+              onClick={handleResetSelection}
               className="text-xs font-medium text-slate-400 hover:text-amber-400 underline underline-offset-2 cursor-pointer whitespace-nowrap shrink-0"
             >
               Reset pilihan
@@ -167,7 +254,7 @@ export const ExecutionSidebar: React.FC<ExecutionSidebarProps> = ({
           <div className="grid grid-cols-3 gap-1 p-1 bg-[#0B0E15] border border-slate-800 rounded-lg">
             <button
               type="button"
-              onClick={() => onChangeMode('uninstall')}
+              onClick={() => handleModeSwitch('uninstall')}
               className={`flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                 mode === 'uninstall'
                   ? 'bg-amber-400 text-slate-950 font-semibold'
@@ -179,7 +266,7 @@ export const ExecutionSidebar: React.FC<ExecutionSidebarProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => onChangeMode('disable')}
+              onClick={() => handleModeSwitch('disable')}
               className={`flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                 mode === 'disable'
                   ? 'bg-amber-400 text-slate-950 font-semibold'
@@ -191,7 +278,7 @@ export const ExecutionSidebar: React.FC<ExecutionSidebarProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => onChangeMode('restore')}
+              onClick={() => handleModeSwitch('restore')}
               className={`flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                 mode === 'restore'
                   ? 'bg-amber-400 text-slate-950 font-semibold'
@@ -406,7 +493,7 @@ export const ExecutionSidebar: React.FC<ExecutionSidebarProps> = ({
             </span>
             <button
               type="button"
-              onClick={onClearLogs}
+              onClick={handleClearLogsClick}
               className="text-xs text-slate-400 hover:text-slate-100 cursor-pointer"
             >
               Bersihkan

@@ -23,6 +23,7 @@ import {
 import { ActionMode, buildAdbCommand } from '../utils/scriptGenerator';
 import { PocoDeviceVisual } from './PocoDeviceVisual';
 import { LiveAppInspector } from './LiveAppInspector';
+import { useProcessNotification } from './ProcessNotificationContext';
 
 interface PackageManagerProps {
   model: DeviceModel;
@@ -42,6 +43,7 @@ interface PackageManagerProps {
   isExecuting: boolean;
   onConnectUsb: () => void;
   onRescanInstalled: () => void;
+  onExportInstalledInventory: (format: 'csv' | 'txt') => void;
   onRunCommands: (title: string, commands: string[]) => void;
   onBackupSinglePackage: (pkg: PocoPackage) => void;
   onRestoreSinglePackage: (packageId: string) => void;
@@ -77,11 +79,13 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
   isExecuting,
   onConnectUsb,
   onRescanInstalled,
+  onExportInstalledInventory,
   onRunCommands,
   onBackupSinglePackage,
   onRestoreSinglePackage,
   mode,
 }) => {
+  const { confirmAction, notifyQuickProcess } = useProcessNotification();
   const [viewMode, setViewMode] = useState<'curated' | 'live'>('curated');
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<FilterCategory>('all');
@@ -117,16 +121,65 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
     .map((p) => p.id);
 
   const handleCopyRow = async (pkgId: string) => {
+    const cmd = buildAdbCommand(pkgId, mode);
+    const confirmed = await confirmAction({
+      title: 'Salin Perintah ADB Paket?',
+      message: `Perintah ADB untuk ${pkgId} akan disalin ke clipboard.`,
+      details: cmd,
+      confirmLabel: 'Salin Perintah',
+    });
+    if (!confirmed) return;
     try {
-      await navigator.clipboard.writeText(buildAdbCommand(pkgId, mode));
+      await navigator.clipboard.writeText(cmd);
       setCopiedId(pkgId);
       setTimeout(() => setCopiedId(null), 1800);
+      notifyQuickProcess(
+        'Salin Perintah Paket',
+        `Menyiapkan perintah ${pkgId}...`,
+        'Menyalin ke clipboard...',
+        `Perintah ${pkgId} disalin.`
+      );
     } catch {
       // Ignore clipboard restriction
     }
   };
 
-  const handleCustomSubmit = (e: React.FormEvent) => {
+  const handleSelectModel = async (next: DeviceModel) => {
+    if (next === model) return;
+    const confirmed = await confirmAction({
+      title: `Ganti Varian ke POCO M4 Pro ${next.toUpperCase()}?`,
+      message:
+        'Daftar paket akan disesuaikan dengan chipset varian perangkat yang Anda pilih.',
+      confirmLabel: 'Ganti Varian',
+    });
+    if (!confirmed) return;
+    onChangeModel(next);
+  };
+
+  const handlePresetClick = async (preset: PresetId, label: string) => {
+    const confirmed = await confirmAction({
+      title: `Terapkan Profil "${label}"?`,
+      message:
+        'Pilihan paket Anda saat ini akan diganti dengan daftar kurasi dari profil ini dan mode diatur ke Uninstall.',
+      confirmLabel: 'Terapkan Profil',
+    });
+    if (!confirmed) return;
+    setActivePreset(preset);
+    onApplyPreset(preset);
+  };
+
+  const handleSelectVisibleSafeClick = async () => {
+    const confirmed = await confirmAction({
+      title: 'Pilih Semua Paket Aman yang Tampil?',
+      message: `Sebanyak ${visibleSafeIds.length} paket berstatus Aman yang sedang tampil akan ditambahkan ke antrean pilihan.`,
+      confirmLabel: 'Tambahkan Semua',
+    });
+    if (!confirmed) return;
+    setActivePreset(null);
+    onSelectVisibleSafe(visibleSafeIds);
+  };
+
+  const handleCustomSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = customInput.trim();
     if (!cleaned) return;
@@ -136,6 +189,12 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
       );
       return;
     }
+    const confirmed = await confirmAction({
+      title: 'Tambahkan Paket Kustom ke Daftar?',
+      message: `Package ID ${cleaned} akan ditambahkan ke daftar kurasi dan dicentang ke antrean eksekusi.`,
+      confirmLabel: 'Tambahkan Paket',
+    });
+    if (!confirmed) return;
     setCustomError(null);
     setActivePreset(null);
     onAddCustomPackage(cleaned);
@@ -161,7 +220,7 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
               <div className="mt-4 inline-flex p-1 bg-[#0B0E15] border border-slate-800 rounded-lg">
                 <button
                   type="button"
-                  onClick={() => onChangeModel('4g')}
+                  onClick={() => handleSelectModel('4g')}
                   className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                     model === '4g'
                       ? 'bg-amber-400 text-slate-950'
@@ -173,7 +232,7 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onChangeModel('5g')}
+                  onClick={() => handleSelectModel('5g')}
                   className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                     model === '5g'
                       ? 'bg-amber-400 text-slate-950'
@@ -218,10 +277,9 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <button
               type="button"
-              onClick={() => {
-                setActivePreset('ads-only');
-                onApplyPreset('ads-only');
-              }}
+              onClick={() =>
+                handlePresetClick('ads-only', 'Hapus Iklan & Pelacak')
+              }
               className={`text-left p-4 rounded-xl border transition-all cursor-pointer ${
                 activePreset === 'ads-only'
                   ? 'border-amber-400 bg-amber-400/10'
@@ -243,10 +301,9 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
 
             <button
               type="button"
-              onClick={() => {
-                setActivePreset('recommended');
-                onApplyPreset('recommended');
-              }}
+              onClick={() =>
+                handlePresetClick('recommended', 'Ringan Harian (Rekomendasi)')
+              }
               className={`text-left p-4 rounded-xl border transition-all cursor-pointer ${
                 activePreset === 'recommended'
                   ? 'border-amber-400 bg-amber-400/10'
@@ -268,10 +325,9 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
 
             <button
               type="button"
-              onClick={() => {
-                setActivePreset('gaming');
-                onApplyPreset('gaming');
-              }}
+              onClick={() =>
+                handlePresetClick('gaming', 'Performa & Gaming Maksimal')
+              }
               className={`text-left p-4 rounded-xl border transition-all cursor-pointer ${
                 activePreset === 'gaming'
                   ? 'border-amber-400 bg-amber-400/10'
@@ -339,6 +395,7 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
             backedUpIds={backedUpIds}
             onConnectUsb={onConnectUsb}
             onRescan={onRescanInstalled}
+            onExportInstalledInventory={onExportInstalledInventory}
             onAddToQueue={(pkgId) => {
               setActivePreset(null);
               onAddCustomPackage(pkgId);
@@ -391,10 +448,7 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
               {visibleSafeIds.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setActivePreset(null);
-                    onSelectVisibleSafe(visibleSafeIds);
-                  }}
+                  onClick={handleSelectVisibleSafeClick}
                   className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   Pilih Semua Aman ({visibleSafeIds.length})

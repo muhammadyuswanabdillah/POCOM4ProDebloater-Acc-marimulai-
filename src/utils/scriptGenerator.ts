@@ -1,15 +1,20 @@
 import { DeviceModel } from '../data/pocoPackages';
+import { isValidPackageId, sanitizePackageIdList } from './security';
 
 export type ActionMode = 'uninstall' | 'disable' | 'restore';
 
 export function buildShellCommand(packageId: string, mode: ActionMode): string {
+  const cleanPkg = packageId.trim();
+  if (!isValidPackageId(cleanPkg)) {
+    throw new Error(`Format Package ID tidak valid: ${cleanPkg}`);
+  }
   switch (mode) {
     case 'uninstall':
-      return `pm uninstall -k --user 0 ${packageId}`;
+      return `pm uninstall -k --user 0 ${cleanPkg}`;
     case 'disable':
-      return `pm disable-user --user 0 ${packageId}`;
+      return `pm disable-user --user 0 ${cleanPkg}`;
     case 'restore':
-      return `cmd package install-existing ${packageId}`;
+      return `cmd package install-existing ${cleanPkg}`;
   }
 }
 
@@ -18,10 +23,11 @@ export function buildAdbCommand(packageId: string, mode: ActionMode): string {
 }
 
 export function generateWindowsBatScript(
-  packages: string[],
+  rawPackages: string[],
   mode: ActionMode,
   model: DeviceModel
 ): string {
+  const packages = sanitizePackageIdList(rawPackages);
   const modeLabel =
     mode === 'uninstall'
       ? 'UNINSTALL (--user 0)'
@@ -73,10 +79,11 @@ export function generateWindowsBatScript(
 }
 
 export function generateUnixShellScript(
-  packages: string[],
+  rawPackages: string[],
   mode: ActionMode,
   model: DeviceModel
 ): string {
+  const packages = sanitizePackageIdList(rawPackages);
   const modeLabel =
     mode === 'uninstall'
       ? 'UNINSTALL (--user 0)'
@@ -117,9 +124,10 @@ export function generateUnixShellScript(
 }
 
 export function generateWindowsBackupScript(
-  packages: string[],
+  rawPackages: string[],
   model: DeviceModel
 ): string {
+  const packages = sanitizePackageIdList(rawPackages);
   const lines = [
     '@echo off',
     'chcp 65001 >nul',
@@ -176,9 +184,10 @@ export function generateWindowsBackupScript(
 }
 
 export function generateUnixBackupScript(
-  packages: string[],
+  rawPackages: string[],
   model: DeviceModel
 ): string {
+  const packages = sanitizePackageIdList(rawPackages);
   const lines = [
     '#!/usr/bin/env bash',
     `# POCO M4 Pro (${model.toUpperCase()}) - Backup APK ke Folder Lokal`,
@@ -216,9 +225,10 @@ export function generateUnixBackupScript(
 }
 
 export function generateWindowsRestoreApkScript(
-  packages: string[],
+  rawPackages: string[],
   model: DeviceModel
 ): string {
+  const packages = sanitizePackageIdList(rawPackages);
   const lines = [
     '@echo off',
     'chcp 65001 >nul',
@@ -257,9 +267,10 @@ export function generateWindowsRestoreApkScript(
 }
 
 export function generateUnixRestoreApkScript(
-  packages: string[],
+  rawPackages: string[],
   model: DeviceModel
 ): string {
+  const packages = sanitizePackageIdList(rawPackages);
   const lines = [
     '#!/usr/bin/env bash',
     `# POCO M4 Pro (${model.toUpperCase()}) - Pulihkan APK dari Folder Lokal`,
@@ -295,9 +306,10 @@ export function generateUnixRestoreApkScript(
 }
 
 export function generateWindowsDataBackupScript(
-  packages: string[],
+  rawPackages: string[],
   model: DeviceModel
 ): string {
+  const packages = sanitizePackageIdList(rawPackages);
   const lines = [
     '@echo off',
     'chcp 65001 >nul',
@@ -342,9 +354,10 @@ export function generateWindowsDataBackupScript(
 }
 
 export function generateUnixDataBackupScript(
-  packages: string[],
+  rawPackages: string[],
   model: DeviceModel
 ): string {
+  const packages = sanitizePackageIdList(rawPackages);
   const lines = [
     '#!/usr/bin/env bash',
     `# POCO M4 Pro (${model.toUpperCase()}) - Backup Data Aplikasi`,
@@ -379,9 +392,10 @@ export function generateUnixDataBackupScript(
 }
 
 export function generateWindowsDataRestoreScript(
-  packages: string[],
+  rawPackages: string[],
   model: DeviceModel
 ): string {
+  const packages = sanitizePackageIdList(rawPackages);
   const lines = [
     '@echo off',
     'chcp 65001 >nul',
@@ -417,9 +431,10 @@ export function generateWindowsDataRestoreScript(
 }
 
 export function generateUnixDataRestoreScript(
-  packages: string[],
+  rawPackages: string[],
   model: DeviceModel
 ): string {
+  const packages = sanitizePackageIdList(rawPackages);
   const lines = [
     '#!/usr/bin/env bash',
     `# POCO M4 Pro (${model.toUpperCase()}) - Pulihkan Data Aplikasi`,
@@ -447,10 +462,11 @@ export function generateUnixDataRestoreScript(
 }
 
 export function generateBackgroundLimitScript(
-  packages: string[],
+  rawPackages: string[],
   action: 'limit' | 'restore',
   platform: 'bat' | 'sh'
 ): string {
+  const packages = sanitizePackageIdList(rawPackages);
   const isBat = platform === 'bat';
   const lines = isBat
     ? [
@@ -485,10 +501,11 @@ export function generateBackgroundLimitScript(
 }
 
 export function generatePermissionScript(
-  packages: string[],
+  rawPackages: string[],
   commandsPerPkg: (pkg: string) => string[],
   platform: 'bat' | 'sh'
 ): string {
+  const packages = sanitizePackageIdList(rawPackages);
   const isBat = platform === 'bat';
   const lines = isBat
     ? [
@@ -551,7 +568,137 @@ export function generateJunkCleanScript(platform: 'bat' | 'sh'): string {
   return lines.join(isBat ? '\r\n' : '\n');
 }
 
-export function generateLadbOneLiner(packages: string[], mode: ActionMode): string {
+function sanitizeMediaFolders(folders: string[]): string[] {
+  return folders.filter(
+    (f) =>
+      typeof f === 'string' &&
+      f.startsWith('/sdcard/') &&
+      !f.includes('..') &&
+      !/["'`$;|&<>%\r\n]/.test(f)
+  );
+}
+
+export function generatePhoneMediaBackupScript(
+  rawFolders: string[],
+  platform: 'bat' | 'sh'
+): string {
+  const folders = sanitizeMediaFolders(rawFolders);
+  const isBat = platform === 'bat';
+  const lines = isBat
+    ? [
+        '@echo off',
+        'chcp 65001 >nul',
+        'title POCO M4 Pro - Backup File Memori HP ke PC',
+        'echo ============================================================',
+        'echo   Backup File Memori Internal HP ke Folder "poco_files_backup"',
+        'echo ============================================================',
+        'where adb >nul 2>nul',
+        'if %errorlevel% neq 0 (echo [ERROR] adb.exe tidak ditemukan. & pause & exit /b 1)',
+        'if not exist "poco_files_backup" mkdir "poco_files_backup"',
+        'adb devices',
+        'pause',
+      ]
+    : [
+        '#!/usr/bin/env bash',
+        '# POCO M4 Pro - Backup File Memori HP ke PC',
+        'set -u',
+        'BACKUP_DIR="./poco_files_backup"',
+        'mkdir -p "$BACKUP_DIR"',
+        'adb devices',
+        'read -rp "Tekan Enter untuk mulai menyalin file dari HP ke PC..."',
+      ];
+
+  folders.forEach((folder) => {
+    const clean = folder.replace(/^\/sdcard\/?/, '');
+    const folderName = clean.split('/').pop() || 'folder';
+    if (isBat) {
+      lines.push(`echo Menyalin /sdcard/${clean} ...`);
+      lines.push(`adb pull "/sdcard/${clean}" "poco_files_backup\\${folderName}"`);
+    } else {
+      lines.push(`echo "Menyalin /sdcard/${clean} ..."`);
+      lines.push(`adb pull "/sdcard/${clean}" "$BACKUP_DIR/${folderName}" || true`);
+    }
+  });
+
+  if (isBat) {
+    lines.push('echo Selesai! File tersimpan di folder "poco_files_backup".');
+    lines.push('pause');
+  } else {
+    lines.push('echo "Selesai! Semua file tersimpan di $BACKUP_DIR"');
+  }
+
+  return lines.join(isBat ? '\r\n' : '\n');
+}
+
+export function generatePhoneMediaRestoreScript(
+  rawFolders: string[],
+  platform: 'bat' | 'sh'
+): string {
+  const folders = sanitizeMediaFolders(rawFolders);
+  const isBat = platform === 'bat';
+  const lines = isBat
+    ? [
+        '@echo off',
+        'chcp 65001 >nul',
+        'title POCO M4 Pro - Kirim Backup File dari PC ke HP Lain',
+        'echo ============================================================',
+        'echo   Pulihkan File dari "poco_files_backup" ke Memori Internal HP',
+        'echo ============================================================',
+        'where adb >nul 2>nul',
+        'if %errorlevel% neq 0 (echo [ERROR] adb.exe tidak ditemukan. & pause & exit /b 1)',
+        'adb devices',
+        'pause',
+      ]
+    : [
+        '#!/usr/bin/env bash',
+        '# POCO M4 Pro - Kirim Backup File dari PC ke HP Lain',
+        'set -u',
+        'BACKUP_DIR="./poco_files_backup"',
+        'adb devices',
+        'read -rp "Hubungkan HP tujuan lalu tekan Enter untuk memulihkan..."',
+      ];
+
+  folders.forEach((folder) => {
+    const clean = folder.replace(/^\/sdcard\/?/, '');
+    const folderName = clean.split('/').pop() || 'folder';
+    const parentRel = clean.includes('/')
+      ? clean.slice(0, clean.lastIndexOf('/'))
+      : '';
+    const targetParent = parentRel ? `/sdcard/${parentRel}` : '/sdcard';
+
+    if (isBat) {
+      lines.push(
+        `if exist "poco_files_backup\\${folderName}" (`
+      );
+      lines.push(`  echo Mengirim ${folderName} ke ${targetParent}...`);
+      lines.push(`  adb shell mkdir -p "${targetParent}"`);
+      lines.push(
+        `  adb push "poco_files_backup\\${folderName}" "${targetParent}/${folderName}"`
+      );
+      lines.push(')');
+    } else {
+      lines.push(`if [ -d "$BACKUP_DIR/${folderName}" ]; then`);
+      lines.push(`  echo "Mengirim ${folderName} ke ${targetParent}..."`);
+      lines.push(`  adb shell mkdir -p "${targetParent}"`);
+      lines.push(
+        `  adb push "$BACKUP_DIR/${folderName}" "${targetParent}/${folderName}"`
+      );
+      lines.push('fi');
+    }
+  });
+
+  if (isBat) {
+    lines.push('echo Selesai mengirim file ke perangkat!');
+    lines.push('pause');
+  } else {
+    lines.push('echo "Selesai mengirim file ke perangkat!"');
+  }
+
+  return lines.join(isBat ? '\r\n' : '\n');
+}
+
+export function generateLadbOneLiner(rawPackages: string[], mode: ActionMode): string {
+  const packages = sanitizePackageIdList(rawPackages);
   if (packages.length === 0) return '';
   return packages
     .map((pkg) => {

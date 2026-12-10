@@ -11,10 +11,17 @@ import {
   Plus,
   Activity,
   Trash2,
+  Monitor,
+  Terminal,
+  FileWarning,
+  Sparkles,
+  Search,
+  RefreshCw,
 } from 'lucide-react';
 import {
   COMMON_BACKGROUND_TARGETS,
   DPI_PRESETS,
+  ONE_CLICK_SCENARIOS,
   PERFORMANCE_TWEAKS,
   PERMISSION_RULES,
   PerformanceTweak,
@@ -25,31 +32,63 @@ import {
   generateBackgroundLimitScript,
   generatePermissionScript,
 } from '../utils/scriptGenerator';
-import { DeviceMonitorPanel, DeviceHealthMetrics } from './DeviceMonitorPanel';
+import {
+  AppOpEntry,
+  BatteryDiagnosticsData,
+  LogcatEntry,
+} from '../utils/webAdb';
+import { isValidPackageId } from '../utils/security';
+import {
+  DeviceMonitorPanel,
+  DeviceHealthMetrics,
+  RamProcessItem,
+} from './DeviceMonitorPanel';
 import {
   JunkAndSideloaderPanel,
   JunkFolderItem,
 } from './JunkAndSideloaderPanel';
+import { RemoteControlAndTerminalPanel } from './RemoteControlAndTerminalPanel';
+import { LogcatViewerPanel } from './LogcatViewerPanel';
+import { useProcessNotification } from './ProcessNotificationContext';
 
 type OptimSubTab =
   | 'tweaks'
   | 'background'
   | 'permissions'
   | 'monitor'
-  | 'cleaner';
+  | 'logcat'
+  | 'cleaner'
+  | 'remote';
 
 interface PerformanceTweaksProps {
   isUsbConnected: boolean;
   isExecuting: boolean;
   userPackages: Set<string> | null;
   displayDensity: { physical: number | null; override: number | null } | null;
+  displaySize: { physical: string | null; override: string | null } | null;
   healthMetrics: DeviceHealthMetrics | null;
+  batteryDiagnostics: BatteryDiagnosticsData | null;
+  ramProcesses: RamProcessItem[] | null;
+  logcatEntries: LogcatEntry[] | null;
+  selectedIds: string[];
   screenshotUrl: string | null;
   junkItems: JunkFolderItem[] | null;
   onConnectUsb: () => void;
   onRefreshDensity: () => void;
-  onRunCommands: (title: string, commands: string[]) => void;
+  onRefreshDisplaySize: () => void;
+  onRunCommands: (title: string, commands: string[]) => Promise<void> | void;
   onRefreshMetrics: () => void;
+  onScanBatteryDiagnostics: () => void;
+  onScanRamProcesses: () => void;
+  onFetchLogcat: (silent?: boolean) => Promise<void> | void;
+  onClearLogcat: () => Promise<void> | void;
+  onInspectAppOps: (pkgId: string) => Promise<AppOpEntry[]>;
+  onToggleAppOp: (
+    pkgId: string,
+    op: string,
+    mode: 'allow' | 'ignore'
+  ) => Promise<boolean>;
+  onAddToQueue: (pkgId: string) => void;
   onCaptureScreenshot: () => void;
   onReboot: (target: 'system' | 'recovery' | 'bootloader') => void;
   onScanJunk: () => void;
@@ -57,6 +96,7 @@ interface PerformanceTweaksProps {
   onBatchInstallApks: (files: FileList) => Promise<
     Array<{ filename: string; ok: boolean; message: string }>
   >;
+  onRunTerminalCommand: (cmd: string) => Promise<string | null>;
 }
 
 export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
@@ -64,19 +104,34 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   isExecuting,
   userPackages,
   displayDensity,
+  displaySize,
   healthMetrics,
+  batteryDiagnostics,
+  ramProcesses,
+  logcatEntries,
+  selectedIds,
   screenshotUrl,
   junkItems,
   onConnectUsb,
   onRefreshDensity,
+  onRefreshDisplaySize,
   onRunCommands,
   onRefreshMetrics,
+  onScanBatteryDiagnostics,
+  onScanRamProcesses,
+  onFetchLogcat,
+  onClearLogcat,
+  onInspectAppOps,
+  onToggleAppOp,
+  onAddToQueue,
   onCaptureScreenshot,
   onReboot,
   onScanJunk,
   onCleanJunkPaths,
   onBatchInstallApks,
+  onRunTerminalCommand,
 }) => {
+  const { notifyQuickProcess, confirmAction } = useProcessNotification();
   const [subTab, setSubTab] = useState<OptimSubTab>('tweaks');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -104,6 +159,9 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
     'location',
   ]);
   const [customPermPkg, setCustomPermPkg] = useState('');
+  const [inspectPkgInput, setInspectPkgInput] = useState('com.zhiliaoapp.musically');
+  const [inspectedOps, setInspectedOps] = useState<AppOpEntry[] | null>(null);
+  const [inspectedPkgActive, setInspectedPkgActive] = useState<string>('');
 
   const availableTargetApps = useMemo(() => {
     const map = new Map<string, string>();
@@ -120,10 +178,23 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   }, [userPackages]);
 
   const handleCopyText = async (key: string, text: string) => {
+    const confirmed = await confirmAction({
+      title: 'Salin Perintah Optimasi ADB?',
+      message: 'Baris perintah ADB di bawah akan disalin ke clipboard komputer Anda.',
+      details: text,
+      confirmLabel: 'Salin Perintah',
+    });
+    if (!confirmed) return;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(key);
       setTimeout(() => setCopiedId(null), 1800);
+      notifyQuickProcess(
+        'Salin Perintah Optimasi',
+        'Menyiapkan baris perintah ADB...',
+        'Menyalin ke clipboard...',
+        'Perintah optimasi berhasil disalin.'
+      );
     } catch {
       // Ignore clipboard failure
     }
@@ -138,7 +209,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
     setList(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
   };
 
-  const handleAddCustomApp = (
+  const handleAddCustomApp = async (
     val: string,
     setVal: (s: string) => void,
     list: string[],
@@ -146,8 +217,36 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   ) => {
     const clean = val.trim();
     if (!clean || !/^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/.test(clean)) return;
+    const confirmed = await confirmAction({
+      title: 'Tambahkan Aplikasi ke Daftar Target?',
+      message: `Package ID ${clean} akan ditambahkan ke daftar aplikasi target dan langsung dicentang.`,
+      confirmLabel: 'Tambahkan',
+    });
+    if (!confirmed) return;
     if (!list.includes(clean)) setList([...list, clean]);
     setVal('');
+  };
+
+  const handleDownloadTweakScript = async (
+    processTitle: string,
+    filename: string,
+    content: string,
+    count: number
+  ) => {
+    const confirmed = await confirmAction({
+      title: `Unduh ${processTitle}?`,
+      message: `Skrip optimasi untuk ${count} aplikasi terpilih akan diunduh ke komputer Anda.`,
+      details: `File: ${filename}`,
+      confirmLabel: 'Unduh Skrip',
+    });
+    if (!confirmed) return;
+    downloadTextFile(filename, content);
+    notifyQuickProcess(
+      processTitle,
+      `Menyiapkan skrip untuk ${count} aplikasi...`,
+      `Mengunduh ${filename}...`,
+      `${filename} selesai diunduh.`
+    );
   };
 
   const handleApplyBackgroundLimit = async (action: 'limit' | 'restore') => {
@@ -262,7 +361,19 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
               }`}
             >
               <Activity className="w-3.5 h-3.5 shrink-0" />
-              <span>Monitor HP &amp; Daya</span>
+              <span>Monitor HP &amp; Baterai</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('logcat')}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                subTab === 'logcat'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              <FileWarning className="w-3.5 h-3.5 shrink-0" />
+              <span>Live Logcat &amp; Crash</span>
             </button>
             <button
               type="button"
@@ -276,12 +387,139 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
               <Trash2 className="w-3.5 h-3.5 shrink-0" />
               <span>Log &amp; Sideloader</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('remote')}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                subTab === 'remote'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              <Terminal className="w-3.5 h-3.5 shrink-0" />
+              <span>Kontrol &amp; Terminal</span>
+            </button>
           </div>
         </div>
 
-        {/* === SUB-TAB 1: TWEAKS, 90HZ & DPI === */}
+        {/* === SUB-TAB 1: TWEAKS, 90HZ, SCENARIOS & DPI === */}
         {subTab === 'tweaks' && (
           <div className="pt-5 space-y-6">
+            {/* 1-Click Scenario Profiles & Rollback */}
+            <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
+              <div>
+                <div className="flex items-center gap-2 text-xs font-medium text-amber-300">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Skenario Otomatis &amp; Pemulihan Total</span>
+                </div>
+                <h2 className="text-base font-semibold text-slate-100 mt-1">
+                  Profil 1-Klik &amp; Rollback ke Pengaturan Pabrik
+                </h2>
+                <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
+                  Gabungkan pengaturan resolusi, 90Hz, animasi, Doze baterai, dan DNS AdGuard sekaligus dalam satu klik, atau kembalikan seluruh tweak ke setelan pabrik POCO M4 Pro kapan saja.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                {ONE_CLICK_SCENARIOS.map((sc) => {
+                  const borderTone =
+                    sc.tone === 'danger'
+                      ? 'border-red-500/40 bg-red-500/[0.04]'
+                      : sc.tone === 'emerald'
+                      ? 'border-emerald-500/40 bg-emerald-500/[0.04]'
+                      : sc.tone === 'sky'
+                      ? 'border-sky-500/40 bg-sky-500/[0.04]'
+                      : 'border-amber-400/40 bg-amber-400/[0.04]';
+
+                  const btnTone =
+                    sc.tone === 'danger'
+                      ? 'bg-red-500 text-white hover:bg-red-400'
+                      : sc.tone === 'emerald'
+                      ? 'bg-emerald-400 text-slate-950 hover:bg-emerald-300'
+                      : sc.tone === 'sky'
+                      ? 'bg-sky-400 text-slate-950 hover:bg-sky-300'
+                      : 'bg-amber-400 text-slate-950 hover:bg-amber-300';
+
+                  return (
+                    <div
+                      key={sc.id}
+                      className={`rounded-xl border p-4 flex flex-col justify-between gap-3.5 ${borderTone}`}
+                    >
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-semibold text-slate-300">
+                            {sc.badge}
+                          </span>
+                          <span className="text-slate-400">{sc.impact}</span>
+                        </div>
+                        <h3 className="text-sm font-semibold text-slate-100">
+                          {sc.title}
+                        </h3>
+                        <p className="text-xs text-slate-400 leading-relaxed">
+                          {sc.summary}
+                        </p>
+                        <ul className="space-y-1 pt-1">
+                          {sc.highlights.map((hl) => (
+                            <li
+                              key={hl}
+                              className="text-[11px] text-slate-300 flex items-start gap-1.5"
+                            >
+                              <span className="text-amber-400 font-bold">·</span>
+                              <span>{hl}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800/70">
+                        {isUsbConnected && (
+                          <button
+                            type="button"
+                            disabled={isExecuting}
+                            onClick={async () => {
+                              await onRunCommands(sc.title, sc.commands);
+                              onRefreshDensity();
+                              onRefreshDisplaySize();
+                            }}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap ${btnTone}`}
+                          >
+                            {sc.id === 'factory-rollback' ? (
+                              <RotateCcw className="w-3.5 h-3.5" />
+                            ) : (
+                              <Play className="w-3.5 h-3.5" />
+                            )}
+                            <span>Terapkan 1-Klik</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleCopyText(
+                              `scenario-${sc.id}`,
+                              sc.commands.map((c) => `adb shell ${c}`).join('\n')
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 text-slate-950 hover:bg-white transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          {copiedId === `scenario-${sc.id}` ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-emerald-700" />
+                              <span>Tersalin</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>Salin Perintah</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* Interactive Display DPI Tuner */}
             <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
               <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
@@ -315,11 +553,11 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                     <>
                       <button
                         type="button"
-                        onClick={() => {
-                          onRunCommands(`Ubah DPI ke ${targetDpi}`, [
+                        onClick={async () => {
+                          await onRunCommands(`Ubah DPI ke ${targetDpi}`, [
                             `wm density ${targetDpi}`,
                           ]);
-                          setTimeout(onRefreshDensity, 400);
+                          onRefreshDensity();
                         }}
                         disabled={isExecuting}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
@@ -329,9 +567,11 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          onRunCommands('Reset DPI Bawaan', ['wm density reset']);
-                          setTimeout(onRefreshDensity, 400);
+                        onClick={async () => {
+                          await onRunCommands('Reset DPI Bawaan', [
+                            'wm density reset',
+                          ]);
+                          onRefreshDensity();
                         }}
                         disabled={isExecuting}
                         className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
@@ -400,6 +640,94 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                       </div>
                     </button>
                   ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Gaming Display Resolution Switcher (720p HD+ vs FHD+ Native) */}
+            <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-3">
+              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-slate-200">
+                      <Monitor className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Resolusi Layar Gaming (HD+ 720p)</span>
+                    </span>
+                    {displaySize && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono text-amber-300 tabular-nums">
+                          Fisik: {displaySize.physical ?? '1080x2400'}
+                          {displaySize.override
+                            ? ` (Aktif: ${displaySize.override})`
+                            : ' (Bawaan FHD+)'}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  <h2 className="text-base font-semibold text-slate-100 mt-1">
+                    Turunkan Resolusi ke 720×1600 untuk FPS Lebih Stabil &amp; Hemat Baterai
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
+                    Mengurangi beban GPU Helio G96 / Dimensity 810 saat bermain game berat (Genshin, PUBG, Mobile Legends) dengan menurunkan resolusi sementara dari FHD+ ke HD+. Kembalikan ke FHD+ kapan saja dengan satu klik.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {isUsbConnected && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isExecuting}
+                        onClick={async () => {
+                          await onRunCommands('Aktifkan Mode Resolusi Gaming (720×1600)', [
+                            'wm size 720x1600',
+                          ]);
+                          onRefreshDisplaySize();
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <Play className="w-3.5 h-3.5 shrink-0" />
+                        <span>Mode Gaming (720p)</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isExecuting}
+                        onClick={async () => {
+                          await onRunCommands('Reset Resolusi FHD+ Bawaan', [
+                            'wm size reset',
+                          ]);
+                          onRefreshDisplaySize();
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                        <span>Reset FHD+</span>
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopyText(
+                        'res-gaming',
+                        'adb shell wm size 720x1600\n# Untuk kembali ke FHD+:\nadb shell wm size reset'
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-slate-100 text-slate-950 hover:bg-white transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    {copiedId === 'res-gaming' ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>Tersalin</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Salin Perintah</span>
+                      </>
+                    )}
+                  </button>
                 </div>
               </div>
             </div>
@@ -529,9 +857,11 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                   type="button"
                   disabled={bgSelected.length === 0}
                   onClick={() =>
-                    downloadTextFile(
+                    handleDownloadTweakScript(
+                      'Skrip Pembatas Background (.BAT)',
                       'poco-m4-pro-batasi-background.bat',
-                      generateBackgroundLimitScript(bgSelected, 'limit', 'bat')
+                      generateBackgroundLimitScript(bgSelected, 'limit', 'bat'),
+                      bgSelected.length
                     )
                   }
                   className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-100 text-slate-950 hover:bg-white transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
@@ -543,9 +873,11 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                   type="button"
                   disabled={bgSelected.length === 0}
                   onClick={() =>
-                    downloadTextFile(
+                    handleDownloadTweakScript(
+                      'Skrip Pembatas Background (.SH)',
                       'poco-m4-pro-batasi-background.sh',
-                      generateBackgroundLimitScript(bgSelected, 'limit', 'sh')
+                      generateBackgroundLimitScript(bgSelected, 'limit', 'sh'),
+                      bgSelected.length
                     )
                   }
                   className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
@@ -785,13 +1117,15 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                   permSelectedApps.length === 0 || selectedRuleIds.length === 0
                 }
                 onClick={() =>
-                  downloadTextFile(
+                  handleDownloadTweakScript(
+                    'Skrip Pembersih Izin (.BAT)',
                     'poco-m4-pro-cabut-izin.bat',
                     generatePermissionScript(
                       permSelectedApps,
                       (pkg) => buildPermCommands(pkg, 'revoke'),
                       'bat'
-                    )
+                    ),
+                    permSelectedApps.length
                   )
                 }
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-100 text-slate-950 hover:bg-white transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
@@ -806,13 +1140,15 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                   permSelectedApps.length === 0 || selectedRuleIds.length === 0
                 }
                 onClick={() =>
-                  downloadTextFile(
+                  handleDownloadTweakScript(
+                    'Skrip Pembersih Izin (.SH)',
                     'poco-m4-pro-cabut-izin.sh',
                     generatePermissionScript(
                       permSelectedApps,
                       (pkg) => buildPermCommands(pkg, 'revoke'),
                       'sh'
-                    )
+                    ),
+                    permSelectedApps.length
                   )
                 }
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
@@ -821,24 +1157,171 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                 <span>Skrip (.sh)</span>
               </button>
             </div>
+
+            {/* Live Per-App AppOps Inspector */}
+            <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-slate-800/80">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-100">
+                    Audit Status AppOps Per Aplikasi (Real-Time via USB)
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Periksa izin sensitif yang sedang aktif pada satu aplikasi tertentu dan ubah langsung statusnya (Izinkan / Blokir).
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="relative flex-1">
+                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={inspectPkgInput}
+                    onChange={(e) => setInspectPkgInput(e.target.value)}
+                    placeholder="Masukkan package ID (misal: com.zhiliaoapp.musically)"
+                    className="w-full pl-8 pr-3 py-2 text-xs font-mono bg-[#0B0E15] border border-slate-800 rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={!isUsbConnected || isExecuting || !isValidPackageId(inspectPkgInput)}
+                  onClick={async () => {
+                    const clean = inspectPkgInput.trim();
+                    const res = await onInspectAppOps(clean);
+                    setInspectedPkgActive(clean);
+                    setInspectedOps(res);
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Periksa Status AppOps</span>
+                </button>
+              </div>
+
+              {!isUsbConnected && (
+                <p className="text-xs text-slate-400">
+                  Hubungkan perangkat melalui USB untuk membaca dan mengubah status izin AppOps secara langsung.
+                </p>
+              )}
+
+              {inspectedOps && inspectedPkgActive && (
+                <div className="space-y-2">
+                  <div className="text-xs text-slate-300">
+                    Menampilkan 13 izin sensitif untuk{' '}
+                    <code className="font-mono text-amber-300">{inspectedPkgActive}</code>
+                  </div>
+                  <div className="divide-y divide-slate-800/70 rounded-lg border border-slate-800 bg-[#0B0E15] px-3 max-h-80 overflow-y-auto">
+                    {inspectedOps.map((entry) => {
+                      const isBlocked =
+                        entry.mode === 'ignore' || entry.mode === 'deny';
+                      return (
+                        <div
+                          key={entry.op}
+                          className="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-100">
+                              {entry.label}
+                            </div>
+                            <div className="text-[11px] font-mono text-slate-400">
+                              {entry.op} · Status:{' '}
+                              <span
+                                className={
+                                  isBlocked
+                                    ? 'text-emerald-400 font-semibold'
+                                    : 'text-amber-300 font-semibold'
+                                }
+                              >
+                                {entry.mode}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={isExecuting || isBlocked}
+                              onClick={async () => {
+                                const ok = await onToggleAppOp(
+                                  inspectedPkgActive,
+                                  entry.op,
+                                  'ignore'
+                                );
+                                if (ok) {
+                                  const refreshed = await onInspectAppOps(
+                                    inspectedPkgActive
+                                  );
+                                  setInspectedOps(refreshed);
+                                }
+                              }}
+                              className="px-2.5 py-1 text-[11px] font-semibold rounded border border-red-500/40 bg-red-500/10 text-red-300 hover:bg-red-500/20 disabled:opacity-40 cursor-pointer"
+                            >
+                              Blokir
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isExecuting || entry.mode === 'allow'}
+                              onClick={async () => {
+                                const ok = await onToggleAppOp(
+                                  inspectedPkgActive,
+                                  entry.op,
+                                  'allow'
+                                );
+                                if (ok) {
+                                  const refreshed = await onInspectAppOps(
+                                    inspectedPkgActive
+                                  );
+                                  setInspectedOps(refreshed);
+                                }
+                              }}
+                              className="px-2.5 py-1 text-[11px] font-semibold rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40 cursor-pointer"
+                            >
+                              Izinkan
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         )}
 
-        {/* === SUB-TAB 4: DEVICE MONITOR, POWER & SCREENSHOT === */}
+        {/* === SUB-TAB 4: DEVICE MONITOR, BATTERY DIAGNOSTICS, POWER & SCREENSHOT === */}
         {subTab === 'monitor' && (
           <DeviceMonitorPanel
             isUsbConnected={isUsbConnected}
             isExecuting={isExecuting}
             metrics={healthMetrics}
+            batteryDiagnostics={batteryDiagnostics}
+            ramProcesses={ramProcesses}
+            selectedIds={selectedIds}
             screenshotUrl={screenshotUrl}
             onConnectUsb={onConnectUsb}
             onRefreshMetrics={onRefreshMetrics}
+            onScanBatteryDiagnostics={onScanBatteryDiagnostics}
+            onScanRamProcesses={onScanRamProcesses}
+            onRunCommands={onRunCommands}
+            onAddToQueue={onAddToQueue}
             onCaptureScreenshot={onCaptureScreenshot}
             onReboot={onReboot}
           />
         )}
 
-        {/* === SUB-TAB 5: JUNK CLEANER, REPLACEMENTS & BATCH SIDELOADER === */}
+        {/* === SUB-TAB 5: LIVE LOGCAT & CRASH INSPECTOR === */}
+        {subTab === 'logcat' && (
+          <LogcatViewerPanel
+            isUsbConnected={isUsbConnected}
+            isExecuting={isExecuting}
+            entries={logcatEntries}
+            onConnectUsb={onConnectUsb}
+            onFetchLogcat={onFetchLogcat}
+            onClearLogcat={onClearLogcat}
+          />
+        )}
+
+        {/* === SUB-TAB 6: JUNK CLEANER, REPLACEMENTS & BATCH SIDELOADER === */}
         {subTab === 'cleaner' && (
           <JunkAndSideloaderPanel
             isUsbConnected={isUsbConnected}
@@ -847,6 +1330,17 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             onScanJunk={onScanJunk}
             onCleanJunkPaths={onCleanJunkPaths}
             onBatchInstallApks={onBatchInstallApks}
+          />
+        )}
+
+        {/* === SUB-TAB 7: REMOTE INPUT & INTERACTIVE ADB SHELL === */}
+        {subTab === 'remote' && (
+          <RemoteControlAndTerminalPanel
+            isUsbConnected={isUsbConnected}
+            isExecuting={isExecuting}
+            onConnectUsb={onConnectUsb}
+            onRunCommands={onRunCommands}
+            onRunTerminalCommand={onRunTerminalCommand}
           />
         )}
       </div>

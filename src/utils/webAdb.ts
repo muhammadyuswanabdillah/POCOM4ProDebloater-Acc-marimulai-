@@ -1,5 +1,11 @@
 // Minimal, self-contained WebUSB ADB client for Chromium browsers.
 // Supports shell commands and ADB sync: file pull/push for APK backup & restore.
+import {
+  isSafeRemoteApkPath,
+  isValidPackageId,
+  sanitizeLocalFilename,
+  sha256ShortFingerprint,
+} from './security';
 
 const ADB_CLASS = 0xff;
 const ADB_SUBCLASS = 0x42;
@@ -197,6 +203,28 @@ function encodeAdbPublicKey(nBytesBE: Uint8Array, eVal: bigint): string {
   view.setUint32(520, Number(eVal), true);
 
   return `${bytesToBase64(u8)} poco-debloater@webusb\0`;
+}
+
+export async function getAdbPublicKeyFingerprint(): Promise<string | null> {
+  try {
+    const saved = localStorage.getItem(KEY_STORAGE);
+    if (!saved) return null;
+    const parsed = JSON.parse(saved) as StoredRsaKey;
+    if (!parsed.adbPublicKey || typeof parsed.adbPublicKey !== 'string') {
+      return null;
+    }
+    return await sha256ShortFingerprint(parsed.adbPublicKey);
+  } catch {
+    return null;
+  }
+}
+
+export function resetStoredAdbKey(): void {
+  try {
+    localStorage.removeItem(KEY_STORAGE);
+  } catch {
+    // Ignore storage removal errors
+  }
 }
 
 async function getOrCreateAdbKey(): Promise<StoredRsaKey> {
@@ -776,13 +804,16 @@ export class WebAdbClient {
   }
 
   public async getPackageApkPaths(packageId: string): Promise<string[]> {
+    if (!isValidPackageId(packageId)) {
+      throw new Error('Format Package ID tidak valid.');
+    }
     const raw = await this.shell(`pm path ${packageId}`);
     return raw
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter((line) => line.startsWith('package:'))
       .map((line) => line.slice('package:'.length).trim())
-      .filter(Boolean);
+      .filter((p) => Boolean(p) && isSafeRemoteApkPath(p));
   }
 
   public async installApkFiles(
@@ -793,12 +824,16 @@ export class WebAdbClient {
     if (files.length === 0) {
       throw new Error('Tidak ada file APK untuk dipasang.');
     }
+    if (packageId && !isValidPackageId(packageId)) {
+      throw new Error('Format Package ID tujuan tidak valid.');
+    }
 
     if (files.length === 1) {
+      const safeName = sanitizeLocalFilename(files[0].filename);
       const remoteTmp = `/data/local/tmp/poco_restore_${Date.now()}.apk`;
-      onProgress?.(`Mengirim ${files[0].filename} ke perangkat...`);
+      onProgress?.(`Mengirim ${safeName} ke perangkat...`);
       await this.pushFile(remoteTmp, files[0].data);
-      onProgress?.(`Menginstal ${files[0].filename}...`);
+      onProgress?.(`Menginstal ${safeName}...`);
       const out = await this.shell(`pm install -r -d "${remoteTmp}"`);
       await this.shell(`rm -f "${remoteTmp}"`);
 
@@ -837,17 +872,18 @@ export class WebAdbClient {
     try {
       for (let i = 0; i < files.length; i++) {
         const f = files[i];
+        const safeName = sanitizeLocalFilename(f.filename);
         const remoteTmp = `/data/local/tmp/poco_split_${Date.now()}_${i}.apk`;
         tmpPaths.push(remoteTmp);
         onProgress?.(
-          `Mengirim split APK (${i + 1}/${files.length}): ${f.filename}...`
+          `Mengirim split APK (${i + 1}/${files.length}): ${safeName}...`
         );
         await this.pushFile(remoteTmp, f.data);
         const writeOut = await this.shell(
           `pm install-write -S ${f.data.length} ${sessionId} ${i} "${remoteTmp}"`
         );
         if (!writeOut.toLowerCase().includes('success')) {
-          throw new Error(`Gagal menulis split ${f.filename}: ${writeOut}`);
+          throw new Error(`Gagal menulis split ${safeName}: ${writeOut}`);
         }
       }
 
@@ -872,6 +908,9 @@ export class WebAdbClient {
     packageId: string,
     onProgress?: (msg: string) => void
   ): Promise<{ archiveData: Uint8Array; includedPaths: string[] }> {
+    if (!isValidPackageId(packageId)) {
+      throw new Error('Format Package ID tidak valid.');
+    }
     const candidateRelPaths = [
       `Android/data/${packageId}`,
       `Android/media/${packageId}`,
@@ -932,6 +971,9 @@ export class WebAdbClient {
     archiveData: Uint8Array,
     onProgress?: (msg: string) => void
   ): Promise<string> {
+    if (!isValidPackageId(packageId)) {
+      throw new Error('Format Package ID tidak valid.');
+    }
     const remoteTar = `/data/local/tmp/poco_restore_data_${Date.now()}.tar`;
     try {
       onProgress?.(`Mengirim arsip data ${packageId} ke POCO M4 Pro...`);
@@ -992,6 +1034,115 @@ export class WebAdbClient {
       physical: physMatch ? Number(physMatch[1]) : null,
       override: overMatch ? Number(overMatch[1]) : null,
     };
+  }
+
+  public async getDisplaySize(): Promise<{
+    physical: string | null;
+    override: string | null;
+  }> {
+    const out = await this.shell('wm size');
+    const physMatch = out.match(/Physical size:\s*(\d+x\d+)/i);
+    const overMatch = out.match(/Override size:\s*(\d+x\d+)/i);
+    return {
+      physical: physMatch ? physMatch[1] : null,
+      override: overMatch ? overMatch[1] : null,
+    };
+  }
+
+  public async getTopRamProcesses(): Promise<
+    Array<{
+      pid: string;
+      processName: string;
+      packageId: string;
+      ramMb: number;
+    }>
+  > {
+    const out = await this.shell(
+      "dumpsys meminfo | sed -n '/Total PSS by process:/,/Total PSS by OOM adjustment:/p' | head -n 40"
+    );
+    const rows: Array<{
+      pid: string;
+      processName: string;
+      packageId: string;
+      ramMb: number;
+    }> = [];
+
+    out.split(/\r?\n/).forEach((line) => {
+      const m = line.match(
+        /^\s*([\d.,]+)\s*K:\s+([a-zA-Z0-9_.:-]+)(?:\s+\(pid\s+(\d+))?/i
+      );
+      if (!m) return;
+      const kb = Number(m[1].replace(/[.,]/g, ''));
+      if (Number.isNaN(kb) || kb <= 0) return;
+      const processName = m[2].trim();
+      const packageId = processName.split(':')[0];
+      const pid = m[3] || '-';
+      rows.push({
+        pid,
+        processName,
+        packageId,
+        ramMb: Math.round((kb / 1024) * 10) / 10,
+      });
+    });
+
+    rows.sort((a, b) => b.ramMb - a.ramMb);
+    return rows.slice(0, 25);
+  }
+
+  public async getNetworkAndDnsStatus(): Promise<{
+    dnsMode: string;
+    dnsSpecifier: string;
+    wifiIp: string | null;
+    wifiScanAlways: boolean;
+    bleScanAlways: boolean;
+    stayAwake: string;
+  }> {
+    const cmd = [
+      'echo "DNS_MODE=$(settings get global private_dns_mode)"',
+      'echo "DNS_SPEC=$(settings get global private_dns_specifier)"',
+      'echo "WIFI_SCAN=$(settings get global wifi_scan_always_enabled)"',
+      'echo "BLE_SCAN=$(settings get global ble_scan_always_enabled)"',
+      'echo "STAY=$(settings get global stay_on_while_plugged_in)"',
+      'ip -4 addr show wlan0 2>/dev/null | grep inet | head -n 1',
+    ].join('; ');
+    const out = await this.shell(cmd);
+
+    const readVal = (key: string) => {
+      const m = out.match(new RegExp(`^${key}=(.*)$`, 'm'));
+      const v = m ? m[1].trim() : '';
+      return v === 'null' ? '' : v;
+    };
+
+    const ipMatch = out.match(/inet\s+(\d+\.\d+\.\d+\.\d+\/\d+)/);
+
+    return {
+      dnsMode: readVal('DNS_MODE') || 'opportunistic',
+      dnsSpecifier: readVal('DNS_SPEC') || '-',
+      wifiIp: ipMatch ? ipMatch[1] : null,
+      wifiScanAlways: readVal('WIFI_SCAN') === '1',
+      bleScanAlways: readVal('BLE_SCAN') === '1',
+      stayAwake: readVal('STAY') || '0',
+    };
+  }
+
+  public async getInstalledPackagesWithPaths(): Promise<
+    Array<{ packageId: string; apkPath: string }>
+  > {
+    const out = await this.shell('pm list packages -f');
+    const list: Array<{ packageId: string; apkPath: string }> = [];
+    out.split(/\r?\n/).forEach((line) => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('package:')) return;
+      const body = trimmed.slice('package:'.length);
+      const eqIdx = body.lastIndexOf('=');
+      if (eqIdx === -1) return;
+      const apkPath = body.slice(0, eqIdx).trim();
+      const packageId = body.slice(eqIdx + 1).trim();
+      if (packageId && isValidPackageId(packageId)) {
+        list.push({ packageId, apkPath });
+      }
+    });
+    return list;
   }
 
   public async getDeviceHealthMetrics(): Promise<{
@@ -1160,6 +1311,166 @@ export class WebAdbClient {
     return results;
   }
 
+  private sanitizeSdcardPath(rawPath: string): string {
+    const cleaned = rawPath.replace(/\/+$/, '') || '/sdcard';
+    if (
+      (cleaned !== '/sdcard' && !cleaned.startsWith('/sdcard/')) ||
+      cleaned.includes('..') ||
+      cleaned.includes('"') ||
+      cleaned.includes('`') ||
+      cleaned.includes('$')
+    ) {
+      throw new Error('Path penyimpanan internal tidak valid.');
+    }
+    return cleaned;
+  }
+
+  public async listSdcardDirectory(dirPath: string): Promise<
+    Array<{
+      name: string;
+      path: string;
+      isDir: boolean;
+      sizeBytes: number;
+    }>
+  > {
+    const safeDir = this.sanitizeSdcardPath(dirPath);
+    const cmd = `cd "${safeDir}" 2>/dev/null && for f in *; do [ -e "$f" ] || continue; if [ -d "$f" ]; then echo "D|0|$f"; else sz=$(stat -c %s "$f" 2>/dev/null); [ -z "$sz" ] && sz=0; echo "F|$sz|$f"; fi; done`;
+    const raw = await this.shell(cmd);
+
+    const items: Array<{
+      name: string;
+      path: string;
+      isDir: boolean;
+      sizeBytes: number;
+    }> = [];
+
+    raw.split(/\r?\n/).forEach((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      const parts = trimmed.split('|');
+      if (parts.length < 3) return;
+      const kind = parts[0];
+      const sizeBytes = Number(parts[1]) || 0;
+      const name = parts.slice(2).join('|');
+      if (!name || name === '.' || name === '..') return;
+      items.push({
+        name,
+        path: `${safeDir}/${name}`,
+        isDir: kind === 'D',
+        sizeBytes,
+      });
+    });
+
+    items.sort((a, b) => {
+      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      return a.name.localeCompare(b.name, 'id-ID');
+    });
+    return items;
+  }
+
+  public async getQuickFolderSizes(
+    paths: string[]
+  ): Promise<Record<string, number>> {
+    const safePaths = paths.map((p) => this.sanitizeSdcardPath(p));
+    if (safePaths.length === 0) return {};
+    const cmd = safePaths
+      .map((p) => `[ -d "${p}" ] && du -sk "${p}" 2>/dev/null`)
+      .join('; ');
+    const raw = await this.shell(cmd);
+    const sizes: Record<string, number> = {};
+    raw.split(/\r?\n/).forEach((line) => {
+      const m = line.trim().match(/^(\d+)\s+(.+)$/);
+      if (m) {
+        sizes[m[2].trim()] = Number(m[1]) || 0;
+      }
+    });
+    return sizes;
+  }
+
+  public async pullFilesArchiveTar(
+    baseDir: string,
+    relativeItems: string[],
+    onProgress?: (msg: string) => void
+  ): Promise<Uint8Array> {
+    const safeBase = this.sanitizeSdcardPath(baseDir);
+    if (relativeItems.length === 0) {
+      throw new Error('Tidak ada file atau folder yang dipilih untuk diarsipkan.');
+    }
+    const safeRelItems = relativeItems.map((rel) => {
+      if (
+        !rel ||
+        rel.startsWith('/') ||
+        rel.includes('..') ||
+        rel.includes('"') ||
+        rel.includes('`') ||
+        rel.includes('$')
+      ) {
+        throw new Error(`Nama item tidak valid: ${rel}`);
+      }
+      return rel;
+    });
+
+    const remoteTar = `/data/local/tmp/poco_files_${Date.now()}.tar`;
+    const quoted = safeRelItems.map((item) => `"${item}"`).join(' ');
+
+    try {
+      onProgress?.(`Mengarsipkan ${safeRelItems.length} item di POCO M4 Pro...`);
+      const tarOut = await this.shell(
+        `tar -cf "${remoteTar}" -C "${safeBase}" ${quoted}`
+      );
+      if (tarOut && tarOut.toLowerCase().includes('error')) {
+        throw new Error(tarOut);
+      }
+
+      onProgress?.('Mengunduh arsip file ke komputer...');
+      const data = await this.pullFile(remoteTar, (bytes) => {
+        onProgress?.(
+          `Mengunduh arsip file: ${(bytes / (1024 * 1024)).toFixed(1)} MB...`
+        );
+      });
+      if (data.length === 0) {
+        throw new Error('Arsip file kosong atau folder tidak berisi file.');
+      }
+      return data;
+    } finally {
+      try {
+        await this.shell(`rm -f "${remoteTar}"`);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+
+  public async restoreFilesArchiveTar(
+    archiveData: Uint8Array,
+    targetDir = '/sdcard',
+    onProgress?: (msg: string) => void
+  ): Promise<string> {
+    const safeTarget = this.sanitizeSdcardPath(targetDir);
+    const remoteTar = `/data/local/tmp/poco_restore_files_${Date.now()}.tar`;
+
+    try {
+      onProgress?.('Mengirim arsip file (.tar) ke perangkat...');
+      await this.pushFile(remoteTar, archiveData, (bytes) => {
+        onProgress?.(
+          `Mengirim arsip ke HP: ${(bytes / (1024 * 1024)).toFixed(1)} MB...`
+        );
+      });
+      onProgress?.(`Mengekstrak file ke ${safeTarget}...`);
+      const out = await this.shell(`tar -xf "${remoteTar}" -C "${safeTarget}"`);
+      if (out && out.toLowerCase().includes('error')) {
+        throw new Error(out);
+      }
+      return `Arsip file berhasil diekstrak ke ${safeTarget}.`;
+    } finally {
+      try {
+        await this.shell(`rm -f "${remoteTar}"`);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+
   public async captureScreenshot(): Promise<Uint8Array> {
     const remotePng = `/data/local/tmp/poco_shot_${Date.now()}.png`;
     try {
@@ -1176,6 +1487,279 @@ export class WebAdbClient {
         // Ignore cleanup errors
       }
     }
+  }
+
+  public async readLogcatSnapshot(options?: {
+    limit?: number;
+  }): Promise<LogcatEntry[]> {
+    const rawLimit = options?.limit ?? 300;
+    const safeLimit = Math.max(50, Math.min(600, Math.round(rawLimit)));
+    const raw = await this.shell(`logcat -d -v threadtime -t ${safeLimit}`);
+    const entries: LogcatEntry[] = [];
+    const lineRe =
+      /^(\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3})\s+(\d+)\s+(\d+)\s+([VDIWEF])\s+([^:]+):\s*(.*)$/;
+
+    raw.split(/\r?\n/).forEach((line, idx) => {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('--------- beginning of')) return;
+      const m = trimmed.match(lineRe);
+      if (m) {
+        const [, timestamp, pid, tid, levelRaw, tag, message] = m;
+        const level = levelRaw as LogcatEntry['level'];
+        const isCrash =
+          level === 'F' ||
+          /FATAL EXCEPTION|AndroidRuntime|ANR in|has died|SIGSEGV|SIGABRT|OutOfMemoryError/i.test(
+            `${tag} ${message}`
+          );
+        entries.push({
+          id: `${idx}-${timestamp}-${pid}`,
+          timestamp,
+          pid,
+          tid,
+          level,
+          tag: tag.trim(),
+          message,
+          isCrash,
+          raw: trimmed,
+        });
+      } else {
+        const isCrash =
+          /FATAL EXCEPTION|AndroidRuntime|ANR in|OutOfMemoryError/i.test(
+            trimmed
+          );
+        entries.push({
+          id: `${idx}-raw`,
+          timestamp: '-',
+          pid: '-',
+          tid: '-',
+          level: isCrash ? 'E' : 'I',
+          tag: 'System',
+          message: trimmed,
+          isCrash,
+          raw: trimmed,
+        });
+      }
+    });
+
+    return entries.reverse();
+  }
+
+  public async clearLogcatBuffer(): Promise<void> {
+    await this.shell('logcat -c');
+  }
+
+  public async getBatteryDiagnostics(): Promise<BatteryDiagnosticsData> {
+    const [battRaw, sysfsRaw, uidPkgRaw, statsRaw] = await Promise.all([
+      this.shell('dumpsys battery'),
+      this.shell(
+        [
+          'echo "CYCLE=$(cat /sys/class/power_supply/battery/cycle_count 2>/dev/null || true)"',
+          'echo "CFULL=$(cat /sys/class/power_supply/battery/charge_full 2>/dev/null || true)"',
+          'echo "CDESIGN=$(cat /sys/class/power_supply/battery/charge_full_design 2>/dev/null || true)"',
+          'echo "CURR=$(cat /sys/class/power_supply/battery/current_now 2>/dev/null || true)"',
+        ].join('; ')
+      ),
+      this.shell('pm list packages -U'),
+      this.shell(
+        "dumpsys batterystats --charged 2>/dev/null | sed -n '/Estimated power use/,/All kernel wake locks\\|Per-PID Stats/p' | head -n 60"
+      ),
+    ]);
+
+    const numMatch = (src: string, re: RegExp): number | null => {
+      const m = src.match(re);
+      if (!m) return null;
+      const n = Number(m[1]);
+      return Number.isFinite(n) ? n : null;
+    };
+
+    const readKv = (key: string): number | null => {
+      const m = sysfsRaw.match(new RegExp(`^${key}=(-?\\d+)`, 'm'));
+      if (!m) return null;
+      const n = Number(m[1]);
+      return Number.isFinite(n) ? n : null;
+    };
+
+    const level = numMatch(battRaw, /level:\s*(\d+)/i);
+    const tempTenths = numMatch(battRaw, /temperature:\s*(\d+)/i);
+    const voltageMv = numMatch(battRaw, /voltage:\s*(\d+)/i);
+    const statusCode = numMatch(battRaw, /status:\s*(\d+)/i);
+    const healthCode = numMatch(battRaw, /health:\s*(\d+)/i);
+    const chargeCounterRaw = numMatch(battRaw, /Charge counter:\s*(\d+)/i);
+    const techMatch = battRaw.match(/technology:\s*([^\r\n]+)/i);
+
+    const statusMap: Record<number, string> = {
+      2: 'Mengisi Daya',
+      3: 'Tidak Mengisi (Baterai)',
+      4: 'Tidak Mengisi',
+      5: 'Penuh',
+    };
+    const healthMap: Record<number, string> = {
+      2: 'Baik',
+      3: 'Terlalu Panas',
+      4: 'Rusak',
+      5: 'Tegangan Berlebih',
+      7: 'Dingin',
+    };
+
+    const chargeCounterMah =
+      chargeCounterRaw !== null && chargeCounterRaw > 0
+        ? Math.round(
+            chargeCounterRaw > 50000 ? chargeCounterRaw / 1000 : chargeCounterRaw
+          )
+        : null;
+
+    const rawFull = readKv('CFULL');
+    const chargeFullMah =
+      rawFull !== null && rawFull > 0
+        ? Math.round(rawFull > 50000 ? rawFull / 1000 : rawFull)
+        : null;
+
+    const rawDesign = readKv('CDESIGN');
+    const designCapacityMah =
+      rawDesign !== null && rawDesign > 1000
+        ? Math.round(rawDesign > 50000 ? rawDesign / 1000 : rawDesign)
+        : 5000;
+
+    let estimatedFullMah: number | null = chargeFullMah;
+    if (
+      estimatedFullMah === null &&
+      chargeCounterMah !== null &&
+      level !== null &&
+      level >= 15
+    ) {
+      estimatedFullMah = Math.round((chargeCounterMah / level) * 100);
+    }
+
+    const healthPercent =
+      estimatedFullMah !== null && designCapacityMah > 0
+        ? Math.max(
+            1,
+            Math.min(100, Math.round((estimatedFullMah / designCapacityMah) * 100))
+          )
+        : null;
+
+    const cycleCount = readKv('CYCLE');
+    const rawCurr = readKv('CURR');
+    const currentMa =
+      rawCurr !== null
+        ? Math.round(Math.abs(rawCurr) > 15000 ? rawCurr / 1000 : rawCurr)
+        : null;
+    const wattageW =
+      currentMa !== null && voltageMv !== null
+        ? Math.round(
+            ((Math.abs(currentMa) / 1000) * (voltageMv / 1000)) * 10
+          ) / 10
+        : null;
+
+    // Map numeric UID -> package IDs
+    const uidMap = new Map<string, string[]>();
+    uidPkgRaw.split(/\r?\n/).forEach((line) => {
+      const m = line.trim().match(/^package:([^\s]+)\s+uid:(\d+)/i);
+      if (!m) return;
+      const pkg = m[1].trim();
+      const numericUid = Number(m[2]);
+      if (!isValidPackageId(pkg) || !Number.isFinite(numericUid)) return;
+      const appIdOffset = numericUid % 100000;
+      const androidUid =
+        appIdOffset >= 10000 ? `u0a${appIdOffset - 10000}` : String(appIdOffset);
+      const list = uidMap.get(androidUid) ?? [];
+      list.push(pkg);
+      uidMap.set(androidUid, list);
+      uidMap.set(String(numericUid), list);
+    });
+
+    const drainList: BatteryDrainAppItem[] = [];
+    let totalMah = 0;
+    statsRaw.split(/\r?\n/).forEach((line) => {
+      const m = line.match(
+        /Uid\s+([a-zA-Z0-9_]+):\s*([\d.]+)(?:\s*\(.*?\))?/i
+      );
+      if (!m) return;
+      const uidKey = m[1].trim();
+      const mah = Number(m[2]);
+      if (!Number.isFinite(mah) || mah <= 0) return;
+      totalMah += mah;
+      const mappedPkgs = uidMap.get(uidKey);
+      const pkgLabel =
+        mappedPkgs && mappedPkgs.length > 0 ? mappedPkgs[0] : `UID ${uidKey}`;
+      if (!pkgLabel.includes('.')) return;
+      drainList.push({
+        uid: uidKey,
+        packageId: pkgLabel,
+        mah: Math.round(mah * 10) / 10,
+        pctOfTotal: null,
+      });
+    });
+
+    drainList.sort((a, b) => b.mah - a.mah);
+    const topDrainApps = drainList.slice(0, 12).map((item) => ({
+      ...item,
+      pctOfTotal:
+        totalMah > 0 ? Math.round((item.mah / totalMah) * 1000) / 10 : null,
+    }));
+
+    return {
+      level,
+      temperatureC: tempTenths !== null ? tempTenths / 10 : null,
+      voltageMv,
+      currentMa,
+      wattageW,
+      chargeCounterMah,
+      chargeFullMah,
+      designCapacityMah,
+      estimatedFullMah,
+      healthPercent,
+      cycleCount,
+      technology: techMatch ? techMatch[1].trim() : 'Li-Po',
+      statusText: (statusCode && statusMap[statusCode]) || 'Normal',
+      healthText: (healthCode && healthMap[healthCode]) || 'Baik',
+      topDrainApps,
+    };
+  }
+
+  public async inspectPackageAppOps(packageId: string): Promise<AppOpEntry[]> {
+    if (!isValidPackageId(packageId)) {
+      throw new Error('Format Package ID tidak valid.');
+    }
+    const raw = await this.shell(`cmd appops get ${packageId}`);
+    const parsedModes = new Map<string, { mode: AppOpEntry['mode']; raw: string }>();
+
+    raw.split(/\r?\n/).forEach((line) => {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('Uid mode:')) return;
+      const m = trimmed.match(/^([A-Z0-9_]+):\s*(allow|ignore|deny|default|foreground)/i);
+      if (m) {
+        parsedModes.set(m[1].toUpperCase(), {
+          mode: m[2].toLowerCase() as AppOpEntry['mode'],
+          raw: trimmed,
+        });
+      }
+    });
+
+    return INSPECTED_APP_OPS.map((def) => {
+      const hit = parsedModes.get(def.op);
+      return {
+        op: def.op,
+        label: def.label,
+        mode: hit ? hit.mode : 'default',
+        rawLine: hit ? hit.raw : `${def.op}: default`,
+      };
+    });
+  }
+
+  public async setPackageAppOp(
+    packageId: string,
+    op: string,
+    mode: 'allow' | 'ignore'
+  ): Promise<string> {
+    if (!isValidPackageId(packageId)) {
+      throw new Error('Format Package ID tidak valid.');
+    }
+    const upperOp = op.trim().toUpperCase();
+    if (!ALLOWED_APP_OPS_SET.has(upperOp)) {
+      throw new Error(`Operasi AppOps "${op}" tidak masuk daftar aman.`);
+    }
+    return await this.shell(`cmd appops set ${packageId} ${upperOp} ${mode}`);
   }
 
   public async rebootDevice(
@@ -1216,3 +1800,65 @@ export class WebAdbClient {
     this.interfaceNumber = -1;
   }
 }
+
+export interface LogcatEntry {
+  id: string;
+  timestamp: string;
+  pid: string;
+  tid: string;
+  level: 'V' | 'D' | 'I' | 'W' | 'E' | 'F';
+  tag: string;
+  message: string;
+  isCrash: boolean;
+  raw: string;
+}
+
+export interface BatteryDrainAppItem {
+  uid: string;
+  packageId: string;
+  mah: number;
+  pctOfTotal: number | null;
+}
+
+export interface BatteryDiagnosticsData {
+  level: number | null;
+  temperatureC: number | null;
+  voltageMv: number | null;
+  currentMa: number | null;
+  wattageW: number | null;
+  chargeCounterMah: number | null;
+  chargeFullMah: number | null;
+  designCapacityMah: number;
+  estimatedFullMah: number | null;
+  healthPercent: number | null;
+  cycleCount: number | null;
+  technology: string;
+  statusText: string;
+  healthText: string;
+  topDrainApps: BatteryDrainAppItem[];
+}
+
+export interface AppOpEntry {
+  op: string;
+  label: string;
+  mode: 'allow' | 'ignore' | 'deny' | 'default' | 'foreground';
+  rawLine: string;
+}
+
+const INSPECTED_APP_OPS: Array<{ op: string; label: string }> = [
+  { op: 'POST_NOTIFICATION', label: 'Kirim Notifikasi' },
+  { op: 'RUN_IN_BACKGROUND', label: 'Jalan di Latar Belakang' },
+  { op: 'RUN_ANY_IN_BACKGROUND', label: 'Latar Belakang Bebas' },
+  { op: 'WAKE_LOCK', label: 'Cegah HP Tidur (Wake Lock)' },
+  { op: 'COARSE_LOCATION', label: 'Lokasi Perkiraan (Jaringan)' },
+  { op: 'FINE_LOCATION', label: 'Lokasi Presisi (GPS)' },
+  { op: 'CAMERA', label: 'Akses Kamera' },
+  { op: 'RECORD_AUDIO', label: 'Rekam Mikrofon' },
+  { op: 'READ_CONTACTS', label: 'Baca Kontak' },
+  { op: 'READ_PHONE_STATE', label: 'Status Telepon & ID Perangkat' },
+  { op: 'READ_CLIPBOARD', label: 'Baca Clipboard' },
+  { op: 'SYSTEM_ALERT_WINDOW', label: 'Tampil di Atas Aplikasi Lain' },
+  { op: 'REQUEST_INSTALL_PACKAGES', label: 'Pasang APK Eksternal' },
+];
+
+const ALLOWED_APP_OPS_SET = new Set(INSPECTED_APP_OPS.map((item) => item.op));

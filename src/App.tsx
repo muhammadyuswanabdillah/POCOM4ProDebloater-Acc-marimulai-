@@ -4,20 +4,57 @@ import { Header, ActiveTab } from './components/Header';
 import { PackageManager } from './components/PackageManager';
 import { ExecutionSidebar, LogEntry } from './components/ExecutionSidebar';
 import { BackupRestoreView } from './components/BackupRestoreView';
-import { AdRemovalGuide } from './components/AdRemovalGuide';
+import { AdRemovalGuide, NetworkDnsStatus } from './components/AdRemovalGuide';
 import { PerformanceTweaks } from './components/PerformanceTweaks';
 import { AdbSetupGuide } from './components/AdbSetupGuide';
-import { DeviceHealthMetrics } from './components/DeviceMonitorPanel';
+import { UpdateLogView } from './components/UpdateLogView';
+import { SecurityPanel } from './components/SecurityPanel';
+import { AppLockScreen } from './components/AppLockScreen';
+import { OfflineIndicator } from './components/PWAInstallButton';
+import {
+  DeviceHealthMetrics,
+  RamProcessItem,
+} from './components/DeviceMonitorPanel';
 import { JunkFolderItem } from './components/JunkAndSideloaderPanel';
 import {
+  DeviceFileEntry,
+  QUICK_MEDIA_FOLDERS,
+} from './components/FileTransferPanel';
+import {
+  ProcessNotificationProvider,
+  useProcessNotification,
+  waitBriefUiBeat,
+} from './components/ProcessNotificationContext';
+import {
+  AD_SETTINGS_CHECKLIST,
+  COMMON_BACKGROUND_TARGETS,
   DeviceModel,
   POCO_PACKAGES,
   PocoPackage,
   PresetId,
+  SAFETY_LABELS,
 } from './data/pocoPackages';
-import { ActionMode, buildShellCommand, downloadTextFile } from './utils/scriptGenerator';
+import {
+  SecurityLockConfig,
+  clearSecurityLockConfig,
+  escapeCsvCell,
+  isValidPackageId,
+  loadSecurityLockConfig,
+  sanitizeLocalFilename,
+  sanitizePackageIdList,
+  validateTerminalShellCommand,
+} from './utils/security';
+import {
+  ActionMode,
+  buildShellCommand,
+  downloadBinaryFile,
+  downloadTextFile,
+} from './utils/scriptGenerator';
 import {
   AdbDeviceInfo,
+  AppOpEntry,
+  BatteryDiagnosticsData,
+  LogcatEntry,
   WebAdbClient,
   isWebUsbSupported,
 } from './utils/webAdb';
@@ -62,7 +99,14 @@ function nowTimeLabel(): string {
   });
 }
 
-export default function App() {
+function AppContent() {
+  const {
+    startProcess,
+    progressProcess,
+    finishProcess,
+    notifyQuickProcess,
+    confirmAction,
+  } = useProcessNotification();
   const [activeTab, setActiveTab] = useState<ActiveTab>('packages');
 
   const [model, setModel] = useState<DeviceModel>(() => {
@@ -143,11 +187,39 @@ export default function App() {
     physical: number | null;
     override: number | null;
   } | null>(null);
+  const [displaySize, setDisplaySize] = useState<{
+    physical: string | null;
+    override: string | null;
+  } | null>(null);
   const [healthMetrics, setHealthMetrics] =
     useState<DeviceHealthMetrics | null>(null);
+  const [batteryDiagnostics, setBatteryDiagnostics] =
+    useState<BatteryDiagnosticsData | null>(null);
+  const [ramProcesses, setRamProcesses] = useState<RamProcessItem[] | null>(
+    null
+  );
+  const [logcatEntries, setLogcatEntries] = useState<LogcatEntry[] | null>(
+    null
+  );
+  const [networkDnsStatus, setNetworkDnsStatus] =
+    useState<NetworkDnsStatus | null>(null);
   const [screenshotUrl, setScreenshotUrl] = useState<string | null>(null);
   const [junkItems, setJunkItems] = useState<JunkFolderItem[] | null>(null);
+  const [currentSdcardPath, setCurrentSdcardPath] = useState<string>('/sdcard');
+  const [sdCardEntries, setSdCardEntries] = useState<DeviceFileEntry[] | null>(
+    null
+  );
+  const [quickFolderSizes, setQuickFolderSizes] = useState<Record<
+    string,
+    number
+  > | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [securityConfig, setSecurityConfig] = useState<SecurityLockConfig>(() =>
+    loadSecurityLockConfig()
+  );
+  const [isAppLocked, setIsAppLocked] = useState<boolean>(
+    () => loadSecurityLockConfig().enabled
+  );
 
   const reloadBackups = useCallback(async () => {
     try {
@@ -217,6 +289,42 @@ export default function App() {
     }
   }, [autoBackupBeforeUninstall]);
 
+  // Idle auto-lock monitor when PIN Lock is enabled
+  useEffect(() => {
+    if (
+      !securityConfig.enabled ||
+      isAppLocked ||
+      securityConfig.autoLockMinutes <= 0
+    ) {
+      return;
+    }
+    const timeoutMs = securityConfig.autoLockMinutes * 60 * 1000;
+    let timerId = window.setTimeout(() => setIsAppLocked(true), timeoutMs);
+
+    const resetTimer = () => {
+      window.clearTimeout(timerId);
+      timerId = window.setTimeout(() => setIsAppLocked(true), timeoutMs);
+    };
+
+    const events: Array<keyof WindowEventMap> = [
+      'pointerdown',
+      'keydown',
+      'mousemove',
+      'scroll',
+    ];
+    events.forEach((ev) =>
+      window.addEventListener(ev, resetTimer, { passive: true })
+    );
+    return () => {
+      window.clearTimeout(timerId);
+      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+    };
+  }, [
+    securityConfig.enabled,
+    securityConfig.autoLockMinutes,
+    isAppLocked,
+  ]);
+
   const allPackages = useMemo(
     () => [...POCO_PACKAGES, ...customPackages],
     [customPackages]
@@ -273,6 +381,15 @@ export default function App() {
     }
   };
 
+  const refreshDisplaySize = async (client: WebAdbClient) => {
+    try {
+      const sz = await client.getDisplaySize();
+      setDisplaySize(sz);
+    } catch {
+      // Ignore display size read failure
+    }
+  };
+
   const refreshHealthMetrics = async (client: WebAdbClient) => {
     try {
       const metrics = await client.getDeviceHealthMetrics();
@@ -289,37 +406,102 @@ export default function App() {
     setUserPackages(null);
     setSystemPackages(null);
     setDisplayDensity(null);
+    setDisplaySize(null);
     setHealthMetrics(null);
+    setBatteryDiagnostics(null);
+    setRamProcesses(null);
+    setLogcatEntries(null);
+    setNetworkDnsStatus(null);
     setJunkItems(null);
+    setCurrentSdcardPath('/sdcard');
+    setSdCardEntries(null);
+    setQuickFolderSizes(null);
     setScreenshotUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return null;
     });
   };
 
+  const handleManualRescanPackages = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Pindai Ulang Paket HP?',
+      message:
+        'Aplikasi akan membaca ulang daftar seluruh paket aplikasi pengguna dan sistem dari POCO M4 Pro melalui ADB.',
+      confirmLabel: 'Ya, Pindai Ulang',
+    });
+    if (!confirmed) return;
+    const nId = startProcess(
+      'Pemindaian Paket Aplikasi',
+      'Menyiapkan pembacaan daftar paket di perangkat...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      progressProcess(nId, 'Membaca aplikasi pengguna & sistem via ADB...', 45);
+      const detailed = await client.listInstalledPackagesDetailed();
+      setInstalledPackages(detailed.all);
+      setUserPackages(detailed.user);
+      setSystemPackages(detailed.system);
+      const msg = `Terdeteksi ${detailed.all.size} paket (${detailed.user.size} pengguna, ${detailed.system.size} sistem).`;
+      appendLog('pm list packages', msg, 'info');
+      finishProcess(nId, 'success', msg);
+    } catch (err) {
+      finishProcess(
+        nId,
+        'error',
+        err instanceof Error ? err.message : 'Gagal memindai paket perangkat.'
+      );
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
   const handleToggleUsb = async () => {
     if (isUsbConnected && adbRef.current) {
+      const confirmed = await confirmAction({
+        title: 'Putuskan Koneksi USB?',
+        message:
+          'Sesi WebUSB ADB dengan POCO M4 Pro akan ditutup. Anda perlu menghubungkan ulang untuk menjalankan aksi langsung.',
+        confirmLabel: 'Putuskan Koneksi',
+      });
+      if (!confirmed) return;
+      const nId = startProcess(
+        'Memutus Koneksi USB',
+        'Menutup sesi WebUSB ADB dengan perangkat...'
+      );
+      await waitBriefUiBeat(110);
+      progressProcess(nId, 'Melepaskan antarmuka USB...', 60);
       await adbRef.current.disconnect();
       adbRef.current = null;
       resetDeviceSessionStates();
       setUsbError(null);
+      finishProcess(nId, 'success', 'Koneksi USB berhasil diputuskan.');
       return;
     }
 
     if (!isWebUsbSupported()) {
-      setUsbError(
-        'Browser ini tidak mendukung WebUSB. Buka aplikasi di Google Chrome / Microsoft Edge pada tab langsung, atau unduh Skrip Windows (.bat) / Mac-Linux (.sh) di Panel Eksekusi.'
-      );
+      const msg =
+        'Browser ini tidak mendukung WebUSB. Buka aplikasi di Google Chrome / Microsoft Edge pada tab langsung, atau unduh Skrip Windows (.bat) / Mac-Linux (.sh) di Panel Eksekusi.';
+      setUsbError(msg);
+      const nId = startProcess('Koneksi WebUSB', 'Memeriksa dukungan browser...');
+      finishProcess(nId, 'error', msg);
       return;
     }
 
     setUsbError(null);
     setIsConnecting(true);
+    const nId = startProcess(
+      'Menghubungkan POCO M4 Pro (WebUSB)',
+      'Menunggu Anda memilih perangkat di jendela browser...'
+    );
     const client = new WebAdbClient();
 
     try {
       const info = await client.connect((statusMsg) => {
         appendLog('WebUSB ADB', statusMsg, 'info');
+        progressProcess(nId, statusMsg, 40);
       });
       adbRef.current = client;
       setDeviceInfo(info);
@@ -332,9 +514,23 @@ export default function App() {
         setModel('4g');
       }
 
+      progressProcess(nId, 'Memindai daftar aplikasi & sensor HP...', 75);
       await scanInstalledPackages(client);
       await refreshDisplayDensity(client);
+      await refreshDisplaySize(client);
       await refreshHealthMetrics(client);
+      try {
+        const rootEntries = await client.listSdcardDirectory('/sdcard');
+        setCurrentSdcardPath('/sdcard');
+        setSdCardEntries(rootEntries);
+      } catch {
+        // Ignore initial sdcard listing failure
+      }
+      finishProcess(
+        nId,
+        'success',
+        `Terhubung ke ${info.modelName} (${info.deviceCodename} · Android ${info.androidVersion}).`
+      );
     } catch (err) {
       await client.disconnect();
       const message =
@@ -347,13 +543,20 @@ export default function App() {
         message.toLowerCase().includes('disallowed') ||
         message.toLowerCase().includes('access denied')
       ) {
-        setUsbError(
-          'Akses WebUSB diblokir oleh kebijakan jendela iframe/preview. Buka aplikasi di tab browser penuh (Chrome/Edge) untuk koneksi USB langsung, atau gunakan tombol Skrip Windows (.bat) / Mac-Linux (.sh).'
-        );
+        const policyMsg =
+          'Akses WebUSB diblokir oleh kebijakan jendela iframe/preview. Buka aplikasi di tab browser penuh (Chrome/Edge) untuk koneksi USB langsung, atau gunakan tombol Skrip Windows (.bat) / Mac-Linux (.sh).';
+        setUsbError(policyMsg);
+        finishProcess(nId, 'error', policyMsg);
       } else if (message.toLowerCase().includes('no device selected')) {
         setUsbError(null);
+        finishProcess(
+          nId,
+          'error',
+          'Pemilihan perangkat USB dibatalkan sebelum koneksi dimulai.'
+        );
       } else {
         setUsbError(message);
+        finishProcess(nId, 'error', message);
       }
     } finally {
       setIsConnecting(false);
@@ -415,14 +618,37 @@ export default function App() {
     const client = adbRef.current;
     if (!client || !client.isConnected() || pkgIds.length === 0) return;
 
+    const confirmed = await confirmAction({
+      title: 'Cadangkan APK ke Memori Lokal?',
+      message:
+        'File APK dari paket yang dipilih akan ditarik dari HP dan disimpan ke penyimpanan lokal browser.',
+      details: `${pkgIds.length} paket dipilih:\n${pkgIds.slice(0, 6).join('\n')}${pkgIds.length > 6 ? `\n...dan ${pkgIds.length - 6} paket lainnya` : ''}`,
+      confirmLabel: 'Mulai Backup APK',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      `Backup APK (${pkgIds.length} Paket)`,
+      'Menyiapkan penarikan file APK dari POCO M4 Pro...'
+    );
     setIsExecuting(true);
     setUsbError(null);
+    let okCount = 0;
     try {
-      for (const id of pkgIds) {
+      await waitBriefUiBeat();
+      for (let idx = 0; idx < pkgIds.length; idx++) {
+        const id = pkgIds[idx];
         const pkg = allPackages.find((p) => p.id === id);
         const appName = pkg?.name ?? id;
+        const pct = Math.round(((idx + 0.3) / pkgIds.length) * 100);
+        progressProcess(
+          nId,
+          `(${idx + 1}/${pkgIds.length}) Mencadangkan ${appName}...`,
+          pct
+        );
         try {
-          await pullAndStoreApk(client, id, appName);
+          const saved = await pullAndStoreApk(client, id, appName);
+          if (saved) okCount++;
         } catch (err) {
           appendLog(
             `backup ${id}`,
@@ -432,6 +658,19 @@ export default function App() {
         }
       }
       await reloadBackups();
+      finishProcess(
+        nId,
+        okCount > 0 ? 'success' : 'error',
+        okCount > 0
+          ? `Berhasil mencadangkan ${okCount} dari ${pkgIds.length} paket APK ke memori lokal.`
+          : 'Tidak ada file APK yang berhasil dicadangkan.'
+      );
+    } catch (err) {
+      finishProcess(
+        nId,
+        'error',
+        err instanceof Error ? err.message : 'Gagal mencadangkan APK.'
+      );
     } finally {
       setBackupProgressText(null);
       setIsExecuting(false);
@@ -442,23 +681,48 @@ export default function App() {
     const client = adbRef.current;
     if (!client || !client.isConnected()) return;
 
+    const confirmed = await confirmAction({
+      title: 'Pulihkan Aplikasi ke HP?',
+      message: `Aplikasi ${record.appName} akan diinstal ulang ke POCO M4 Pro melalui koneksi ADB.`,
+      details: `Paket: ${record.packageId}\nJumlah file: ${record.files.length} APK (${formatBytes(record.totalBytes)})`,
+      confirmLabel: 'Pulihkan ke HP',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      `Pulihkan APK: ${record.appName}`,
+      `Menyiapkan instalasi ${record.files.length} file APK ke HP...`
+    );
     setIsExecuting(true);
     setUsbError(null);
     try {
+      await waitBriefUiBeat();
       setBackupProgressText(`Memulihkan ${record.appName} ke perangkat...`);
+      progressProcess(
+        nId,
+        `Mengirim & menginstal ${record.appName} ke perangkat...`,
+        40
+      );
       const out = await client.installApkFiles(
         record.files.map((f) => ({ filename: f.filename, data: f.data })),
         record.packageId,
-        (msg) => setBackupProgressText(msg)
+        (msg) => {
+          setBackupProgressText(msg);
+          progressProcess(nId, msg, 75);
+        }
       );
       appendLog(`restore ${record.packageId}`, out, 'ok');
       await scanInstalledPackages(client);
-    } catch (err) {
-      appendLog(
-        `restore ${record.packageId}`,
-        err instanceof Error ? err.message : 'Gagal memulihkan APK.',
-        'error'
+      finishProcess(
+        nId,
+        'success',
+        `${record.appName} berhasil dipulihkan ke POCO M4 Pro.`
       );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal memulihkan APK.';
+      appendLog(`restore ${record.packageId}`, msg, 'error');
+      finishProcess(nId, 'error', msg);
     } finally {
       setBackupProgressText(null);
       setIsExecuting(false);
@@ -473,75 +737,173 @@ export default function App() {
   };
 
   const handleDeleteBackup = async (packageId: string) => {
+    const confirmed = await confirmAction({
+      title: 'Hapus Cadangan APK?',
+      message: `Arsip cadangan APK untuk ${packageId} akan dihapus permanen dari penyimpanan lokal browser.`,
+      confirmLabel: 'Hapus Permanen',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Hapus Cadangan APK',
+      `Menghapus arsip ${packageId} dari penyimpanan lokal...`
+    );
+    await waitBriefUiBeat(100);
+    progressProcess(nId, 'Memperbarui indeks database lokal...', 60);
     await deleteApkBackup(packageId);
     await reloadBackups();
+    finishProcess(nId, 'success', `Cadangan ${packageId} dihapus.`);
   };
 
   const handleClearAllBackups = async () => {
+    const confirmed = await confirmAction({
+      title: 'Hapus Semua Cadangan APK?',
+      message: `Seluruh ${apkBackups.length} cadangan APK di penyimpanan lokal browser akan dihapus permanen.`,
+      confirmLabel: 'Hapus Semua',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Kosongkan Gudang APK',
+      'Menghapus seluruh cadangan APK lokal...'
+    );
+    await waitBriefUiBeat(100);
+    progressProcess(nId, 'Membersihkan penyimpanan IndexedDB...', 60);
     await clearAllApkBackups();
     await reloadBackups();
+    finishProcess(nId, 'success', 'Seluruh cadangan APK berhasil dihapus.');
   };
 
   const handleImportLocalApks = async (
     fileList: FileList,
     customPkgId?: string
-  ) => {
+  ): Promise<boolean> => {
     const filesArr = Array.from(fileList);
-    if (filesArr.length === 0) return;
+    if (filesArr.length === 0) return false;
 
-    const firstFile = filesArr[0];
-    const inferredPkgId =
-      customPkgId ||
-      firstFile.name
-        .replace(/\.apk$/i, '')
-        .replace(/_(base|split_.*)$/i, '');
+    const confirmed = await confirmAction({
+      title: 'Simpan File .APK Lokal?',
+      message:
+        'File APK dari komputer akan dimuat dan disimpan ke gudang cadangan lokal browser agar siap dipulihkan ke HP.',
+      details: filesArr
+        .map((f) => `${f.name} (${formatBytes(f.size)})`)
+        .join('\n'),
+      confirmLabel: 'Simpan ke Gudang',
+    });
+    if (!confirmed) return false;
 
-    if (!inferredPkgId) {
-      throw new Error('Nama file APK atau package ID tidak valid.');
+    const nId = startProcess(
+      'Muat File .APK Lokal',
+      `Membaca ${filesArr.length} file APK dari komputer...`
+    );
+    try {
+      await waitBriefUiBeat(120);
+      const firstFile = filesArr[0];
+      const rawCandidate = (
+        customPkgId ||
+        firstFile.name
+          .replace(/\.apk$/i, '')
+          .replace(/_(base|split_.*)$/i, '')
+      ).trim();
+
+      if (!rawCandidate || !isValidPackageId(rawCandidate)) {
+        throw new Error(
+          'Package ID atau nama file tidak valid (gunakan format seperti com.contoh.app).'
+        );
+      }
+      const inferredPkgId = rawCandidate;
+
+      const loadedFiles: ApkBackupFile[] = [];
+      let totalBytes = 0;
+
+      for (let i = 0; i < filesArr.length; i++) {
+        const file = filesArr[i];
+        const safeName = sanitizeLocalFilename(file.name);
+        progressProcess(
+          nId,
+          `Memuat ${safeName} (${i + 1}/${filesArr.length})...`,
+          Math.round(((i + 0.5) / filesArr.length) * 90)
+        );
+        const buf = new Uint8Array(await file.arrayBuffer());
+        loadedFiles.push({
+          filename: safeName,
+          remotePath: 'local-import',
+          data: buf,
+        });
+        totalBytes += buf.length;
+      }
+
+      const matchedPkg = allPackages.find((p) => p.id === inferredPkgId);
+      const record: ApkBackupRecord = {
+        packageId: inferredPkgId,
+        appName: matchedPkg?.name ?? inferredPkgId,
+        createdAt: Date.now(),
+        totalBytes,
+        deviceModel: 'File Lokal (.apk)',
+        files: loadedFiles,
+      };
+
+      await saveApkBackup(record);
+      await reloadBackups();
+      finishProcess(
+        nId,
+        'success',
+        `${record.appName} (${formatBytes(totalBytes)}) tersimpan ke gudang APK lokal.`
+      );
+      return true;
+    } catch (err) {
+      finishProcess(
+        nId,
+        'error',
+        err instanceof Error ? err.message : 'Gagal memuat file APK.'
+      );
+      throw err;
     }
-
-    const loadedFiles: ApkBackupFile[] = [];
-    let totalBytes = 0;
-
-    for (const file of filesArr) {
-      const buf = new Uint8Array(await file.arrayBuffer());
-      loadedFiles.push({
-        filename: file.name,
-        remotePath: 'local-import',
-        data: buf,
-      });
-      totalBytes += buf.length;
-    }
-
-    const matchedPkg = allPackages.find((p) => p.id === inferredPkgId);
-    const record: ApkBackupRecord = {
-      packageId: inferredPkgId,
-      appName: matchedPkg?.name ?? inferredPkgId,
-      createdAt: Date.now(),
-      totalBytes,
-      deviceModel: 'File Lokal (.apk)',
-      files: loadedFiles,
-    };
-
-    await saveApkBackup(record);
-    await reloadBackups();
   };
 
   const handleBackupDataPackageIds = async (pkgIds: string[]) => {
     const client = adbRef.current;
     if (!client || !client.isConnected() || pkgIds.length === 0) return;
 
+    const confirmed = await confirmAction({
+      title: 'Cadangkan Data Aplikasi (.TAR)?',
+      message:
+        'Folder Android/data, media, dan obb untuk paket yang dipilih akan diarsipkan ke penyimpanan lokal browser.',
+      details: `${pkgIds.length} paket dipilih:\n${pkgIds.slice(0, 6).join('\n')}${pkgIds.length > 6 ? `\n...dan ${pkgIds.length - 6} paket lainnya` : ''}`,
+      confirmLabel: 'Mulai Backup Data',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      `Backup Data Aplikasi (${pkgIds.length} Paket)`,
+      'Menyiapkan pengarsipan folder Android/data, media & obb...'
+    );
     setIsExecuting(true);
     setUsbError(null);
+    let okCount = 0;
     try {
-      for (const id of pkgIds) {
+      await waitBriefUiBeat();
+      for (let idx = 0; idx < pkgIds.length; idx++) {
+        const id = pkgIds[idx];
         const pkg = allPackages.find((p) => p.id === id);
         const appName = pkg?.name ?? id;
+        progressProcess(
+          nId,
+          `(${idx + 1}/${pkgIds.length}) Memeriksa data ${appName}...`,
+          Math.round(((idx + 0.2) / pkgIds.length) * 100)
+        );
         try {
           const { archiveData, includedPaths } =
-            await client.pullPackageDataTar(id, (msg) =>
-              setBackupProgressText(msg)
-            );
+            await client.pullPackageDataTar(id, (msg) => {
+              setBackupProgressText(msg);
+              progressProcess(
+                nId,
+                msg,
+                Math.round(((idx + 0.7) / pkgIds.length) * 100)
+              );
+            });
           const record: AppDataBackupRecord = {
             packageId: id,
             appName,
@@ -554,6 +916,7 @@ export default function App() {
             archiveData,
           };
           await saveAppDataBackup(record);
+          okCount++;
           appendLog(
             `backup-data ${id}`,
             `Berhasil mencadangkan data (${includedPaths.join(', ')}) sebesar ${formatBytes(archiveData.length)}.`,
@@ -568,6 +931,19 @@ export default function App() {
         }
       }
       await reloadBackups();
+      finishProcess(
+        nId,
+        okCount > 0 ? 'success' : 'error',
+        okCount > 0
+          ? `Berhasil mencadangkan data untuk ${okCount} aplikasi.`
+          : 'Tidak ditemukan folder Android/data|media|obb pada paket terpilih.'
+      );
+    } catch (err) {
+      finishProcess(
+        nId,
+        'error',
+        err instanceof Error ? err.message : 'Gagal mencadangkan data aplikasi.'
+      );
     } finally {
       setBackupProgressText(null);
       setIsExecuting(false);
@@ -578,21 +954,42 @@ export default function App() {
     const client = adbRef.current;
     if (!client || !client.isConnected()) return;
 
+    const confirmed = await confirmAction({
+      title: 'Pulihkan Data Aplikasi ke HP?',
+      message: `Arsip data untuk ${record.appName} akan diekstrak ke penyimpanan internal HP melalui ADB.`,
+      details: `Paket: ${record.packageId}\nArsip: ${record.archiveFilename} (${formatBytes(record.totalBytes)})`,
+      confirmLabel: 'Pulihkan Data',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      `Pulihkan Data: ${record.appName}`,
+      `Menyiapkan ekstraksi ${record.archiveFilename} ke perangkat...`
+    );
     setIsExecuting(true);
     setUsbError(null);
     try {
+      await waitBriefUiBeat();
+      progressProcess(
+        nId,
+        `Mengirim arsip data ${record.appName} ke perangkat...`,
+        45
+      );
       const out = await client.restorePackageDataTar(
         record.packageId,
         record.archiveData,
-        (msg) => setBackupProgressText(msg)
+        (msg) => {
+          setBackupProgressText(msg);
+          progressProcess(nId, msg, 75);
+        }
       );
       appendLog(`restore-data ${record.packageId}`, out, 'ok');
+      finishProcess(nId, 'success', out);
     } catch (err) {
-      appendLog(
-        `restore-data ${record.packageId}`,
-        err instanceof Error ? err.message : 'Gagal memulihkan data aplikasi.',
-        'error'
-      );
+      const msg =
+        err instanceof Error ? err.message : 'Gagal memulihkan data aplikasi.';
+      appendLog(`restore-data ${record.packageId}`, msg, 'error');
+      finishProcess(nId, 'error', msg);
     } finally {
       setBackupProgressText(null);
       setIsExecuting(false);
@@ -600,45 +997,118 @@ export default function App() {
   };
 
   const handleDeleteDataBackup = async (packageId: string) => {
+    const confirmed = await confirmAction({
+      title: 'Hapus Arsip Data?',
+      message: `Cadangan data aplikasi untuk ${packageId} akan dihapus permanen dari penyimpanan lokal browser.`,
+      confirmLabel: 'Hapus Permanen',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Hapus Arsip Data',
+      `Menghapus arsip data ${packageId}...`
+    );
+    await waitBriefUiBeat(100);
+    progressProcess(nId, 'Memperbarui database lokal...', 60);
     await deleteAppDataBackup(packageId);
     await reloadBackups();
+    finishProcess(nId, 'success', `Arsip data ${packageId} dihapus.`);
   };
 
   const handleClearAllDataBackups = async () => {
+    const confirmed = await confirmAction({
+      title: 'Kosongkan Semua Arsip Data?',
+      message: `Seluruh ${dataBackups.length} arsip data aplikasi (.tar) akan dihapus permanen dari penyimpanan lokal browser.`,
+      confirmLabel: 'Kosongkan Semua',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Kosongkan Arsip Data',
+      'Menghapus seluruh cadangan data .tar lokal...'
+    );
+    await waitBriefUiBeat(100);
+    progressProcess(nId, 'Membersihkan penyimpanan IndexedDB...', 60);
     await clearAllAppDataBackups();
     await reloadBackups();
+    finishProcess(nId, 'success', 'Semua arsip data aplikasi dihapus.');
   };
 
   const handleImportLocalDataTar = async (
     file: File,
     customPkgId?: string
-  ) => {
-    const inferredPkgId =
-      customPkgId ||
-      file.name.replace(/_data\.tar$/i, '').replace(/\.tar$/i, '');
+  ): Promise<boolean> => {
+    const confirmed = await confirmAction({
+      title: 'Muat Arsip .TAR ke Gudang Lokal?',
+      message:
+        'File arsip data .tar dari komputer akan disimpan ke gudang lokal browser untuk dipulihkan ke perangkat.',
+      details: `${file.name} (${formatBytes(file.size)})`,
+      confirmLabel: 'Muat Arsip',
+    });
+    if (!confirmed) return false;
 
-    if (!inferredPkgId) {
-      throw new Error('Nama file arsip .tar atau package ID tidak valid.');
+    const nId = startProcess(
+      'Muat Arsip Data (.TAR)',
+      `Membaca ${file.name}...`
+    );
+    try {
+      await waitBriefUiBeat(120);
+      const inferredPkgId =
+        customPkgId ||
+        file.name.replace(/_data\.tar$/i, '').replace(/\.tar$/i, '');
+
+      if (!inferredPkgId) {
+        throw new Error('Nama file arsip .tar atau package ID tidak valid.');
+      }
+
+      progressProcess(
+        nId,
+        `Menyimpan ${file.name} (${formatBytes(file.size)}) ke gudang lokal...`,
+        65
+      );
+      const archiveData = new Uint8Array(await file.arrayBuffer());
+      const matchedPkg = allPackages.find((p) => p.id === inferredPkgId);
+      const record: AppDataBackupRecord = {
+        packageId: inferredPkgId,
+        appName: matchedPkg?.name ?? inferredPkgId,
+        createdAt: Date.now(),
+        totalBytes: archiveData.length,
+        deviceModel: 'Arsip Lokal (.tar)',
+        includedPaths: [`Android/data/${inferredPkgId}`],
+        archiveFilename: file.name,
+        archiveData,
+      };
+
+      await saveAppDataBackup(record);
+      await reloadBackups();
+      finishProcess(
+        nId,
+        'success',
+        `Arsip ${file.name} berhasil dimuat ke gudang lokal.`
+      );
+      return true;
+    } catch (err) {
+      finishProcess(
+        nId,
+        'error',
+        err instanceof Error ? err.message : 'Gagal memuat arsip data.'
+      );
+      throw err;
     }
-
-    const archiveData = new Uint8Array(await file.arrayBuffer());
-    const matchedPkg = allPackages.find((p) => p.id === inferredPkgId);
-    const record: AppDataBackupRecord = {
-      packageId: inferredPkgId,
-      appName: matchedPkg?.name ?? inferredPkgId,
-      createdAt: Date.now(),
-      totalBytes: archiveData.length,
-      deviceModel: 'Arsip Lokal (.tar)',
-      includedPaths: [`Android/data/${inferredPkgId}`],
-      archiveFilename: file.name,
-      archiveData,
-    };
-
-    await saveAppDataBackup(record);
-    await reloadBackups();
   };
 
-  const handleExportProfileJson = () => {
+  const handleExportProfileJson = async () => {
+    const confirmed = await confirmAction({
+      title: 'Ekspor Profil Konfigurasi (.JSON)?',
+      message:
+        'Daftar paket pilihan, paket kustom, dan progres penghapusan iklan akan diunduh sebagai file JSON.',
+      details: `Model: POCO M4 Pro (${model.toUpperCase()})\nPaket terpilih: ${selectedIds.length} paket`,
+      confirmLabel: 'Unduh Profil JSON',
+    });
+    if (!confirmed) return;
+
     const payload = {
       schema: 'poco-m4-pro-debloater-profile-v1',
       exportedAt: new Date().toISOString(),
@@ -648,42 +1118,125 @@ export default function App() {
       completedAdSteps,
       autoBackupBeforeUninstall,
     };
-    downloadTextFile(
-      `poco-m4-pro-${model}-profil-debloat.json`,
-      JSON.stringify(payload, null, 2)
+    const filename = `poco-m4-pro-${model}-profil-debloat.json`;
+    downloadTextFile(filename, JSON.stringify(payload, null, 2));
+    notifyQuickProcess(
+      'Ekspor Profil Debloat (.JSON)',
+      `Menyiapkan konfigurasi ${selectedIds.length} paket...`,
+      `Menulis ${filename}...`,
+      `Profil ${filename} berhasil diunduh ke komputer.`
     );
   };
 
-  const handleImportProfileJson = async (file: File) => {
-    const text = await file.text();
-    const parsed = JSON.parse(text) as {
-      schema?: string;
-      model?: DeviceModel;
-      selectedIds?: string[];
-      customPackages?: PocoPackage[];
-      completedAdSteps?: string[];
-      autoBackupBeforeUninstall?: boolean;
-    };
+  const handleImportProfileJson = async (file: File): Promise<boolean> => {
+    const confirmed = await confirmAction({
+      title: 'Pulihkan Profil dari File .JSON?',
+      message:
+        'Konfigurasi model, daftar paket pilihan, dan pengaturan aplikasi saat ini akan diganti dengan isi file profil.',
+      details: `${file.name} (${formatBytes(file.size)})`,
+      confirmLabel: 'Terapkan Profil',
+    });
+    if (!confirmed) return false;
 
-    if (
-      parsed.schema !== 'poco-m4-pro-debloater-profile-v1' ||
-      !Array.isArray(parsed.selectedIds)
-    ) {
-      throw new Error('Format file profil JSON tidak valid.');
-    }
+    const nId = startProcess(
+      'Impor Profil (.JSON)',
+      `Membaca konfigurasi dari ${file.name}...`
+    );
+    try {
+      await waitBriefUiBeat(120);
+      progressProcess(nId, 'Memvalidasi daftar paket & pengaturan...', 60);
+      const text = await file.text();
+      const parsed = JSON.parse(text) as {
+        schema?: string;
+        model?: DeviceModel;
+        selectedIds?: string[];
+        customPackages?: PocoPackage[];
+        completedAdSteps?: string[];
+        autoBackupBeforeUninstall?: boolean;
+      };
 
-    if (parsed.model === '4g' || parsed.model === '5g') {
-      setModel(parsed.model);
-    }
-    if (Array.isArray(parsed.customPackages)) {
-      setCustomPackages(parsed.customPackages);
-    }
-    setSelectedIds(parsed.selectedIds);
-    if (Array.isArray(parsed.completedAdSteps)) {
-      setCompletedAdSteps(parsed.completedAdSteps);
-    }
-    if (typeof parsed.autoBackupBeforeUninstall === 'boolean') {
-      setAutoBackupBeforeUninstall(parsed.autoBackupBeforeUninstall);
+      if (
+        parsed.schema !== 'poco-m4-pro-debloater-profile-v1' ||
+        !Array.isArray(parsed.selectedIds)
+      ) {
+        throw new Error('Format file profil JSON tidak valid.');
+      }
+
+      if (parsed.model === '4g' || parsed.model === '5g') {
+        setModel(parsed.model);
+      }
+
+      const safeSelected = sanitizePackageIdList(parsed.selectedIds);
+      const allowedCategories = new Set(['ads', 'miui', 'google', 'vendor', 'critical']);
+      const allowedSafety = new Set(['safe', 'caution', 'critical']);
+      const safeCustomPkgs: PocoPackage[] = Array.isArray(parsed.customPackages)
+        ? parsed.customPackages
+            .filter(
+              (item): item is PocoPackage =>
+                Boolean(item) &&
+                typeof item === 'object' &&
+                typeof item.id === 'string' &&
+                isValidPackageId(item.id)
+            )
+            .slice(0, 150)
+            .map((item) => ({
+              id: item.id.trim(),
+              name:
+                typeof item.name === 'string' && item.name.trim()
+                  ? item.name.trim().slice(0, 100)
+                  : item.id.trim(),
+              category: allowedCategories.has(item.category)
+                ? item.category
+                : 'vendor',
+              safety: allowedSafety.has(item.safety) ? item.safety : 'caution',
+              models:
+                item.models === '4g' || item.models === '5g'
+                  ? item.models
+                  : 'both',
+              ramImpactMb:
+                typeof item.ramImpactMb === 'number' &&
+                Number.isFinite(item.ramImpactMb) &&
+                item.ramImpactMb >= 0 &&
+                item.ramImpactMb <= 2048
+                  ? Math.round(item.ramImpactMb)
+                  : 20,
+              description:
+                typeof item.description === 'string'
+                  ? item.description.slice(0, 300)
+                  : 'Paket kustom.',
+              presets: [],
+            }))
+        : [];
+
+      const validChecklistIds = new Set(AD_SETTINGS_CHECKLIST.map((s) => s.id));
+      const safeAdSteps = Array.isArray(parsed.completedAdSteps)
+        ? parsed.completedAdSteps.filter(
+            (id): id is string =>
+              typeof id === 'string' && validChecklistIds.has(id)
+          )
+        : null;
+
+      setCustomPackages(safeCustomPkgs);
+      setSelectedIds(safeSelected);
+      if (safeAdSteps) {
+        setCompletedAdSteps(safeAdSteps);
+      }
+      if (typeof parsed.autoBackupBeforeUninstall === 'boolean') {
+        setAutoBackupBeforeUninstall(parsed.autoBackupBeforeUninstall);
+      }
+      finishProcess(
+        nId,
+        'success',
+        `Berhasil memulihkan ${safeSelected.length} paket pilihan tervalidasi dari ${file.name}.`
+      );
+      return true;
+    } catch (err) {
+      finishProcess(
+        nId,
+        'error',
+        err instanceof Error ? err.message : 'Gagal membaca file profil JSON.'
+      );
+      throw err;
     }
   };
 
@@ -754,15 +1307,51 @@ export default function App() {
     const client = adbRef.current;
     if (!client || !client.isConnected() || selectedIds.length === 0) return;
 
+    const modeTitle =
+      mode === 'uninstall'
+        ? 'Hapus Paket (Debloat)'
+        : mode === 'disable'
+        ? 'Nonaktifkan Paket'
+        : 'Pulihkan Paket';
+
+    const confirmed = await confirmAction({
+      title: 'Konfirmasi Eksekusi ADB?',
+      message:
+        mode === 'uninstall'
+          ? `Sebanyak ${selectedIds.length} paket terpilih akan dihapus untuk user 0 (${autoBackupBeforeUninstall ? 'dengan backup APK otomatis sebelum hapus' : 'tanpa backup APK otomatis'}).`
+          : mode === 'disable'
+          ? `Sebanyak ${selectedIds.length} paket terpilih akan dinonaktifkan di perangkat.`
+          : `Sebanyak ${selectedIds.length} paket terpilih akan dipulihkan dan diaktifkan kembali di perangkat.`,
+      details: `Mode: ${modeTitle}\nTotal: ${selectedIds.length} paket\nAuto-backup APK: ${mode === 'uninstall' ? (autoBackupBeforeUninstall ? 'Aktif' : 'Nonaktif') : 'Tidak berlaku'}`,
+      confirmLabel:
+        mode === 'uninstall' ? 'Hapus Paket Sekarang' : 'Jalankan Eksekusi',
+      tone: mode === 'uninstall' ? 'danger' : 'default',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      `${modeTitle} (${selectedIds.length} Paket)`,
+      'Menyiapkan eksekusi ADB langsung ke POCO M4 Pro...'
+    );
     setIsExecuting(true);
     setUsbError(null);
+    let successCount = 0;
+    let failCount = 0;
 
     try {
-      for (const pkgId of selectedIds) {
+      await waitBriefUiBeat();
+      for (let i = 0; i < selectedIds.length; i++) {
+        const pkgId = selectedIds[i];
         const pkg = allPackages.find((p) => p.id === pkgId);
         const appName = pkg?.name ?? pkgId;
+        const pct = Math.round(((i + 0.3) / selectedIds.length) * 100);
 
         if (mode === 'uninstall' && autoBackupBeforeUninstall) {
+          progressProcess(
+            nId,
+            `(${i + 1}/${selectedIds.length}) Mencadangkan APK ${appName}...`,
+            pct
+          );
           try {
             await pullAndStoreApk(client, pkgId, appName);
           } catch (backupErr) {
@@ -776,6 +1365,11 @@ export default function App() {
           }
         }
 
+        progressProcess(
+          nId,
+          `(${i + 1}/${selectedIds.length}) Memproses ${appName}...`,
+          pct
+        );
         const cmd = buildShellCommand(pkgId, mode);
         try {
           const out = await client.shell(cmd);
@@ -786,12 +1380,16 @@ export default function App() {
             normalized.toLowerCase().includes('new state') ||
             normalized === 'Selesai';
 
+          if (isSuccess) successCount++;
+          else failCount++;
+
           appendLog(cmd, normalized, isSuccess ? 'ok' : 'error');
 
           if (mode === 'restore') {
             await client.shell(`pm enable ${pkgId}`);
           }
         } catch (cmdErr) {
+          failCount++;
           appendLog(
             cmd,
             cmdErr instanceof Error ? cmdErr.message : 'Gagal menjalankan perintah.',
@@ -799,14 +1397,21 @@ export default function App() {
           );
         }
       }
+      progressProcess(nId, 'Menyinkronkan daftar paket terbaru...', 95);
       await reloadBackups();
       await scanInstalledPackages(client);
+      finishProcess(
+        nId,
+        failCount > 0 && successCount === 0 ? 'error' : 'success',
+        `Selesai memproses ${selectedIds.length} paket (${successCount} berhasil${failCount > 0 ? `, ${failCount} dilewati/gagal` : ''}).`
+      );
     } catch (err) {
-      setUsbError(
+      const msg =
         err instanceof Error
           ? err.message
-          : 'Koneksi USB terputus saat menjalankan perintah.'
-      );
+          : 'Koneksi USB terputus saat menjalankan perintah.';
+      setUsbError(msg);
+      finishProcess(nId, 'error', msg);
     } finally {
       setBackupProgressText(null);
       setIsExecuting(false);
@@ -817,18 +1422,41 @@ export default function App() {
     const client = adbRef.current;
     if (!client || !client.isConnected()) return;
 
+    const confirmed = await confirmAction({
+      title: 'Terapkan Perintah Sistem ADB?',
+      message: `Konfigurasi "${title}" akan dijalankan langsung ke POCO M4 Pro via WebUSB ADB.`,
+      details: commands.join('\n'),
+      confirmLabel: 'Terapkan ke HP',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      title,
+      `Menyiapkan ${commands.length} perintah sistem ADB...`
+    );
     setIsExecuting(true);
     try {
-      for (const cmd of commands) {
+      await waitBriefUiBeat();
+      for (let i = 0; i < commands.length; i++) {
+        const cmd = commands[i];
+        progressProcess(
+          nId,
+          `Menjalankan (${i + 1}/${commands.length}): ${cmd}`,
+          Math.round(((i + 0.5) / commands.length) * 100)
+        );
         const out = await client.shell(cmd);
         appendLog(cmd, out || `${title}: diterapkan`, 'ok');
       }
-    } catch (err) {
-      appendLog(
-        title,
-        err instanceof Error ? err.message : 'Gagal menerapkan optimasi.',
-        'error'
+      finishProcess(
+        nId,
+        'success',
+        `${title} selesai diterapkan (${commands.length} perintah).`
       );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal menerapkan optimasi.';
+      appendLog(title, msg, 'error');
+      finishProcess(nId, 'error', msg);
     } finally {
       setIsExecuting(false);
     }
@@ -837,21 +1465,35 @@ export default function App() {
   const handleRefreshMetrics = async () => {
     const client = adbRef.current;
     if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Pindai Statistik Perangkat?',
+      message:
+        'Aplikasi akan membaca data baterai, suhu, penggunaan RAM, dan kapasitas penyimpanan terbaru dari perangkat.',
+      confirmLabel: 'Pindai Sekarang',
+    });
+    if (!confirmed) return;
+    const nId = startProcess(
+      'Pemindaian Statistik HP',
+      'Menyiapkan pembacaan sensor baterai, RAM & penyimpanan...'
+    );
     setIsExecuting(true);
     try {
+      await waitBriefUiBeat();
+      progressProcess(
+        nId,
+        'Membaca dumpsys battery, /proc/meminfo & df /data...',
+        55
+      );
       const metrics = await client.getDeviceHealthMetrics();
       setHealthMetrics(metrics);
-      appendLog(
-        'dumpsys battery / meminfo / df',
-        `Baterai ${metrics.batteryLevel ?? '-'}% (${metrics.batteryTempC !== null ? `${metrics.batteryTempC.toFixed(1)}°C` : '-'}), RAM bebas ${metrics.memAvailableMb} MB.`,
-        'info'
-      );
+      const summary = `Baterai ${metrics.batteryLevel ?? '-'}% (${metrics.batteryTempC !== null ? `${metrics.batteryTempC.toFixed(1)}°C` : '-'}), RAM bebas ${metrics.memAvailableMb} MB.`;
+      appendLog('dumpsys battery / meminfo / df', summary, 'info');
+      finishProcess(nId, 'success', summary);
     } catch (err) {
-      appendLog(
-        'Monitor Perangkat',
-        err instanceof Error ? err.message : 'Gagal membaca statistik HP.',
-        'error'
-      );
+      const msg =
+        err instanceof Error ? err.message : 'Gagal membaca statistik HP.';
+      appendLog('Monitor Perangkat', msg, 'error');
+      finishProcess(nId, 'error', msg);
     } finally {
       setIsExecuting(false);
     }
@@ -860,8 +1502,21 @@ export default function App() {
   const handleCaptureScreenshot = async () => {
     const client = adbRef.current;
     if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Ambil Screenshot Layar HP?',
+      message:
+        'Tangkapan layar POCO M4 Pro saat ini akan diambil melalui ADB dan ditampilkan untuk diunduh sebagai file PNG.',
+      confirmLabel: 'Ambil Screenshot',
+    });
+    if (!confirmed) return;
+    const nId = startProcess(
+      'Screenshot Layar USB',
+      'Menyiapkan tangkapan layar perangkat...'
+    );
     setIsExecuting(true);
     try {
+      await waitBriefUiBeat();
+      progressProcess(nId, 'Mengambil gambar layar & menarik file PNG...', 55);
       const pngBytes = await client.captureScreenshot();
       const blob = new Blob([pngBytes.slice().buffer], { type: 'image/png' });
       const nextUrl = URL.createObjectURL(blob);
@@ -869,17 +1524,14 @@ export default function App() {
         if (prev) URL.revokeObjectURL(prev);
         return nextUrl;
       });
-      appendLog(
-        'screencap -p',
-        `Screenshot layar berhasil ditangkap (${formatBytes(pngBytes.length)}).`,
-        'ok'
-      );
+      const summary = `Screenshot layar berhasil ditangkap (${formatBytes(pngBytes.length)}).`;
+      appendLog('screencap -p', summary, 'ok');
+      finishProcess(nId, 'success', summary);
     } catch (err) {
-      appendLog(
-        'screencap -p',
-        err instanceof Error ? err.message : 'Gagal mengambil screenshot.',
-        'error'
-      );
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mengambil screenshot.';
+      appendLog('screencap -p', msg, 'error');
+      finishProcess(nId, 'error', msg);
     } finally {
       setIsExecuting(false);
     }
@@ -888,22 +1540,37 @@ export default function App() {
   const handleReboot = async (target: 'system' | 'recovery' | 'bootloader') => {
     const client = adbRef.current;
     if (!client || !client.isConnected()) return;
+    const label =
+      target === 'system'
+        ? 'Restart HP Normal'
+        : target === 'recovery'
+        ? 'Reboot ke Recovery'
+        : 'Reboot ke Fastboot';
+    const confirmed = await confirmAction({
+      title: 'Konfirmasi Reboot Perangkat?',
+      message: `POCO M4 Pro akan menjalankan perintah "${label}". Koneksi WebUSB akan terputus sementara HP menyala ulang.`,
+      details: `adb reboot${target === 'system' ? '' : ` ${target}`}`,
+      confirmLabel: 'Ya, Reboot Sekarang',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+    const nId = startProcess(label, 'Menyiapkan perintah reboot ke perangkat...');
     setIsExecuting(true);
     try {
+      await waitBriefUiBeat();
+      progressProcess(nId, 'Mengirim sinyal reboot melalui WebUSB...', 60);
       await client.rebootDevice(target);
       adbRef.current = null;
       resetDeviceSessionStates();
-      appendLog(
-        `adb reboot ${target === 'system' ? '' : target}`.trim(),
-        'Perintah reboot dikirim ke POCO M4 Pro. Hubungkan ulang USB setelah HP menyala.',
-        'ok'
-      );
+      const msg =
+        'Perintah reboot dikirim ke POCO M4 Pro. Hubungkan ulang USB setelah HP menyala.';
+      appendLog(`adb reboot ${target === 'system' ? '' : target}`.trim(), msg, 'ok');
+      finishProcess(nId, 'success', msg);
     } catch (err) {
-      appendLog(
-        `adb reboot ${target}`,
-        err instanceof Error ? err.message : 'Gagal mengirim perintah reboot.',
-        'error'
-      );
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mengirim perintah reboot.';
+      appendLog(`adb reboot ${target}`, msg, 'error');
+      finishProcess(nId, 'error', msg);
     } finally {
       setIsExecuting(false);
     }
@@ -912,22 +1579,36 @@ export default function App() {
   const handleScanJunk = async () => {
     const client = adbRef.current;
     if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Pindai Folder Sampah & Log?',
+      message:
+        'Aplikasi akan memeriksa folder log MIUI/MediaTek serta folder sisa aplikasi yang sudah dihapus di memori internal.',
+      confirmLabel: 'Mulai Pemindaian',
+    });
+    if (!confirmed) return;
+    const nId = startProcess(
+      'Pindai Folder Sampah & Log',
+      'Menyiapkan pemeriksaan log debug MIUI & folder yatim...'
+    );
     setIsExecuting(true);
     try {
+      await waitBriefUiBeat();
+      progressProcess(
+        nId,
+        'Memeriksa MIUI/debug_log, mtklog & /sdcard/Android/data...',
+        55
+      );
       const found = await client.scanJunkFolders(installedPackages);
       setJunkItems(found);
       const totalKb = found.reduce((s, item) => s + item.sizeKb, 0);
-      appendLog(
-        'scan junk & orphan folders',
-        `Ditemukan ${found.length} folder sisa/log (${formatBytes(totalKb * 1024)}).`,
-        'info'
-      );
+      const summary = `Ditemukan ${found.length} folder sisa/log (${formatBytes(totalKb * 1024)}).`;
+      appendLog('scan junk & orphan folders', summary, 'info');
+      finishProcess(nId, 'success', summary);
     } catch (err) {
-      appendLog(
-        'scan junk',
-        err instanceof Error ? err.message : 'Gagal memindai folder sampah.',
-        'error'
-      );
+      const msg =
+        err instanceof Error ? err.message : 'Gagal memindai folder sampah.';
+      appendLog('scan junk', msg, 'error');
+      finishProcess(nId, 'error', msg);
     } finally {
       setIsExecuting(false);
     }
@@ -948,21 +1629,45 @@ export default function App() {
     );
     if (safePaths.length === 0) return;
 
+    const confirmed = await confirmAction({
+      title: 'Hapus Permanen Folder Sampah?',
+      message: `Sebanyak ${safePaths.length} folder sampah/log akan dihapus permanen dari memori HP dan tidak dapat dikembalikan.`,
+      details: safePaths.join('\n'),
+      confirmLabel: 'Hapus Permanen',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      `Bersihkan ${safePaths.length} Folder Sampah`,
+      'Menyiapkan penghapusan folder log & sisa aplikasi...'
+    );
     setIsExecuting(true);
     try {
-      for (const p of safePaths) {
+      await waitBriefUiBeat();
+      for (let i = 0; i < safePaths.length; i++) {
+        const p = safePaths[i];
+        progressProcess(
+          nId,
+          `Menghapus (${i + 1}/${safePaths.length}): ${p}`,
+          Math.round(((i + 0.5) / safePaths.length) * 90)
+        );
         await client.shell(`rm -rf "${p}"`);
         appendLog(`rm -rf "${p}"`, 'Folder sampah berhasil dihapus.', 'ok');
       }
       const updated = await client.scanJunkFolders(installedPackages);
       setJunkItems(updated);
       await refreshHealthMetrics(client);
-    } catch (err) {
-      appendLog(
-        'clean junk',
-        err instanceof Error ? err.message : 'Gagal membersihkan folder.',
-        'error'
+      finishProcess(
+        nId,
+        'success',
+        `${safePaths.length} folder sampah berhasil dibersihkan dari memori HP.`
       );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal membersihkan folder.';
+      appendLog('clean junk', msg, 'error');
+      finishProcess(nId, 'error', msg);
     } finally {
       setIsExecuting(false);
     }
@@ -975,24 +1680,45 @@ export default function App() {
     if (!client || !client.isConnected()) return [];
 
     const files = Array.from(fileList);
+    if (files.length === 0) return [];
+    const confirmed = await confirmAction({
+      title: 'Instal Massal File .APK?',
+      message: `Sebanyak ${files.length} file APK dari komputer akan dikirim dan dipasang langsung ke POCO M4 Pro via ADB.`,
+      details: files
+        .map((f) => `${f.name} (${formatBytes(f.size)})`)
+        .join('\n'),
+      confirmLabel: 'Mulai Sideload',
+    });
+    if (!confirmed) return [];
     const results: Array<{ filename: string; ok: boolean; message: string }> = [];
+    const nId = startProcess(
+      `Sideload Massal (${files.length} APK)`,
+      'Menyiapkan pengiriman file APK ke POCO M4 Pro...'
+    );
     setIsExecuting(true);
 
     try {
+      await waitBriefUiBeat();
+      let okCount = 0;
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
+        const pct = Math.round(((i + 0.3) / files.length) * 100);
         try {
-          setBackupProgressText(
-            `Memasang APK (${i + 1}/${files.length}): ${file.name}...`
-          );
+          const msgProgress = `Memasang APK (${i + 1}/${files.length}): ${file.name}...`;
+          setBackupProgressText(msgProgress);
+          progressProcess(nId, msgProgress, pct);
           const data = new Uint8Array(await file.arrayBuffer());
           const out = await client.installApkFiles(
             [{ filename: file.name, data }],
             undefined,
-            (msg) => setBackupProgressText(msg)
+            (msg) => {
+              setBackupProgressText(msg);
+              progressProcess(nId, msg, pct);
+            }
           );
           appendLog(`pm install ${file.name}`, out, 'ok');
           results.push({ filename: file.name, ok: true, message: out });
+          okCount++;
         } catch (err) {
           const msg =
             err instanceof Error ? err.message : 'Gagal menginstal APK.';
@@ -1001,9 +1727,805 @@ export default function App() {
         }
       }
       await scanInstalledPackages(client);
+      finishProcess(
+        nId,
+        okCount > 0 ? 'success' : 'error',
+        `Sideload selesai: ${okCount} dari ${files.length} APK berhasil terpasang.`
+      );
       return results;
     } finally {
       setBackupProgressText(null);
+      setIsExecuting(false);
+    }
+  };
+
+  const handleBrowseSdcard = async (path: string) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const nId = startProcess(
+      'Buka Folder Memori HP',
+      `Menyiapkan pembacaan isi ${path}...`
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(110);
+      progressProcess(nId, `Memuat daftar file di ${path}...`, 55);
+      const items = await client.listSdcardDirectory(path);
+      setCurrentSdcardPath(path);
+      setSdCardEntries(items);
+      finishProcess(
+        nId,
+        'success',
+        `Menampilkan ${items.length} item di ${path}.`
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal membaca folder memori HP.';
+      appendLog(`ls ${path}`, msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleScanQuickFolders = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Hitung Ukuran Folder Memori HP?',
+      message:
+        'Aplikasi akan menghitung kapasitas folder utama (DCIM, Pictures, Download, WhatsApp, Movies, Documents) di /sdcard.',
+      confirmLabel: 'Hitung Ukuran',
+    });
+    if (!confirmed) return;
+    const nId = startProcess(
+      'Hitung Ukuran Folder HP',
+      'Menyiapkan pemindaian ukuran folder media & dokumen...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      progressProcess(
+        nId,
+        'Menghitung kapasitas DCIM, Pictures, Download, WhatsApp...',
+        55
+      );
+      const sizes = await client.getQuickFolderSizes(
+        QUICK_MEDIA_FOLDERS.map((f) => f.path)
+      );
+      setQuickFolderSizes(sizes);
+      const summary = `Selesai memindai ukuran ${Object.keys(sizes).length} folder utama.`;
+      appendLog('du -sk /sdcard/*', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal menghitung ukuran folder.';
+      appendLog('du -sk', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleDownloadSdcardFiles = async (entriesToPull: DeviceFileEntry[]) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected() || entriesToPull.length === 0) return;
+    const totalSelectedBytes = entriesToPull.reduce(
+      (sum, item) => sum + (item.sizeBytes || 0),
+      0
+    );
+    const confirmed = await confirmAction({
+      title: 'Unduh File dari Memori HP ke PC?',
+      message: `Sebanyak ${entriesToPull.length} file dari POCO M4 Pro akan disalin ke komputer Anda.`,
+      details:
+        entriesToPull
+          .slice(0, 6)
+          .map((e) => e.path)
+          .join('\n') +
+        (entriesToPull.length > 6
+          ? `\n...dan ${entriesToPull.length - 6} file lainnya`
+          : '') +
+        (totalSelectedBytes > 0
+          ? `\nPerkiraan total: ${formatBytes(totalSelectedBytes)}`
+          : ''),
+      confirmLabel: 'Unduh ke PC',
+    });
+    if (!confirmed) return;
+    const nId = startProcess(
+      `Unduh File ke PC (${entriesToPull.length} File)`,
+      'Menyiapkan penarikan file dari memori internal HP...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      let totalBytes = 0;
+      for (let i = 0; i < entriesToPull.length; i++) {
+        const item = entriesToPull[i];
+        const statusMsg = `Mengunduh (${i + 1}/${entriesToPull.length}): ${item.name}...`;
+        setBackupProgressText(statusMsg);
+        progressProcess(
+          nId,
+          statusMsg,
+          Math.round(((i + 0.2) / entriesToPull.length) * 100)
+        );
+        const bytes = await client.pullFile(item.path, (received) => {
+          const progMsg = `Mengunduh ${item.name}: ${formatBytes(received)}...`;
+          setBackupProgressText(progMsg);
+          progressProcess(
+            nId,
+            progMsg,
+            Math.round(((i + 0.6) / entriesToPull.length) * 100)
+          );
+        });
+        totalBytes += bytes.length;
+        downloadBinaryFile(item.name, bytes, 'application/octet-stream');
+        appendLog(
+          `adb pull ${item.path}`,
+          `Berhasil menyalin ${item.name} (${formatBytes(bytes.length)}) ke PC.`,
+          'ok'
+        );
+      }
+      finishProcess(
+        nId,
+        'success',
+        `${entriesToPull.length} file (${formatBytes(totalBytes)}) berhasil diunduh ke PC.`
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mengunduh file dari HP.';
+      appendLog('adb pull', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setBackupProgressText(null);
+      setIsExecuting(false);
+    }
+  };
+
+  const handleBackupSdcardItemsAsTar = async (
+    baseDir: string,
+    relativeItems: string[],
+    archiveLabel: string
+  ) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected() || relativeItems.length === 0) return;
+
+    const cleanBase = baseDir.replace(/\/+$/, '') || '/sdcard';
+    const prefix =
+      cleanBase === '/sdcard' ? '' : `${cleanBase.replace(/^\/sdcard\//, '')}/`;
+    const sdcardRelativeItems = relativeItems.map((name) => `${prefix}${name}`);
+    const safeLabelPreview = archiveLabel.replace(/[^a-zA-Z0-9_-]/g, '_');
+
+    const confirmed = await confirmAction({
+      title: 'Arsipkan & Unduh Folder (.TAR)?',
+      message: `Folder/item terpilih (${relativeItems.length} item) akan digabung menjadi satu arsip .tar di perangkat lalu diunduh ke PC.`,
+      details: `Arsip: poco-files-${safeLabelPreview}.tar\nSumber: ${baseDir}`,
+      confirmLabel: 'Buat Arsip & Unduh',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      `Backup Arsip File: ${archiveLabel}`,
+      `Menyiapkan arsip .tar untuk ${relativeItems.length} item...`
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      progressProcess(nId, 'Mengarsipkan folder di perangkat...', 35);
+      const archiveBytes = await client.pullFilesArchiveTar(
+        '/sdcard',
+        sdcardRelativeItems,
+        (msg) => {
+          setBackupProgressText(msg);
+          progressProcess(nId, msg, 70);
+        }
+      );
+      const safeLabel = archiveLabel.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const outName = `poco-files-${safeLabel}.tar`;
+      downloadBinaryFile(outName, archiveBytes, 'application/x-tar');
+      const summary = `Arsip ${outName} (${formatBytes(archiveBytes.length)}) berhasil diunduh ke PC.`;
+      appendLog(`backup-files ${safeLabel}`, summary, 'ok');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal membuat arsip file.';
+      appendLog(`backup-files ${archiveLabel}`, msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setBackupProgressText(null);
+      setIsExecuting(false);
+    }
+  };
+
+  const handleUploadFilesToPhone = async (
+    targetDir: string,
+    fileList: FileList
+  ) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+
+    const cleanDir = targetDir.replace(/\/+$/, '') || '/sdcard';
+    const totalBytesToSend = files.reduce((s, f) => s + f.size, 0);
+    const confirmed = await confirmAction({
+      title: 'Kirim File dari PC ke HP?',
+      message: `Sebanyak ${files.length} file (${formatBytes(totalBytesToSend)}) akan dikirim ke folder ${cleanDir} di memori internal HP.`,
+      details:
+        files
+          .slice(0, 6)
+          .map((f) => `${f.name} (${formatBytes(f.size)})`)
+          .join('\n') +
+        (files.length > 6 ? `\n...dan ${files.length - 6} file lainnya` : ''),
+      confirmLabel: 'Kirim ke HP',
+    });
+    if (!confirmed) return;
+    const nId = startProcess(
+      `Kirim ${files.length} File ke HP`,
+      `Menyiapkan pengiriman file ke ${cleanDir}...`
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      let totalBytes = 0;
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        const safeName = file.name.replace(/[/\\"`$]/g, '_');
+        const destPath = `${cleanDir}/${safeName}`;
+        const statusMsg = `Mengirim (${i + 1}/${files.length}): ${safeName}...`;
+        setBackupProgressText(statusMsg);
+        progressProcess(
+          nId,
+          statusMsg,
+          Math.round(((i + 0.2) / files.length) * 100)
+        );
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        await client.pushFile(destPath, bytes, (written) => {
+          const progMsg = `Mengirim ${safeName}: ${formatBytes(written)}...`;
+          setBackupProgressText(progMsg);
+          progressProcess(
+            nId,
+            progMsg,
+            Math.round(((i + 0.7) / files.length) * 100)
+          );
+        });
+        totalBytes += bytes.length;
+        appendLog(
+          `adb push ${destPath}`,
+          `Berhasil mengirim ${safeName} (${formatBytes(bytes.length)}) ke perangkat.`,
+          'ok'
+        );
+      }
+      const updated = await client.listSdcardDirectory(cleanDir);
+      setSdCardEntries(updated);
+      finishProcess(
+        nId,
+        'success',
+        `${files.length} file (${formatBytes(totalBytes)}) berhasil dikirim ke ${cleanDir}.`
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mengirim file ke HP.';
+      appendLog('adb push', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setBackupProgressText(null);
+      setIsExecuting(false);
+    }
+  };
+
+  const handleRestoreFilesTarToPhone = async (file: File) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Ekstrak Arsip .TAR ke Memori HP?',
+      message:
+        'Seluruh isi arsip .tar akan dikirim dan diekstrak ke /sdcard/ di perangkat Android yang sedang terhubung.',
+      details: `${file.name} (${formatBytes(file.size)})`,
+      confirmLabel: 'Ekstrak ke HP',
+    });
+    if (!confirmed) return;
+    const nId = startProcess(
+      `Pulihkan Arsip ke HP: ${file.name}`,
+      `Menyiapkan pengiriman ${formatBytes(file.size)} ke /sdcard/...`
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      progressProcess(nId, 'Membaca arsip & mengirim ke perangkat...', 35);
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const out = await client.restoreFilesArchiveTar(bytes, '/sdcard', (msg) => {
+        setBackupProgressText(msg);
+        progressProcess(nId, msg, 75);
+      });
+      appendLog(`restore-files ${file.name}`, out, 'ok');
+      const updated = await client.listSdcardDirectory(currentSdcardPath);
+      setSdCardEntries(updated);
+      finishProcess(nId, 'success', out);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mengekstrak arsip ke HP.';
+      appendLog(`restore-files ${file.name}`, msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setBackupProgressText(null);
+      setIsExecuting(false);
+    }
+  };
+
+  const handleScanRamProcesses = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Pindai Proses Rakus RAM & Baterai?',
+      message:
+        'Aplikasi akan membaca 25 proses teratas yang paling banyak memakan RAM di POCO M4 Pro melalui dumpsys meminfo.',
+      confirmLabel: 'Pindai Proses RAM',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Audit Proses RAM Aktif',
+      'Membaca dumpsys meminfo dari POCO M4 Pro...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      progressProcess(nId, 'Mengurutkan proses berdasarkan pemakaian RAM...', 60);
+      const procs = await client.getTopRamProcesses();
+      setRamProcesses(procs);
+      const topDesc = procs[0]
+        ? `Teratas: ${procs[0].packageId} (${procs[0].ramMb.toFixed(1)} MB).`
+        : 'Pemindaian selesai.';
+      const msg = `Terdeteksi ${procs.length} proses aktif. ${topDesc}`;
+      appendLog('dumpsys meminfo (top RAM)', msg, 'info');
+      finishProcess(nId, 'success', msg);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal memindai proses RAM.';
+      appendLog('dumpsys meminfo', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleScanBatteryDiagnostics = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Audit Kesehatan Baterai Detail?',
+      message:
+        'Aplikasi akan membaca sensor kernel baterai, siklus pengisian, estimasi kapasitas mAh tersisa, serta daftar aplikasi paling boros daya.',
+      confirmLabel: 'Mulai Audit Baterai',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Audit Kesehatan Baterai',
+      'Membaca dumpsys battery, sensor kernel & batterystats...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      progressProcess(nId, 'Menghitung kapasitas & pemakaian daya per aplikasi...', 60);
+      const data = await client.getBatteryDiagnostics();
+      setBatteryDiagnostics(data);
+      const summary = `Kesehatan: ${data.healthPercent !== null ? `${data.healthPercent}%` : data.healthText}, Siklus: ${data.cycleCount ?? '-'}.`;
+      appendLog('audit baterai detail', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal membaca diagnostik baterai.';
+      appendLog('audit baterai', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleFetchLogcat = async (silent = false) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+
+    if (!silent) {
+      const confirmed = await confirmAction({
+        title: 'Ambil Live Logcat Sistem?',
+        message:
+          'Aplikasi akan membaca 300 baris log sistem Android terbaru untuk mendeteksi error dan crash aplikasi.',
+        confirmLabel: 'Ambil Logcat',
+      });
+      if (!confirmed) return;
+    }
+
+    const nId = silent
+      ? null
+      : startProcess('Ambil Live Logcat', 'Membaca buffer logcat perangkat...');
+    if (!silent) setIsExecuting(true);
+    try {
+      if (!silent) await waitBriefUiBeat(90);
+      if (nId) progressProcess(nId, 'Memfilter error & indikasi crash/ANR...', 60);
+      const rows = await client.readLogcatSnapshot({ limit: 300 });
+      setLogcatEntries(rows);
+      const crashCount = rows.filter((r) => r.isCrash).length;
+      if (nId) {
+        const msg = `Terbaca ${rows.length} baris log (${crashCount} indikasi crash/ANR).`;
+        appendLog('logcat -d -t 300', msg, 'info');
+        finishProcess(nId, 'success', msg);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal membaca logcat.';
+      if (nId) {
+        appendLog('logcat', msg, 'error');
+        finishProcess(nId, 'error', msg);
+      }
+    } finally {
+      if (!silent) setIsExecuting(false);
+    }
+  };
+
+  const handleClearLogcat = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Bersihkan Buffer Logcat HP?',
+      message:
+        'Seluruh isi buffer logcat sementara di memori sistem POCO M4 Pro akan dikosongkan agar memudahkan pelacakan crash baru.',
+      confirmLabel: 'Bersihkan Buffer',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess('Bersihkan Buffer Logcat', 'Menjalankan logcat -c...');
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(90);
+      progressProcess(nId, 'Mengosongkan ring buffer Android...', 60);
+      await client.clearLogcatBuffer();
+      setLogcatEntries([]);
+      appendLog('logcat -c', 'Buffer logcat berhasil dikosongkan.', 'ok');
+      finishProcess(nId, 'success', 'Buffer logcat berhasil dikosongkan.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal membersihkan logcat.';
+      appendLog('logcat -c', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleInspectAppOps = async (pkgId: string): Promise<AppOpEntry[]> => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return [];
+    const nId = startProcess(
+      `Audit AppOps: ${pkgId}`,
+      `Membaca izin aktif untuk ${pkgId}...`
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(90);
+      progressProcess(nId, `Menjalankan cmd appops get ${pkgId}...`, 60);
+      const ops = await client.inspectPackageAppOps(pkgId);
+      appendLog(`cmd appops get ${pkgId}`, `Terbaca ${ops.length} izin sensitif.`, 'info');
+      finishProcess(nId, 'success', `Status AppOps untuk ${pkgId} berhasil dibaca.`);
+      return ops;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal membaca AppOps.';
+      appendLog(`cmd appops get ${pkgId}`, msg, 'error');
+      finishProcess(nId, 'error', msg);
+      return [];
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleToggleAppOp = async (
+    pkgId: string,
+    op: string,
+    mode: 'allow' | 'ignore'
+  ): Promise<boolean> => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return false;
+    const confirmed = await confirmAction({
+      title: mode === 'ignore' ? 'Blokir Izin Aplikasi?' : 'Izinkan Izin Aplikasi?',
+      message: `Izin ${op} untuk ${pkgId} akan diubah menjadi ${mode.toUpperCase()} melalui ADB AppOps.`,
+      confirmLabel: mode === 'ignore' ? 'Blokir Izin' : 'Izinkan',
+      tone: mode === 'ignore' ? 'danger' : 'default',
+    });
+    if (!confirmed) return false;
+
+    const nId = startProcess(
+      `Ubah AppOps (${pkgId})`,
+      `Mengatur ${op} -> ${mode}...`
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(80);
+      progressProcess(nId, `cmd appops set ${pkgId} ${op} ${mode}`, 60);
+      await client.setPackageAppOp(pkgId, op, mode);
+      appendLog(`cmd appops set ${pkgId} ${op} ${mode}`, 'Berhasil diperbarui.', 'ok');
+      finishProcess(nId, 'success', `${op} untuk ${pkgId} diubah ke ${mode}.`);
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal mengubah status AppOps.';
+      appendLog(`appops set ${pkgId}`, msg, 'error');
+      finishProcess(nId, 'error', msg);
+      return false;
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleCheckNetworkStatus = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Periksa Status DNS & IP HP?',
+      message:
+        'Aplikasi akan membaca pengaturan Private DNS aktif, IP Wi-Fi, dan status scan latar belakang di POCO M4 Pro.',
+      confirmLabel: 'Periksa Sekarang',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Cek Status DNS & Jaringan',
+      'Membaca konfigurasi Private DNS dan ip addr wlan0...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      progressProcess(nId, 'Mengambil parameter jaringan perangkat...', 60);
+      const st = await client.getNetworkAndDnsStatus();
+      setNetworkDnsStatus(st);
+      const summary = `DNS: ${st.dnsMode}${st.dnsSpecifier && st.dnsSpecifier !== '-' ? ` (${st.dnsSpecifier})` : ''}, Wi-Fi IP: ${st.wifiIp ?? 'Tidak terhubung'}.`;
+      appendLog('status dns & jaringan', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal membaca status jaringan HP.';
+      appendLog('status dns & jaringan', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleApplyPrivateDns = async (
+    hostname: string | null,
+    label: string
+  ) => {
+    const commands = hostname
+      ? [
+          'settings put global private_dns_mode hostname',
+          `settings put global private_dns_specifier ${hostname}`,
+        ]
+      : ['settings put global private_dns_mode off'];
+    await handleRunRawCommands(label, commands);
+    const client = adbRef.current;
+    if (client && client.isConnected()) {
+      try {
+        const st = await client.getNetworkAndDnsStatus();
+        setNetworkDnsStatus(st);
+      } catch {
+        // Ignore follow-up read error
+      }
+    }
+  };
+
+  const handleRunTerminalCommand = async (
+    rawCmd: string
+  ): Promise<string | null> => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return null;
+
+    const validation = validateTerminalShellCommand(
+      rawCmd,
+      securityConfig.strictTerminalGuard
+    );
+    if (!validation.ok) {
+      const nId = startProcess('Pemeriksaan Keamanan Shell', 'Memvalidasi perintah...');
+      appendLog(rawCmd.trim() || 'shell', validation.reason || 'Perintah diblokir.', 'error');
+      finishProcess(
+        nId,
+        'error',
+        validation.reason || 'Perintah diblokir oleh kebijakan keamanan.'
+      );
+      return `DIBLOKIR KEAMANAN: ${validation.reason}`;
+    }
+
+    const cleanCmd = validation.cleanCmd;
+    const isDangerous = /\b(rm\s|uninstall|format|reboot|wipe)\b/i.test(
+      cleanCmd
+    );
+    const confirmed = await confirmAction({
+      title: 'Jalankan Perintah ADB Shell?',
+      message:
+        'Perintah di bawah akan dijalankan langsung di shell perangkat POCO M4 Pro Anda.',
+      details: cleanCmd,
+      confirmLabel: 'Jalankan Perintah',
+      tone: isDangerous ? 'danger' : 'default',
+    });
+    if (!confirmed) return null;
+
+    const nId = startProcess(
+      'Terminal ADB Shell',
+      `Menyiapkan perintah: ${cleanCmd}`
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(90);
+      progressProcess(nId, `Menjalankan ${cleanCmd}...`, 55);
+      const out = await client.shell(cleanCmd);
+      appendLog(cleanCmd, out || '(Selesai tanpa output teks)', 'ok');
+      finishProcess(nId, 'success', `Perintah "${cleanCmd}" selesai dijalankan.`);
+      return out || '(Selesai tanpa output teks)';
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal menjalankan perintah shell.';
+      appendLog(cleanCmd, msg, 'error');
+      finishProcess(nId, 'error', msg);
+      return `ERROR: ${msg}`;
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handlePanicWipeLocalData = async () => {
+    const confirmed = await confirmAction({
+      title: 'Hapus Permanen Seluruh Data Lokal & Kunci?',
+      message:
+        'Seluruh cadangan APK & data (.tar), daftar paket kustom, log terminal, kunci RSA WebUSB, dan pengaturan PIN akan dihapus bersih dari browser ini.',
+      confirmLabel: 'Hapus Bersih Sekarang',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Pembersihan Data Lokal Darurat',
+      'Memutuskan sesi USB & menghapus penyimpanan lokal...'
+    );
+    try {
+      await waitBriefUiBeat(110);
+      progressProcess(nId, 'Menghapus database IndexedDB & kunci RSA...', 45);
+      if (adbRef.current) {
+        await adbRef.current.disconnect();
+        adbRef.current = null;
+      }
+      resetDeviceSessionStates();
+      await Promise.all([clearAllApkBackups(), clearAllAppDataBackups()]);
+      await reloadBackups();
+
+      progressProcess(nId, 'Mengosongkan preferensi lokal & log...', 80);
+      Object.values(STORAGE_KEYS).forEach((k) => {
+        try {
+          localStorage.removeItem(k);
+        } catch {
+          // Ignore
+        }
+      });
+      try {
+        localStorage.removeItem('poco_debloater_adb_rsa_v1');
+      } catch {
+        // Ignore
+      }
+      clearSecurityLockConfig();
+      const freshSec = loadSecurityLockConfig();
+      setSecurityConfig(freshSec);
+      setIsAppLocked(false);
+      setCustomPackages([]);
+      setSelectedIds(getPresetIds('recommended', model));
+      setCompletedAdSteps([]);
+      setLogs([]);
+
+      finishProcess(
+        nId,
+        'success',
+        'Seluruh data lokal, cadangan APK/data, dan kunci RSA WebUSB berhasil dihapus bersih.'
+      );
+    } catch (err) {
+      finishProcess(
+        nId,
+        'error',
+        err instanceof Error ? err.message : 'Gagal membersihkan data lokal.'
+      );
+    }
+  };
+
+  const handleExportInstalledInventory = async (format: 'csv' | 'txt') => {
+    if (!installedPackages) return;
+    const confirmed = await confirmAction({
+      title: `Ekspor Daftar Aplikasi Terpasang (.${format.toUpperCase()})?`,
+      message: `Daftar seluruh ${installedPackages.size} aplikasi pengguna dan sistem dari HP beserta lokasi APK akan diekspor ke komputer Anda.`,
+      details: `Format: .${format.toUpperCase()}\nNama file: poco-m4-pro-${model}-aplikasi-terpasang.${format}`,
+      confirmLabel: `Ekspor .${format.toUpperCase()}`,
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      `Ekspor Daftar Aplikasi (.${format.toUpperCase()})`,
+      'Mengumpulkan metadata nama, tipe, status, dan path APK...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      const apkPathMap = new Map<string, string>();
+      const client = adbRef.current;
+      if (client && client.isConnected()) {
+        progressProcess(
+          nId,
+          'Membaca lokasi file APK (pm list packages -f)...',
+          45
+        );
+        try {
+          const withPaths = await client.getInstalledPackagesWithPaths();
+          withPaths.forEach((item) =>
+            apkPathMap.set(item.packageId, item.apkPath)
+          );
+        } catch {
+          // Fallback without paths if shell fails
+        }
+      }
+
+      progressProcess(nId, `Menyusun dokumen .${format.toUpperCase()}...`, 80);
+      const pkgMap = new Map(allPackages.map((p) => [p.id, p]));
+      const bgMap = new Map(
+        COMMON_BACKGROUND_TARGETS.map((p) => [p.id, p.name])
+      );
+
+      const records = Array.from(installedPackages)
+        .map((id) => {
+          const curated = pkgMap.get(id);
+          const name = curated?.name ?? bgMap.get(id) ?? id;
+          const isUser = userPackages ? userPackages.has(id) : false;
+          const tipe = isUser ? 'Pengguna' : 'Sistem';
+          const safety = curated ? SAFETY_LABELS[curated.safety] : 'Non-kurasi';
+          const apkPath = apkPathMap.get(id) ?? '-';
+          return { id, name, tipe, safety, apkPath };
+        })
+        .sort((a, b) => a.name.localeCompare(b.name, 'id-ID'));
+
+      const filename = `poco-m4-pro-${model}-aplikasi-terpasang.${format}`;
+      if (format === 'csv') {
+        const header = 'Nama Aplikasi,Package ID,Tipe,Status Kurasi,Path APK';
+        const lines = records.map((r) =>
+          [
+            escapeCsvCell(r.name),
+            escapeCsvCell(r.id),
+            escapeCsvCell(r.tipe),
+            escapeCsvCell(r.safety),
+            escapeCsvCell(r.apkPath),
+          ].join(',')
+        );
+        downloadTextFile(filename, [header, ...lines].join('\n'));
+      } else {
+        const lines = [
+          `DAFTAR APLIKASI TERPASANG - POCO M4 PRO (${model.toUpperCase()})`,
+          `Diekspor pada: ${new Date().toLocaleString('id-ID')}`,
+          `Total Paket: ${records.length} (${userPackages?.size ?? 0} Pengguna, ${systemPackages?.size ?? 0} Sistem)`,
+          '='.repeat(72),
+          '',
+          ...records.map(
+            (r, i) =>
+              `${String(i + 1).padStart(3, '0')}. ${r.name}\n     Package : ${r.id}\n     Tipe    : ${r.tipe} | Status: ${r.safety}\n     APK     : ${r.apkPath}`
+          ),
+        ];
+        downloadTextFile(filename, lines.join('\n'));
+      }
+
+      appendLog(
+        `ekspor aplikasi (${format})`,
+        `Berhasil mengekspor ${records.length} aplikasi terpasang ke ${filename}.`,
+        'ok'
+      );
+      finishProcess(
+        nId,
+        'success',
+        `Berhasil mengekspor ${records.length} aplikasi terpasang ke ${filename}.`
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mengekspor daftar aplikasi.';
+      finishProcess(nId, 'error', msg);
+    } finally {
       setIsExecuting(false);
     }
   };
@@ -1018,12 +2540,33 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#090B10] text-slate-100">
+      {securityConfig.enabled && isAppLocked && (
+        <AppLockScreen
+          securityConfig={securityConfig}
+          isUsbConnected={isUsbConnected}
+          onUnlockSuccess={(updated) => {
+            setSecurityConfig(updated);
+            setIsAppLocked(false);
+          }}
+          onConfigUpdate={setSecurityConfig}
+          onEmergencyDisconnectUsb={async () => {
+            if (adbRef.current) {
+              await adbRef.current.disconnect();
+              adbRef.current = null;
+            }
+            resetDeviceSessionStates();
+          }}
+        />
+      )}
+
       <Header
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         isUsbConnected={isUsbConnected}
         isConnecting={isConnecting}
         onToggleUsb={handleToggleUsb}
+        isPinEnabled={securityConfig.enabled}
+        onLockApp={() => setIsAppLocked(true)}
       />
 
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
@@ -1055,11 +2598,8 @@ export default function App() {
                     isUsbConnected={isUsbConnected}
                     isExecuting={isExecuting}
                     onConnectUsb={handleToggleUsb}
-                    onRescanInstalled={() => {
-                      if (adbRef.current && adbRef.current.isConnected()) {
-                        scanInstalledPackages(adbRef.current);
-                      }
-                    }}
+                    onRescanInstalled={handleManualRescanPackages}
+                    onExportInstalledInventory={handleExportInstalledInventory}
                     onRunCommands={handleRunRawCommands}
                     onBackupSinglePackage={(pkg) =>
                       handleBackupPackageIds([pkg.id])
@@ -1097,6 +2637,19 @@ export default function App() {
                     onImportProfileJson={handleImportProfileJson}
                     customPackagesCount={customPackages.length}
                     completedAdStepsCount={completedAdSteps.length}
+                    currentSdcardPath={currentSdcardPath}
+                    sdCardEntries={sdCardEntries}
+                    quickFolderSizes={quickFolderSizes}
+                    onConnectUsb={handleToggleUsb}
+                    onBrowseSdcard={handleBrowseSdcard}
+                    onScanQuickFolders={handleScanQuickFolders}
+                    onDownloadSdcardFile={(entry) =>
+                      handleDownloadSdcardFiles([entry])
+                    }
+                    onDownloadSelectedSdcardFiles={handleDownloadSdcardFiles}
+                    onBackupSdcardItemsAsTar={handleBackupSdcardItemsAsTar}
+                    onUploadFilesToPhone={handleUploadFilesToPhone}
+                    onRestoreFilesTarToPhone={handleRestoreFilesTarToPhone}
                   />
                 )}
 
@@ -1106,12 +2659,9 @@ export default function App() {
                     onToggleStep={handleToggleAdStep}
                     isUsbConnected={isUsbConnected}
                     isApplyingDns={isExecuting}
-                    onApplyAdGuardDns={() =>
-                      handleRunRawCommands('AdGuard Private DNS', [
-                        'settings put global private_dns_mode hostname',
-                        'settings put global private_dns_specifier dns.adguard-dns.com',
-                      ])
-                    }
+                    onApplyDns={handleApplyPrivateDns}
+                    networkStatus={networkDnsStatus}
+                    onCheckNetworkStatus={handleCheckNetworkStatus}
                   />
                 )}
 
@@ -1121,7 +2671,12 @@ export default function App() {
                     isExecuting={isExecuting}
                     userPackages={userPackages}
                     displayDensity={displayDensity}
+                    displaySize={displaySize}
                     healthMetrics={healthMetrics}
+                    batteryDiagnostics={batteryDiagnostics}
+                    ramProcesses={ramProcesses}
+                    logcatEntries={logcatEntries}
+                    selectedIds={selectedIds}
                     screenshotUrl={screenshotUrl}
                     junkItems={junkItems}
                     onConnectUsb={handleToggleUsb}
@@ -1130,17 +2685,42 @@ export default function App() {
                         refreshDisplayDensity(adbRef.current);
                       }
                     }}
+                    onRefreshDisplaySize={() => {
+                      if (adbRef.current && adbRef.current.isConnected()) {
+                        refreshDisplaySize(adbRef.current);
+                      }
+                    }}
                     onRunCommands={handleRunRawCommands}
                     onRefreshMetrics={handleRefreshMetrics}
+                    onScanBatteryDiagnostics={handleScanBatteryDiagnostics}
+                    onScanRamProcesses={handleScanRamProcesses}
+                    onFetchLogcat={handleFetchLogcat}
+                    onClearLogcat={handleClearLogcat}
+                    onInspectAppOps={handleInspectAppOps}
+                    onToggleAppOp={handleToggleAppOp}
+                    onAddToQueue={handleAddCustomPackage}
                     onCaptureScreenshot={handleCaptureScreenshot}
                     onReboot={handleReboot}
                     onScanJunk={handleScanJunk}
                     onCleanJunkPaths={handleCleanJunkPaths}
                     onBatchInstallApks={handleBatchInstallApks}
+                    onRunTerminalCommand={handleRunTerminalCommand}
+                  />
+                )}
+
+                {activeTab === 'security' && (
+                  <SecurityPanel
+                    securityConfig={securityConfig}
+                    isUsbConnected={isUsbConnected}
+                    onUpdateSecurityConfig={setSecurityConfig}
+                    onLockNow={() => setIsAppLocked(true)}
+                    onPanicWipeLocalData={handlePanicWipeLocalData}
                   />
                 )}
 
                 {activeTab === 'guide' && <AdbSetupGuide />}
+
+                {activeTab === 'changelog' && <UpdateLogView />}
               </motion.div>
             </AnimatePresence>
           </div>
@@ -1158,11 +2738,7 @@ export default function App() {
               usbError={usbError}
               isExecuting={isExecuting}
               onExecuteUsb={handleExecuteUsb}
-              onScanInstalled={() => {
-                if (adbRef.current && adbRef.current.isConnected()) {
-                  scanInstalledPackages(adbRef.current);
-                }
-              }}
+              onScanInstalled={handleManualRescanPackages}
               autoBackupBeforeUninstall={autoBackupBeforeUninstall}
               onToggleAutoBackup={setAutoBackupBeforeUninstall}
               backedUpCount={apkBackups.length}
@@ -1175,6 +2751,8 @@ export default function App() {
         </div>
       </main>
 
+      <OfflineIndicator />
+
       <footer className="border-t border-slate-800/90 bg-[#0B0E15] mt-12">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-slate-400">
           <span>
@@ -1186,5 +2764,13 @@ export default function App() {
         </div>
       </footer>
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ProcessNotificationProvider>
+      <AppContent />
+    </ProcessNotificationProvider>
   );
 }

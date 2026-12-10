@@ -944,6 +944,86 @@ export const PERFORMANCE_TWEAKS: PerformanceTweak[] = [
     ],
     models: 'both',
   },
+  {
+    id: 'ufs-fstrim',
+    title: 'Optimalkan Memori UFS 2.2 (Trim Storage)',
+    category: 'Baterai & RAM',
+    impact: 'Pulihkan kecepatan baca-tulis penyimpanan internal',
+    description: 'Menjalankan sm fstrim pada partisi penyimpanan agar blok kosong UFS 2.2 dibersihkan setelah banyak menghapus bloatware atau file besar.',
+    commands: ['sm fstrim'],
+    revertCommands: [],
+    models: 'both',
+  },
+  {
+    id: 'art-bg-dexopt',
+    title: 'Kompilasi Ulang Aplikasi (ART Optimizer)',
+    category: 'Animasi & UI',
+    impact: 'Buka aplikasi lebih cepat setelah update MIUI/HyperOS',
+    description: 'Memicu pengoptimalan bytecode ART Android (bg-dexopt-job) untuk seluruh aplikasi terpasang tanpa menghapus data.',
+    commands: ['cmd package bg-dexopt-job'],
+    revertCommands: [],
+    models: 'both',
+  },
+  {
+    id: 'disable-bg-scan',
+    title: 'Matikan Pemindaian Wi-Fi & Bluetooth Latar Belakang',
+    category: 'Baterai & RAM',
+    impact: 'Hemat baterai saat Wi-Fi/Bluetooth sedang mati',
+    description: 'Mencegah aplikasi diam-diam memindai sinyal Wi-Fi dan Bluetooth di latar belakang meski sakelar cepat sudah Anda matikan.',
+    commands: [
+      'settings put global wifi_scan_always_enabled 0',
+      'settings put global ble_scan_always_enabled 0',
+    ],
+    revertCommands: [
+      'settings put global wifi_scan_always_enabled 1',
+      'settings put global ble_scan_always_enabled 1',
+    ],
+    models: 'both',
+  },
+  {
+    id: 'stay-awake-usb',
+    title: 'Layar Tetap Menyala Saat Terhubung USB/Charger',
+    category: 'Animasi & UI',
+    impact: 'Praktis saat debloat atau transfer file ukuran besar',
+    description: 'Menjaga layar POCO M4 Pro tidak terkunci otomatis selama kabel USB atau charger terpasang.',
+    commands: ['settings put global stay_on_while_plugged_in 3'],
+    revertCommands: ['settings put global stay_on_while_plugged_in 0'],
+    models: 'both',
+  },
+];
+
+export interface DnsProviderOption {
+  id: string;
+  name: string;
+  hostname: string;
+  summary: string;
+}
+
+export const DNS_PROVIDERS: DnsProviderOption[] = [
+  {
+    id: 'adguard',
+    name: 'AdGuard DNS (Rekomendasi Iklan)',
+    hostname: 'dns.adguard-dns.com',
+    summary: 'Memblokir banner iklan di aplikasi/game gratis serta pelacak analitik.',
+  },
+  {
+    id: 'cloudflare-sec',
+    name: 'Cloudflare Security (Malware Block)',
+    hostname: 'security.cloudflare-dns.com',
+    summary: 'DNS super cepat yang memblokir situs phishing dan malware.',
+  },
+  {
+    id: 'quad9',
+    name: 'Quad9 Security',
+    hostname: 'dns.quad9.net',
+    summary: 'Fokus privasi tinggi tanpa pencatatan log dan blokir domain berbahaya.',
+  },
+  {
+    id: 'adguard-family',
+    name: 'AdGuard Family Protection',
+    hostname: 'family.adguard-dns.com',
+    summary: 'Blokir iklan sekaligus menyaring konten dewasa dan pencarian aman.',
+  },
 ];
 
 export interface DpiPreset {
@@ -1013,6 +1093,172 @@ export const PERMISSION_RULES: PermissionRule[] = [
     restoreCmds: (pkg) => [
       `cmd appops set ${pkg} READ_CONTACTS allow`,
       `cmd appops set ${pkg} READ_PHONE_STATE allow`,
+    ],
+  },
+  {
+    id: 'background-wakelock',
+    label: 'Blokir Jalan Latar Belakang & Wake Lock',
+    description: 'Mencegah aplikasi diam-diam membangunkan CPU dan menyedot baterai saat layar mati.',
+    revokeCmds: (pkg) => [
+      `cmd appops set ${pkg} RUN_IN_BACKGROUND ignore`,
+      `cmd appops set ${pkg} RUN_ANY_IN_BACKGROUND ignore`,
+      `cmd appops set ${pkg} WAKE_LOCK ignore`,
+    ],
+    restoreCmds: (pkg) => [
+      `cmd appops set ${pkg} RUN_IN_BACKGROUND allow`,
+      `cmd appops set ${pkg} RUN_ANY_IN_BACKGROUND allow`,
+      `cmd appops set ${pkg} WAKE_LOCK allow`,
+    ],
+  },
+  {
+    id: 'clipboard-activity',
+    label: 'Blokir Pembacaan Clipboard & Sensor Aktivitas',
+    description: 'Mencegah aplikasi mengintip teks yang Anda salin (OTP/password) serta pelacakan gerak.',
+    revokeCmds: (pkg) => [
+      `cmd appops set ${pkg} READ_CLIPBOARD ignore`,
+      `cmd appops set ${pkg} ACTIVITY_RECOGNITION ignore`,
+    ],
+    restoreCmds: (pkg) => [
+      `cmd appops set ${pkg} READ_CLIPBOARD allow`,
+      `cmd appops set ${pkg} ACTIVITY_RECOGNITION allow`,
+    ],
+  },
+  {
+    id: 'overlay-install',
+    label: 'Blokir Pop-up Mengambang & Pasang APK Diam-Diam',
+    description: 'Menghalangi iklan overlay di atas layar serta instalasi aplikasi eksternal tanpa izin.',
+    revokeCmds: (pkg) => [
+      `cmd appops set ${pkg} SYSTEM_ALERT_WINDOW ignore`,
+      `cmd appops set ${pkg} REQUEST_INSTALL_PACKAGES ignore`,
+    ],
+    restoreCmds: (pkg) => [
+      `cmd appops set ${pkg} SYSTEM_ALERT_WINDOW allow`,
+      `cmd appops set ${pkg} REQUEST_INSTALL_PACKAGES allow`,
+    ],
+  },
+];
+
+export interface OneClickScenario {
+  id: 'gaming-tournament' | 'extreme-battery' | 'daily-balanced' | 'factory-rollback';
+  title: string;
+  badge: string;
+  summary: string;
+  impact: string;
+  tone: 'amber' | 'emerald' | 'sky' | 'danger';
+  highlights: string[];
+  commands: string[];
+}
+
+export const ONE_CLICK_SCENARIOS: OneClickScenario[] = [
+  {
+    id: 'gaming-tournament',
+    title: 'Mode Gaming Turnamen',
+    badge: 'Performa Maksimal',
+    summary:
+      'Menggabungkan resolusi 720p, kunci 90Hz, percepatan animasi 0.5x, pemangkasan cache UFS, dan pemblokiran scan Wi-Fi/BLE latar belakang sekaligus.',
+    impact: 'FPS lebih stabil & ping minim gangguan',
+    tone: 'amber',
+    highlights: [
+      'Resolusi layar sementara 720×1600 (ringankan GPU)',
+      'Kunci 90Hz + Skala Animasi 0.5x',
+      'Matikan Wi-Fi/BLE Scan & bersihkan cache/UFS Trim',
+    ],
+    commands: [
+      'wm size 720x1600',
+      'settings put system user_refresh_rate 90',
+      'settings put system min_refresh_rate 90',
+      'settings put system peak_refresh_rate 90',
+      'settings put global window_animation_scale 0.5',
+      'settings put global transition_animation_scale 0.5',
+      'settings put global animator_duration_scale 0.5',
+      'settings put global wifi_scan_always_enabled 0',
+      'settings put global ble_scan_always_enabled 0',
+      'pm trim-caches 999G',
+      'sm fstrim',
+    ],
+  },
+  {
+    id: 'extreme-battery',
+    title: 'Mode Hemat Baterai Ekstrem',
+    badge: 'Daya Tahan Lama',
+    summary:
+      'Mengaktifkan Doze agresif saat layar mati, mematikan upload log diagnostik Xiaomi, menonaktifkan pemindaian lokasi Wi-Fi/BLE, serta mereset 90Hz paksa ke adaptif.',
+    impact: 'Hemat daya siaga signifikan tanpa root',
+    tone: 'emerald',
+    highlights: [
+      'Aktifkan Aggressive Doze (idle cepat saat layar mati)',
+      'Matikan Wi-Fi/BLE Scan & Log Diagnostik MIUI',
+      'Resolusi FHD+ & Refresh Rate adaptif bawaan',
+    ],
+    commands: [
+      'wm size reset',
+      'settings delete system min_refresh_rate',
+      'settings delete system peak_refresh_rate',
+      'settings put global window_animation_scale 0.5',
+      'settings put global transition_animation_scale 0.5',
+      'settings put global animator_duration_scale 0.5',
+      'settings put global wifi_scan_always_enabled 0',
+      'settings put global ble_scan_always_enabled 0',
+      'settings put secure upload_log_pref 0',
+      'settings put global send_action_app_error 0',
+      'dumpsys deviceidle enable all',
+      'settings put global device_idle_constants inactive_to=30000,sensing_to=0,locating_to=0,motion_inactive_to=0,idle_after_inactive_to=30000',
+    ],
+  },
+  {
+    id: 'daily-balanced',
+    title: 'Mode Normal Harian Ringkas',
+    badge: 'Seimbang & Bebas Iklan',
+    summary:
+      'Preset harian nyaman dengan skala layar 392 DPI, animasi 0.5x responsif, resolusi FHD+ tajam, DNS AdGuard pemblokir iklan, dan penghentian telemetri MIUI.',
+    impact: 'Ringan, tajam & nyaman dipakai seharian',
+    tone: 'sky',
+    highlights: [
+      'FHD+ Tajam (reset size) + 392 DPI Ringkas',
+      'Private DNS AdGuard (dns.adguard-dns.com) aktif',
+      'Animasi 0.5x & Telemetri MIUI nonaktif',
+    ],
+    commands: [
+      'wm size reset',
+      'wm density 392',
+      'settings put global window_animation_scale 0.5',
+      'settings put global transition_animation_scale 0.5',
+      'settings put global animator_duration_scale 0.5',
+      'settings put global private_dns_mode hostname',
+      'settings put global private_dns_specifier dns.adguard-dns.com',
+      'settings put secure upload_log_pref 0',
+      'settings put global send_action_app_error 0',
+    ],
+  },
+  {
+    id: 'factory-rollback',
+    title: 'Rollback Semua Tweak ke Pengaturan Pabrik',
+    badge: 'Pemulihan Total',
+    summary:
+      'Mengembalikan resolusi layar, DPI, animasi sistem, refresh rate, Doze, scan Wi-Fi/BLE, Stay Awake, dan Private DNS ke setelan awal pabrik MIUI/HyperOS.',
+    impact: '100% aman untuk mengembalikan kondisi standar',
+    tone: 'danger',
+    highlights: [
+      'Reset ukuran layar FHD+ & DPI bawaan pabrik',
+      'Kembalikan animasi 1.0x, Refresh Rate & Doze standar',
+      'Reset Private DNS ke otomatis (opportunistic) & Stay Awake off',
+    ],
+    commands: [
+      'wm size reset',
+      'wm density reset',
+      'settings delete system min_refresh_rate',
+      'settings delete system peak_refresh_rate',
+      'settings put system user_refresh_rate 90',
+      'settings put global window_animation_scale 1.0',
+      'settings put global transition_animation_scale 1.0',
+      'settings put global animator_duration_scale 1.0',
+      'settings put global wifi_scan_always_enabled 1',
+      'settings put global ble_scan_always_enabled 1',
+      'settings put global stay_on_while_plugged_in 0',
+      'settings delete global device_idle_constants',
+      'settings put secure upload_log_pref 1',
+      'settings put global send_action_app_error 1',
+      'settings put global private_dns_mode opportunistic',
     ],
   },
 ];

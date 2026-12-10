@@ -11,7 +11,13 @@ import {
   Database,
   FileJson,
   Check,
+  FolderSync,
 } from 'lucide-react';
+import {
+  FileTransferPanel,
+  DeviceFileEntry,
+} from './FileTransferPanel';
+import { useProcessNotification } from './ProcessNotificationContext';
 import { DeviceModel } from '../data/pocoPackages';
 import {
   ApkBackupRecord,
@@ -31,7 +37,7 @@ import {
   generateWindowsRestoreApkScript,
 } from '../utils/scriptGenerator';
 
-type VaultSubTab = 'apk' | 'data' | 'profile';
+type VaultSubTab = 'apk' | 'data' | 'files' | 'profile';
 
 interface BackupRestoreViewProps {
   model: DeviceModel;
@@ -46,16 +52,32 @@ interface BackupRestoreViewProps {
   onRestoreBackupViaUsb: (record: ApkBackupRecord) => void;
   onDeleteBackup: (packageId: string) => void;
   onClearAllBackups: () => void;
-  onImportLocalApks: (files: FileList, customPkgId?: string) => Promise<void>;
+  onImportLocalApks: (files: FileList, customPkgId?: string) => Promise<boolean>;
   onBackupDataSelectedViaUsb: () => void;
   onRestoreDataBackupViaUsb: (record: AppDataBackupRecord) => void;
   onDeleteDataBackup: (packageId: string) => void;
   onClearAllDataBackups: () => void;
-  onImportLocalDataTar: (file: File, customPkgId?: string) => Promise<void>;
+  onImportLocalDataTar: (file: File, customPkgId?: string) => Promise<boolean>;
   onExportProfileJson: () => void;
-  onImportProfileJson: (file: File) => Promise<void>;
+  onImportProfileJson: (file: File) => Promise<boolean>;
   customPackagesCount: number;
   completedAdStepsCount: number;
+  // File transfer props
+  currentSdcardPath: string;
+  sdCardEntries: DeviceFileEntry[] | null;
+  quickFolderSizes: Record<string, number> | null;
+  onConnectUsb: () => void;
+  onBrowseSdcard: (path: string) => void;
+  onScanQuickFolders: () => void;
+  onDownloadSdcardFile: (entry: DeviceFileEntry) => void;
+  onDownloadSelectedSdcardFiles: (entries: DeviceFileEntry[]) => void;
+  onBackupSdcardItemsAsTar: (
+    baseDir: string,
+    relativeItems: string[],
+    archiveLabel: string
+  ) => void;
+  onUploadFilesToPhone: (targetDir: string, files: FileList) => void;
+  onRestoreFilesTarToPhone: (file: File) => void;
 }
 
 export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
@@ -81,7 +103,19 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
   onImportProfileJson,
   customPackagesCount,
   completedAdStepsCount,
+  currentSdcardPath,
+  sdCardEntries,
+  quickFolderSizes,
+  onConnectUsb,
+  onBrowseSdcard,
+  onScanQuickFolders,
+  onDownloadSdcardFile,
+  onDownloadSelectedSdcardFiles,
+  onBackupSdcardItemsAsTar,
+  onUploadFilesToPhone,
+  onRestoreFilesTarToPhone,
 }) => {
+  const { notifyQuickProcess, confirmAction } = useProcessNotification();
   const [subTab, setSubTab] = useState<VaultSubTab>('apk');
   const apkInputRef = useRef<HTMLInputElement | null>(null);
   const tarInputRef = useRef<HTMLInputElement | null>(null);
@@ -116,7 +150,15 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
     );
   });
 
-  const handleDownloadApkFiles = (record: ApkBackupRecord) => {
+  const handleDownloadApkFiles = async (record: ApkBackupRecord) => {
+    const confirmed = await confirmAction({
+      title: `Simpan File .APK ${record.appName}?`,
+      message: `${record.files.length} file APK (${formatBytes(record.totalBytes)}) dari gudang lokal akan diunduh ke komputer Anda.`,
+      details: `Paket: ${record.packageId}`,
+      confirmLabel: 'Simpan ke PC',
+    });
+    if (!confirmed) return;
+
     record.files.forEach((f) => {
       const outName =
         record.files.length === 1
@@ -124,13 +166,55 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
           : `${record.packageId}_${f.filename}`;
       downloadBinaryFile(outName, f.data);
     });
+    notifyQuickProcess(
+      `Simpan APK: ${record.appName}`,
+      `Menyiapkan ${record.files.length} file APK...`,
+      `Mengemas ${formatBytes(record.totalBytes)}...`,
+      `${record.appName} berhasil disimpan ke folder unduhan PC.`
+    );
   };
 
-  const handleDownloadDataArchive = (record: AppDataBackupRecord) => {
+  const handleDownloadDataArchive = async (record: AppDataBackupRecord) => {
+    const confirmed = await confirmAction({
+      title: `Simpan Arsip Data ${record.appName}?`,
+      message: `Arsip ${record.archiveFilename} (${formatBytes(record.totalBytes)}) akan diunduh ke komputer Anda.`,
+      details: `Paket: ${record.packageId}`,
+      confirmLabel: 'Unduh Arsip .TAR',
+    });
+    if (!confirmed) return;
+
     downloadBinaryFile(
       record.archiveFilename,
       record.archiveData,
       'application/x-tar'
+    );
+    notifyQuickProcess(
+      `Simpan Data .TAR: ${record.appName}`,
+      `Menyiapkan arsip ${record.archiveFilename}...`,
+      `Menyimpan ${formatBytes(record.totalBytes)}...`,
+      `Arsip ${record.archiveFilename} selesai diunduh.`
+    );
+  };
+
+  const handleDownloadScript = async (
+    filename: string,
+    content: string,
+    label: string
+  ) => {
+    const confirmed = await confirmAction({
+      title: `Unduh ${label}?`,
+      message: `Skrip ADB untuk ${selectedIds.length} paket terpilih akan diunduh ke komputer.`,
+      details: `File: ${filename}`,
+      confirmLabel: 'Unduh Skrip',
+    });
+    if (!confirmed) return;
+
+    downloadTextFile(filename, content);
+    notifyQuickProcess(
+      label,
+      `Menyiapkan skrip ${filename}...`,
+      'Menulis perintah ADB...',
+      `${filename} berhasil diunduh ke komputer.`
     );
   };
 
@@ -140,9 +224,11 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
     setImportError(null);
     setImportSuccess(null);
     try {
-      await onImportLocalApks(files, importPkgId.trim() || undefined);
-      setImportPkgId('');
-      setImportSuccess('File APK berhasil dimuat ke gudang cadangan lokal.');
+      const ok = await onImportLocalApks(files, importPkgId.trim() || undefined);
+      if (ok) {
+        setImportPkgId('');
+        setImportSuccess('File APK berhasil dimuat ke gudang cadangan lokal.');
+      }
     } catch (err) {
       setImportError(
         err instanceof Error ? err.message : 'Gagal memuat file APK.'
@@ -158,9 +244,14 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
     setImportError(null);
     setImportSuccess(null);
     try {
-      await onImportLocalDataTar(file, importPkgId.trim() || undefined);
-      setImportPkgId('');
-      setImportSuccess('Arsip data (.tar) berhasil dimuat ke gudang lokal.');
+      const ok = await onImportLocalDataTar(
+        file,
+        importPkgId.trim() || undefined
+      );
+      if (ok) {
+        setImportPkgId('');
+        setImportSuccess('Arsip data (.tar) berhasil dimuat ke gudang lokal.');
+      }
     } catch (err) {
       setImportError(
         err instanceof Error ? err.message : 'Gagal memuat arsip data.'
@@ -178,8 +269,10 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
     setImportError(null);
     setImportSuccess(null);
     try {
-      await onImportProfileJson(file);
-      setImportSuccess('Profil debloat dan daftar paket berhasil dipulihkan.');
+      const ok = await onImportProfileJson(file);
+      if (ok) {
+        setImportSuccess('Profil debloat dan daftar paket berhasil dipulihkan.');
+      }
     } catch (err) {
       setImportError(
         err instanceof Error ? err.message : 'Gagal membaca file profil JSON.'
@@ -201,17 +294,17 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
   return (
     <div className="space-y-6">
       <section className="bg-[#12161F] border border-slate-800/90 rounded-xl p-5 sm:p-6">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-5 border-b border-slate-800/80">
+        <div className="flex flex-col gap-4 pb-5 border-b border-slate-800/80">
           <div>
             <h1 className="text-xl sm:text-2xl font-display font-bold text-slate-50">
-              Pusat Backup &amp; Pemulihan Lokal
+              Pusat Backup, Transfer File &amp; Pemulihan Lokal
             </h1>
-            <p className="text-sm text-slate-300 mt-1 max-w-2xl">
-              Cadangkan file instalasi (<code className="font-mono text-amber-300">.apk</code>), folder data aplikasi (<code className="font-mono text-amber-300">/sdcard/Android/data</code>), serta konfigurasi profil debloat Anda secara lokal.
+            <p className="text-sm text-slate-300 mt-1 max-w-3xl">
+              Cadangkan file instalasi (<code className="font-mono text-amber-300">.apk</code>), folder data aplikasi (<code className="font-mono text-amber-300">/sdcard/Android/data</code>), foto/dokumen memori HP ke PC atau perangkat lain, serta konfigurasi profil debloat Anda.
             </p>
           </div>
 
-          <div className="inline-flex p-1 bg-[#0B0E15] border border-slate-800 rounded-lg self-start shrink-0 overflow-x-auto">
+          <div className="flex flex-wrap gap-1 p-1 bg-[#0B0E15] border border-slate-800 rounded-lg self-start">
             <button
               type="button"
               onClick={() => {
@@ -247,6 +340,22 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
             <button
               type="button"
               onClick={() => {
+                setSubTab('files');
+                setImportError(null);
+                setImportSuccess(null);
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                subTab === 'files'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              <FolderSync className="w-3.5 h-3.5 shrink-0" />
+              <span>Transfer File HP</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
                 setSubTab('profile');
                 setImportError(null);
                 setImportSuccess(null);
@@ -258,7 +367,7 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
               }`}
             >
               <FileJson className="w-3.5 h-3.5 shrink-0" />
-              <span>Profil &amp; Data App</span>
+              <span>Profil JSON</span>
             </button>
           </div>
         </div>
@@ -612,7 +721,26 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
           </div>
         )}
 
-        {/* === SUB-TAB 3: PROFILE & DEBLOATER DATA BACKUP (JSON) === */}
+        {/* === SUB-TAB 3: FILE TRANSFER & MEDIA BACKUP === */}
+        {subTab === 'files' && (
+          <FileTransferPanel
+            isUsbConnected={isUsbConnected}
+            isExecuting={isExecuting}
+            currentPath={currentSdcardPath}
+            entries={sdCardEntries}
+            quickFolderSizes={quickFolderSizes}
+            onConnectUsb={onConnectUsb}
+            onBrowsePath={onBrowseSdcard}
+            onScanQuickFolders={onScanQuickFolders}
+            onDownloadSingleFile={onDownloadSdcardFile}
+            onDownloadSelectedFiles={onDownloadSelectedSdcardFiles}
+            onBackupItemsAsTar={onBackupSdcardItemsAsTar}
+            onUploadFilesToPhone={onUploadFilesToPhone}
+            onRestoreArchiveToPhone={onRestoreFilesTarToPhone}
+          />
+        )}
+
+        {/* === SUB-TAB 4: PROFILE & DEBLOATER DATA BACKUP (JSON) === */}
         {subTab === 'profile' && (
           <div className="pt-5 space-y-5">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -687,9 +815,10 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
                 type="button"
                 disabled={selectedIds.length === 0}
                 onClick={() =>
-                  downloadTextFile(
+                  handleDownloadScript(
                     `poco-m4-pro-${model}-backup-apk.bat`,
-                    generateWindowsBackupScript(selectedIds, model)
+                    generateWindowsBackupScript(selectedIds, model),
+                    'Skrip Backup APK (.BAT)'
                   )
                 }
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 text-slate-950 hover:bg-white transition-colors disabled:opacity-40 cursor-pointer whitespace-nowrap"
@@ -701,9 +830,10 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
                 type="button"
                 disabled={selectedIds.length === 0}
                 onClick={() =>
-                  downloadTextFile(
+                  handleDownloadScript(
                     `poco-m4-pro-${model}-backup-apk.sh`,
-                    generateUnixBackupScript(selectedIds, model)
+                    generateUnixBackupScript(selectedIds, model),
+                    'Skrip Backup APK (.SH)'
                   )
                 }
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500 transition-colors disabled:opacity-40 cursor-pointer whitespace-nowrap"
@@ -715,9 +845,10 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
                 type="button"
                 disabled={selectedIds.length === 0}
                 onClick={() =>
-                  downloadTextFile(
+                  handleDownloadScript(
                     `poco-m4-pro-${model}-restore-apk.bat`,
-                    generateWindowsRestoreApkScript(selectedIds, model)
+                    generateWindowsRestoreApkScript(selectedIds, model),
+                    'Skrip Restore APK (.BAT)'
                   )
                 }
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-800 bg-[#0B0E15] text-slate-300 hover:text-slate-100 transition-colors disabled:opacity-40 cursor-pointer whitespace-nowrap"
@@ -729,9 +860,10 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
                 type="button"
                 disabled={selectedIds.length === 0}
                 onClick={() =>
-                  downloadTextFile(
+                  handleDownloadScript(
                     `poco-m4-pro-${model}-restore-apk.sh`,
-                    generateUnixRestoreApkScript(selectedIds, model)
+                    generateUnixRestoreApkScript(selectedIds, model),
+                    'Skrip Restore APK (.SH)'
                   )
                 }
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-800 bg-[#0B0E15] text-slate-300 hover:text-slate-100 transition-colors disabled:opacity-40 cursor-pointer whitespace-nowrap"
@@ -756,9 +888,10 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
                 type="button"
                 disabled={selectedIds.length === 0}
                 onClick={() =>
-                  downloadTextFile(
+                  handleDownloadScript(
                     `poco-m4-pro-${model}-backup-data.bat`,
-                    generateWindowsDataBackupScript(selectedIds, model)
+                    generateWindowsDataBackupScript(selectedIds, model),
+                    'Skrip Backup Data (.BAT)'
                   )
                 }
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 text-slate-950 hover:bg-white transition-colors disabled:opacity-40 cursor-pointer whitespace-nowrap"
@@ -770,9 +903,10 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
                 type="button"
                 disabled={selectedIds.length === 0}
                 onClick={() =>
-                  downloadTextFile(
+                  handleDownloadScript(
                     `poco-m4-pro-${model}-backup-data.sh`,
-                    generateUnixDataBackupScript(selectedIds, model)
+                    generateUnixDataBackupScript(selectedIds, model),
+                    'Skrip Backup Data (.SH)'
                   )
                 }
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500 transition-colors disabled:opacity-40 cursor-pointer whitespace-nowrap"
@@ -784,9 +918,10 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
                 type="button"
                 disabled={selectedIds.length === 0}
                 onClick={() =>
-                  downloadTextFile(
+                  handleDownloadScript(
                     `poco-m4-pro-${model}-restore-data.bat`,
-                    generateWindowsDataRestoreScript(selectedIds, model)
+                    generateWindowsDataRestoreScript(selectedIds, model),
+                    'Skrip Restore Data (.BAT)'
                   )
                 }
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-800 bg-[#0B0E15] text-slate-300 hover:text-slate-100 transition-colors disabled:opacity-40 cursor-pointer whitespace-nowrap"
@@ -798,9 +933,10 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
                 type="button"
                 disabled={selectedIds.length === 0}
                 onClick={() =>
-                  downloadTextFile(
+                  handleDownloadScript(
                     `poco-m4-pro-${model}-restore-data.sh`,
-                    generateUnixDataRestoreScript(selectedIds, model)
+                    generateUnixDataRestoreScript(selectedIds, model),
+                    'Skrip Restore Data (.SH)'
                   )
                 }
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-800 bg-[#0B0E15] text-slate-300 hover:text-slate-100 transition-colors disabled:opacity-40 cursor-pointer whitespace-nowrap"

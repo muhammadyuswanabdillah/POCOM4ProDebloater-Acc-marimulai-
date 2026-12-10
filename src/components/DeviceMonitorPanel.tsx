@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   Activity,
   BatteryCharging,
@@ -9,8 +9,17 @@ import {
   RefreshCw,
   Download,
   Usb,
-  AlertTriangle,
+  Square,
+  Moon,
+  Plus,
+  Check,
+  Flame,
+  Battery,
+  Zap,
 } from 'lucide-react';
+import { COMMON_BACKGROUND_TARGETS, POCO_PACKAGES } from '../data/pocoPackages';
+import { BatteryDiagnosticsData } from '../utils/webAdb';
+import { useProcessNotification } from './ProcessNotificationContext';
 
 export interface DeviceHealthMetrics {
   batteryLevel: number | null;
@@ -26,13 +35,31 @@ export interface DeviceHealthMetrics {
   storageFreeGb: number;
 }
 
+export interface RamProcessItem {
+  pid: string;
+  processName: string;
+  packageId: string;
+  ramMb: number;
+}
+
+const CRITICAL_IDS = new Set(
+  POCO_PACKAGES.filter((p) => p.safety === 'critical').map((p) => p.id)
+);
+
 interface DeviceMonitorPanelProps {
   isUsbConnected: boolean;
   isExecuting: boolean;
   metrics: DeviceHealthMetrics | null;
+  batteryDiagnostics: BatteryDiagnosticsData | null;
+  ramProcesses: RamProcessItem[] | null;
+  selectedIds: string[];
   screenshotUrl: string | null;
   onConnectUsb: () => void;
   onRefreshMetrics: () => void;
+  onScanBatteryDiagnostics: () => void;
+  onScanRamProcesses: () => void;
+  onRunCommands: (title: string, commands: string[]) => Promise<void> | void;
+  onAddToQueue: (pkgId: string) => void;
   onCaptureScreenshot: () => void;
   onReboot: (target: 'system' | 'recovery' | 'bootloader') => void;
 }
@@ -41,15 +68,45 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
   isUsbConnected,
   isExecuting,
   metrics,
+  batteryDiagnostics,
+  ramProcesses,
+  selectedIds,
   screenshotUrl,
   onConnectUsb,
   onRefreshMetrics,
+  onScanBatteryDiagnostics,
+  onScanRamProcesses,
+  onRunCommands,
+  onAddToQueue,
   onCaptureScreenshot,
   onReboot,
 }) => {
-  const [confirmReboot, setConfirmReboot] = useState<
-    'system' | 'recovery' | 'bootloader' | null
-  >(null);
+  const { confirmAction, notifyQuickProcess } = useProcessNotification();
+  const selectedSet = React.useMemo(() => new Set(selectedIds), [selectedIds]);
+  const nameLookup = React.useMemo(() => {
+    const map = new Map<string, string>();
+    POCO_PACKAGES.forEach((p) => map.set(p.id, p.name));
+    COMMON_BACKGROUND_TARGETS.forEach((p) => {
+      if (!map.has(p.id)) map.set(p.id, p.name);
+    });
+    return map;
+  }, []);
+
+  const handleAddQueueWithConfirm = async (pkgId: string, label: string) => {
+    const confirmed = await confirmAction({
+      title: 'Tambahkan Proses ke Antrean Debloat?',
+      message: `Paket ${label} (${pkgId}) akan dimasukkan ke daftar antrean debloat di Panel Eksekusi.`,
+      confirmLabel: 'Tambah ke Antrean',
+    });
+    if (!confirmed) return;
+    onAddToQueue(pkgId);
+    notifyQuickProcess(
+      'Tambah ke Antrean Debloat',
+      `Memeriksa paket ${pkgId}...`,
+      'Memasukkan ke daftar pilihan...',
+      `${label} berhasil ditambahkan ke antrean.`
+    );
+  };
 
   if (!isUsbConnected) {
     return (
@@ -203,6 +260,161 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
         )}
       </div>
 
+      {/* Audit Kesehatan Baterai & Siklus Pengisian */}
+      <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-800/80">
+          <div>
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+              <Battery className="w-4 h-4 text-emerald-400" />
+              <span>Audit Kesehatan Baterai &amp; Siklus Pengisian</span>
+            </div>
+            <p className="text-xs text-slate-400 mt-1">
+              Menghitung estimasi kesehatan kapasitas asli sel baterai POCO M4 Pro terhadap kapasitas desain pabrik (5.000 mAh), jumlah siklus cas, daya masuk/keluar, serta aplikasi paling rakus baterai.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={isExecuting}
+            onClick={onScanBatteryDiagnostics}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-400 text-slate-950 hover:bg-emerald-300 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap self-start sm:self-auto"
+          >
+            <Zap className="w-3.5 h-3.5" />
+            <span>Audit Baterai Detail</span>
+          </button>
+        </div>
+
+        {!batteryDiagnostics ? (
+          <div className="py-5 text-center text-xs text-slate-400">
+            Klik &ldquo;Audit Baterai Detail&rdquo; untuk membaca sensor kernel baterai, siklus cas, estimasi mAh tersisa, dan daftar penguras baterai teratas.
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="p-3.5 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-1">
+                <div className="text-[11px] text-slate-400">
+                  Estimasi Kesehatan Kapasitas
+                </div>
+                <div className="text-xl font-display font-bold text-emerald-400 tabular-nums">
+                  {batteryDiagnostics.healthPercent !== null
+                    ? `${batteryDiagnostics.healthPercent}%`
+                    : batteryDiagnostics.healthText}
+                </div>
+                <div className="text-[11px] text-slate-400 tabular-nums">
+                  {batteryDiagnostics.estimatedFullMah !== null
+                    ? `~${batteryDiagnostics.estimatedFullMah.toLocaleString('id-ID')} / ${batteryDiagnostics.designCapacityMah.toLocaleString('id-ID')} mAh`
+                    : `Desain: ${batteryDiagnostics.designCapacityMah.toLocaleString('id-ID')} mAh`}
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-1">
+                <div className="text-[11px] text-slate-400">
+                  Siklus Pengisian (Cycle)
+                </div>
+                <div className="text-xl font-display font-bold text-slate-50 tabular-nums">
+                  {batteryDiagnostics.cycleCount !== null
+                    ? `${batteryDiagnostics.cycleCount}x`
+                    : 'Tidak Diekspos'}
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  Teknologi: {batteryDiagnostics.technology}
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-1">
+                <div className="text-[11px] text-slate-400">
+                  Arus &amp; Daya Saat Ini
+                </div>
+                <div className="text-xl font-display font-bold text-amber-300 tabular-nums">
+                  {batteryDiagnostics.currentMa !== null
+                    ? `${batteryDiagnostics.currentMa} mA`
+                    : '-'}
+                </div>
+                <div className="text-[11px] text-slate-400 tabular-nums">
+                  {batteryDiagnostics.wattageW !== null
+                    ? `${batteryDiagnostics.wattageW.toFixed(1)} W`
+                    : '-'}
+                  {batteryDiagnostics.voltageMv
+                    ? ` · ${(batteryDiagnostics.voltageMv / 1000).toFixed(2)}V`
+                    : ''}
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-1">
+                <div className="text-[11px] text-slate-400">
+                  Muatan Tersimpan &amp; Suhu
+                </div>
+                <div className="text-xl font-display font-bold text-slate-50 tabular-nums">
+                  {batteryDiagnostics.chargeCounterMah !== null
+                    ? `${batteryDiagnostics.chargeCounterMah.toLocaleString('id-ID')} mAh`
+                    : `${batteryDiagnostics.level ?? '-'}%`}
+                </div>
+                <div className="text-[11px] text-slate-400 tabular-nums">
+                  {batteryDiagnostics.statusText} ·{' '}
+                  {batteryDiagnostics.temperatureC !== null
+                    ? `${batteryDiagnostics.temperatureC.toFixed(1)} °C`
+                    : '-'}
+                </div>
+              </div>
+            </div>
+
+            {batteryDiagnostics.topDrainApps.length > 0 && (
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-slate-200">
+                  Aplikasi Paling Banyak Mengonsumsi Baterai (Sejak Cas Terakhir)
+                </div>
+                <div className="divide-y divide-slate-800/70 rounded-lg border border-slate-800 bg-[#0B0E15] max-h-64 overflow-y-auto px-3">
+                  {batteryDiagnostics.topDrainApps.map((app) => {
+                    const friendlyName =
+                      nameLookup.get(app.packageId) ?? app.packageId;
+                    const isCritical = CRITICAL_IDS.has(app.packageId);
+                    return (
+                      <div
+                        key={`${app.uid}-${app.packageId}`}
+                        className="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-100 truncate">
+                            {friendlyName}
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-400 truncate">
+                            {app.packageId} ·{' '}
+                            <span className="text-amber-300 font-semibold">
+                              {app.mah.toFixed(1)} mAh
+                            </span>
+                            {app.pctOfTotal !== null
+                              ? ` (${app.pctOfTotal.toFixed(1)}%)`
+                              : ''}
+                          </div>
+                        </div>
+                        {!isCritical && (
+                          <button
+                            type="button"
+                            disabled={isExecuting}
+                            onClick={() =>
+                              onRunCommands(`Batasi Background ${app.packageId}`, [
+                                `cmd appops set ${app.packageId} RUN_IN_BACKGROUND ignore`,
+                                `cmd appops set ${app.packageId} RUN_ANY_IN_BACKGROUND ignore`,
+                                `cmd appops set ${app.packageId} WAKE_LOCK ignore`,
+                                `am set-standby-bucket ${app.packageId} restricted`,
+                                `am force-stop ${app.packageId}`,
+                              ])
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md border border-slate-700 bg-[#12161F] text-slate-200 hover:border-amber-400/70 transition-colors cursor-pointer disabled:opacity-50 shrink-0 self-start sm:self-auto"
+                          >
+                            <Moon className="w-3 h-3 text-amber-400" />
+                            <span>Batasi</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Power Control & Live Screenshot */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Power Control */}
@@ -219,7 +431,7 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
             <button
               type="button"
               disabled={isExecuting}
-              onClick={() => setConfirmReboot('system')}
+              onClick={() => onReboot('system')}
               className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-slate-100 text-slate-950 hover:bg-white transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               Restart HP (Normal)
@@ -227,7 +439,7 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
             <button
               type="button"
               disabled={isExecuting}
-              onClick={() => setConfirmReboot('recovery')}
+              onClick={() => onReboot('recovery')}
               className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               Masuk Recovery
@@ -235,51 +447,12 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
             <button
               type="button"
               disabled={isExecuting}
-              onClick={() => setConfirmReboot('bootloader')}
+              onClick={() => onReboot('bootloader')}
               className="px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               Masuk Fastboot
             </button>
           </div>
-
-          {confirmReboot && (
-            <div className="p-3.5 rounded-lg bg-amber-950/40 border border-amber-700/60 space-y-2.5">
-              <div className="flex items-start gap-2 text-xs text-amber-200">
-                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                <span>
-                  Konfirmasi perintah{' '}
-                  <span className="font-semibold">
-                    {confirmReboot === 'system'
-                      ? 'Restart HP Normal'
-                      : confirmReboot === 'recovery'
-                      ? 'Reboot ke Mode Recovery'
-                      : 'Reboot ke Mode Fastboot'}
-                  </span>
-                  ? Koneksi WebUSB akan terputus sementara HP menyala ulang.
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const target = confirmReboot;
-                    setConfirmReboot(null);
-                    onReboot(target);
-                  }}
-                  className="px-3 py-1.5 text-xs font-semibold rounded-md bg-amber-400 text-slate-950 hover:bg-amber-300 cursor-pointer"
-                >
-                  Ya, Lanjutkan
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmReboot(null)}
-                  className="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-700 text-slate-300 hover:text-slate-100 cursor-pointer"
-                >
-                  Batal
-                </button>
-              </div>
-            </div>
-          )}
         </div>
 
         {/* Screenshot Capture */}
@@ -325,6 +498,149 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
             </p>
           )}
         </div>
+      </div>
+
+      {/* Live Process Audit: RAM & Battery Hogs */}
+      <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-800/80">
+          <div>
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+              <Flame className="w-4 h-4 text-amber-400" />
+              <span>Audit Proses Aktif &amp; Konsumsi RAM (Live Top Processes)</span>
+            </div>
+            <p className="text-xs text-slate-400 mt-1">
+              Menampilkan proses aplikasi yang paling banyak memakan RAM di latar belakang saat ini beserta aksi cepat Force Stop, Batasi, atau masukkan ke daftar Debloat.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={isExecuting}
+            onClick={onScanRamProcesses}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap self-start sm:self-auto"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Pindai Proses RAM</span>
+          </button>
+        </div>
+
+        {!ramProcesses ? (
+          <div className="py-6 text-center text-xs text-slate-400">
+            Klik &ldquo;Pindai Proses RAM&rdquo; untuk membaca daftar proses teratas dari <code className="font-mono text-amber-300">dumpsys meminfo</code> POCO M4 Pro.
+          </div>
+        ) : ramProcesses.length === 0 ? (
+          <div className="py-6 text-center text-xs text-slate-400">
+            Tidak ada proses pengguna/aplikasi yang terdeteksi dari keluaran dumpsys meminfo.
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-800/80 max-h-96 overflow-y-auto">
+            {ramProcesses.map((proc) => {
+              const friendlyName =
+                nameLookup.get(proc.packageId) ?? proc.packageId;
+              const isCritical = CRITICAL_IDS.has(proc.packageId);
+              const isQueued = selectedSet.has(proc.packageId);
+              const isPackageLike = proc.packageId.includes('.');
+
+              return (
+                <div
+                  key={`${proc.pid}-${proc.processName}`}
+                  className="py-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 hover:bg-slate-800/25 px-2 -mx-2 rounded-lg transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                      <span className="text-xs sm:text-sm font-semibold text-slate-100">
+                        {friendlyName}
+                      </span>
+                      <code className="text-[11px] font-mono text-slate-400 break-all">
+                        {proc.processName}
+                      </code>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-400 mt-0.5">
+                      <span className="font-mono font-semibold text-amber-300 tabular-nums">
+                        {proc.ramMb.toFixed(1)} MB RAM
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums">
+                        PID {proc.pid}
+                      </span>
+                      {isCritical && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-red-400 font-semibold">
+                            Sistem Kritis
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {isPackageLike && (
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isExecuting}
+                        onClick={() =>
+                          onRunCommands(`Force Stop ${proc.packageId}`, [
+                            `am force-stop ${proc.packageId}`,
+                          ])
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <Square className="w-3 h-3 text-red-400" />
+                        <span>Force Stop</span>
+                      </button>
+
+                      {!isCritical && (
+                        <button
+                          type="button"
+                          disabled={isExecuting}
+                          onClick={() =>
+                            onRunCommands(`Batasi Background ${proc.packageId}`, [
+                              `cmd appops set ${proc.packageId} RUN_IN_BACKGROUND ignore`,
+                              `cmd appops set ${proc.packageId} RUN_ANY_IN_BACKGROUND ignore`,
+                              `am set-standby-bucket ${proc.packageId} restricted`,
+                              `am force-stop ${proc.packageId}`,
+                            ])
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <Moon className="w-3 h-3 text-amber-400" />
+                          <span>Batasi</span>
+                        </button>
+                      )}
+
+                      {!isCritical && (
+                        <button
+                          type="button"
+                          disabled={isQueued}
+                          onClick={() =>
+                            handleAddQueueWithConfirm(proc.packageId, friendlyName)
+                          }
+                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                            isQueued
+                              ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
+                              : 'bg-slate-100 text-slate-950 hover:bg-white cursor-pointer'
+                          }`}
+                        >
+                          {isQueued ? (
+                            <>
+                              <Check className="w-3 h-3" />
+                              <span>Di Antrean</span>
+                            </>
+                          ) : (
+                            <>
+                              <Plus className="w-3 h-3" />
+                              <span>Debloat</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -10,11 +10,13 @@ import {
   Copy,
   Usb,
   RefreshCw,
+  Download,
 } from 'lucide-react';
 import {
   COMMON_BACKGROUND_TARGETS,
   POCO_PACKAGES,
 } from '../data/pocoPackages';
+import { useProcessNotification } from './ProcessNotificationContext';
 
 interface LiveAppInspectorProps {
   isUsbConnected: boolean;
@@ -26,6 +28,7 @@ interface LiveAppInspectorProps {
   backedUpIds: Set<string>;
   onConnectUsb: () => void;
   onRescan: () => void;
+  onExportInstalledInventory: (format: 'csv' | 'txt') => void;
   onAddToQueue: (pkgId: string) => void;
   onBackupApk: (pkgId: string) => void;
   onRunCommands: (title: string, commands: string[]) => void;
@@ -47,10 +50,12 @@ export const LiveAppInspector: React.FC<LiveAppInspectorProps> = ({
   backedUpIds,
   onConnectUsb,
   onRescan,
+  onExportInstalledInventory,
   onAddToQueue,
   onBackupApk,
   onRunCommands,
 }) => {
+  const { confirmAction, notifyQuickProcess } = useProcessNotification();
   const [search, setSearch] = useState('');
   const [scope, setScope] = useState<AppScopeFilter>('user');
   const [manualPkg, setManualPkg] = useState('');
@@ -94,13 +99,36 @@ export const LiveAppInspector: React.FC<LiveAppInspectorProps> = ({
   }, [installedPackages, userPackages, systemPackages, scope, search, nameLookup]);
 
   const handleCopy = async (key: string, cmd: string) => {
+    const confirmed = await confirmAction({
+      title: 'Salin Perintah Cepat ADB?',
+      message: 'Perintah ADB di bawah akan disalin ke clipboard komputer Anda.',
+      details: cmd,
+      confirmLabel: 'Salin Perintah',
+    });
+    if (!confirmed) return;
     try {
       await navigator.clipboard.writeText(cmd);
       setCopiedKey(key);
       setTimeout(() => setCopiedKey(null), 1600);
+      notifyQuickProcess(
+        'Salin Perintah ADB',
+        'Menyiapkan perintah cepat...',
+        'Menyalin ke clipboard...',
+        'Perintah ADB berhasil disalin.'
+      );
     } catch {
       // Ignore clipboard failure
     }
+  };
+
+  const handleAddToQueueClick = async (pkgId: string) => {
+    const confirmed = await confirmAction({
+      title: 'Tambahkan ke Antrean Debloat?',
+      message: `Paket ${pkgId} akan dimasukkan ke daftar pilihan pada Panel Eksekusi.`,
+      confirmLabel: 'Tambah ke Antrean',
+    });
+    if (!confirmed) return;
+    onAddToQueue(pkgId);
   };
 
   if (!isUsbConnected || !installedPackages) {
@@ -197,15 +225,35 @@ export const LiveAppInspector: React.FC<LiveAppInspectorProps> = ({
             />
           </div>
 
-          <button
-            type="button"
-            onClick={onRescan}
-            disabled={isExecuting}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Pindai Ulang ({installedPackages.size})</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onRescan}
+              disabled={isExecuting}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Pindai Ulang ({installedPackages.size})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onExportInstalledInventory('csv')}
+              disabled={isExecuting}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-100 text-slate-950 hover:bg-white transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Ekspor .CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onExportInstalledInventory('txt')}
+              disabled={isExecuting}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Ekspor .TXT</span>
+            </button>
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5 overflow-x-auto">
@@ -354,7 +402,7 @@ export const LiveAppInspector: React.FC<LiveAppInspectorProps> = ({
                   {!isCritical && (
                     <button
                       type="button"
-                      onClick={() => onAddToQueue(row.id)}
+                      onClick={() => handleAddToQueueClick(row.id)}
                       disabled={isQueued}
                       className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                         isQueued
