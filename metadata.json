@@ -1,0 +1,6 @@
+{
+  "name": "POCO M4 Pro Debloater",
+  "description": "Aplikasi utilitas untuk menghapus bloatware, mematikan iklan sistem MIUI dan HyperOS, serta meringankan performa POCO M4 Pro 4G dan 5G melalui ADB.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

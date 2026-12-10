@@ -1,0 +1,1218 @@
+// Minimal, self-contained WebUSB ADB client for Chromium browsers.
+// Supports shell commands and ADB sync: file pull/push for APK backup & restore.
+
+const ADB_CLASS = 0xff;
+const ADB_SUBCLASS = 0x42;
+const ADB_PROTOCOL = 0x01;
+
+const CMD_CNXN = 0x4e584e43;
+const CMD_AUTH = 0x48545541;
+const CMD_OPEN = 0x4e45504f;
+const CMD_OKAY = 0x59414b4f;
+const CMD_CLSE = 0x45534c43;
+const CMD_WRTE = 0x45545257;
+
+const AUTH_TOKEN = 1;
+const AUTH_SIGNATURE = 2;
+const AUTH_RSAPUBLICKEY = 3;
+
+const ADB_VERSION = 0x01000000;
+const MAX_PAYLOAD = 256 * 1024;
+const SYNC_DATA_MAX = 64 * 1024;
+
+interface UsbEndpoint {
+  endpointNumber: number;
+  direction: 'in' | 'out';
+  type: 'bulk' | 'interrupt' | 'isochronous';
+}
+
+interface UsbAlternateInterface {
+  interfaceClass: number;
+  interfaceSubclass: number;
+  interfaceProtocol: number;
+  endpoints: UsbEndpoint[];
+}
+
+interface UsbInterface {
+  interfaceNumber: number;
+  alternates: UsbAlternateInterface[];
+}
+
+interface UsbConfiguration {
+  configurationValue: number;
+  interfaces: UsbInterface[];
+}
+
+export interface UsbDeviceLike {
+  productName?: string;
+  manufacturerName?: string;
+  serialNumber?: string;
+  opened: boolean;
+  configuration: UsbConfiguration | null;
+  configurations: UsbConfiguration[];
+  open(): Promise<void>;
+  close(): Promise<void>;
+  selectConfiguration(configurationValue: number): Promise<void>;
+  claimInterface(interfaceNumber: number): Promise<void>;
+  releaseInterface(interfaceNumber: number): Promise<void>;
+  transferIn(
+    endpointNumber: number,
+    length: number
+  ): Promise<{ data?: DataView; status: string }>;
+  transferOut(
+    endpointNumber: number,
+    data: BufferSource
+  ): Promise<{ bytesWritten: number; status: string }>;
+}
+
+interface NavigatorWithUsb {
+  usb?: {
+    requestDevice(options: {
+      filters: Array<{
+        classCode: number;
+        subclassCode: number;
+        protocolCode: number;
+      }>;
+    }): Promise<UsbDeviceLike>;
+  };
+}
+
+export interface AdbDeviceInfo {
+  productName: string;
+  serial: string;
+  deviceCodename: string;
+  modelName: string;
+  androidVersion: string;
+  miuiVersion: string;
+}
+
+interface AdbPacket {
+  command: number;
+  arg0: number;
+  arg1: number;
+  payload: Uint8Array;
+}
+
+const KEY_STORAGE = 'poco_debloater_adb_rsa_v1';
+
+// PKCS#1 v1.5 SHA-1 DigestInfo prefix
+const SHA1_DER_PREFIX = new Uint8Array([
+  0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00,
+  0x04, 0x14,
+]);
+
+function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64.replace(/-/g, '+').replace(/_/g, '/'));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function modPow(base: bigint, exp: bigint, mod: bigint): bigint {
+  let result = 1n;
+  let b = base % mod;
+  let e = exp;
+  while (e > 0n) {
+    if ((e & 1n) === 1n) result = (result * b) % mod;
+    e >>= 1n;
+    b = (b * b) % mod;
+  }
+  return result;
+}
+
+function modInverse(a: bigint, m: bigint): bigint {
+  const m0 = m;
+  let y = 0n;
+  let x = 1n;
+  let aa = a;
+  let mm = m;
+  while (aa > 1n) {
+    const q = aa / mm;
+    let t = mm;
+    mm = aa % mm;
+    aa = t;
+    t = y;
+    y = x - q * y;
+    x = t;
+  }
+  if (x < 0n) x += m0;
+  return x;
+}
+
+function bytesToBigInt(bytes: Uint8Array): bigint {
+  let res = 0n;
+  for (let i = 0; i < bytes.length; i++) {
+    res = (res << 8n) | BigInt(bytes[i]);
+  }
+  return res;
+}
+
+function bigIntToBytesLE(val: bigint, byteLen: number): Uint8Array {
+  const out = new Uint8Array(byteLen);
+  let v = val;
+  for (let i = 0; i < byteLen; i++) {
+    out[i] = Number(v & 0xffn);
+    v >>= 8n;
+  }
+  return out;
+}
+
+function bigIntToBytesBE(val: bigint, byteLen: number): Uint8Array {
+  const out = new Uint8Array(byteLen);
+  let v = val;
+  for (let i = byteLen - 1; i >= 0; i--) {
+    out[i] = Number(v & 0xffn);
+    v >>= 8n;
+  }
+  return out;
+}
+
+interface StoredRsaKey {
+  jwk: JsonWebKey;
+  adbPublicKey: string;
+}
+
+function encodeAdbPublicKey(nBytesBE: Uint8Array, eVal: bigint): string {
+  const modWords = 64; // 2048 bits / 32
+  const n = bytesToBigInt(nBytesBE);
+  const r32 = 1n << 32n;
+  const n0inv = Number((r32 - modInverse(n % r32, r32)) % r32);
+  const r = 1n << 2048n;
+  const rr = (r * r) % n;
+
+  const buf = new ArrayBuffer(524);
+  const view = new DataView(buf);
+  const u8 = new Uint8Array(buf);
+
+  view.setUint32(0, modWords, true);
+  view.setUint32(4, n0inv, true);
+  u8.set(bigIntToBytesLE(n, 256), 8);
+  u8.set(bigIntToBytesLE(rr, 256), 264);
+  view.setUint32(520, Number(eVal), true);
+
+  return `${bytesToBase64(u8)} poco-debloater@webusb\0`;
+}
+
+async function getOrCreateAdbKey(): Promise<StoredRsaKey> {
+  try {
+    const saved = localStorage.getItem(KEY_STORAGE);
+    if (saved) {
+      const parsed = JSON.parse(saved) as StoredRsaKey;
+      if (parsed.jwk && parsed.adbPublicKey) return parsed;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+
+  const keyPair = await crypto.subtle.generateKey(
+    {
+      name: 'RSASSA-PKCS1-v1_5',
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([0x01, 0x00, 0x01]),
+      hash: 'SHA-1',
+    },
+    true,
+    ['sign', 'verify']
+  );
+
+  const jwk = await crypto.subtle.exportKey('jwk', keyPair.privateKey);
+  const nBytes = base64ToBytes(jwk.n!);
+  const eBytes = base64ToBytes(jwk.e!);
+  const adbPublicKey = encodeAdbPublicKey(nBytes, bytesToBigInt(eBytes));
+
+  const record: StoredRsaKey = { jwk, adbPublicKey };
+  try {
+    localStorage.setItem(KEY_STORAGE, JSON.stringify(record));
+  } catch {
+    // Ignore storage write errors
+  }
+  return record;
+}
+
+function signAdbToken(token: Uint8Array, jwk: JsonWebKey): Uint8Array {
+  const n = bytesToBigInt(base64ToBytes(jwk.n!));
+  const d = bytesToBigInt(base64ToBytes(jwk.d!));
+  const k = 256;
+  const t = new Uint8Array(SHA1_DER_PREFIX.length + token.length);
+  t.set(SHA1_DER_PREFIX, 0);
+  t.set(token, SHA1_DER_PREFIX.length);
+
+  const psLen = k - t.length - 3;
+  const em = new Uint8Array(k);
+  em[0] = 0x00;
+  em[1] = 0x01;
+  em.fill(0xff, 2, 2 + psLen);
+  em[2 + psLen] = 0x00;
+  em.set(t, 3 + psLen);
+
+  const m = bytesToBigInt(em);
+  const s = modPow(m, d, n);
+  return bigIntToBytesBE(s, k);
+}
+
+function concatUint8(chunks: Uint8Array[]): Uint8Array {
+  let total = 0;
+  for (const c of chunks) total += c.length;
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.length;
+  }
+  return out;
+}
+
+function buildSyncRequest(tag: string, strArg: string): Uint8Array {
+  const encoder = new TextEncoder();
+  const argBytes = encoder.encode(strArg);
+  const buf = new ArrayBuffer(8 + argBytes.length);
+  const view = new DataView(buf);
+  const u8 = new Uint8Array(buf);
+  for (let i = 0; i < 4; i++) u8[i] = tag.charCodeAt(i);
+  view.setUint32(4, argBytes.length, true);
+  u8.set(argBytes, 8);
+  return u8;
+}
+
+function buildSyncIntPacket(tag: string, value: number, data?: Uint8Array): Uint8Array {
+  const payload = data ?? new Uint8Array(0);
+  const buf = new ArrayBuffer(8 + payload.length);
+  const view = new DataView(buf);
+  const u8 = new Uint8Array(buf);
+  for (let i = 0; i < 4; i++) u8[i] = tag.charCodeAt(i);
+  view.setUint32(4, value, true);
+  if (payload.length > 0) u8.set(payload, 8);
+  return u8;
+}
+
+export function isWebUsbSupported(): boolean {
+  return typeof navigator !== 'undefined' && 'usb' in navigator;
+}
+
+export class WebAdbClient {
+  private device: UsbDeviceLike | null = null;
+  private interfaceNumber = -1;
+  private inEndpoint = -1;
+  private outEndpoint = -1;
+  private nextLocalId = 1;
+  private connected = false;
+  private queue: Promise<unknown> = Promise.resolve();
+
+  public isConnected(): boolean {
+    return this.connected && this.device !== null;
+  }
+
+  private enqueue<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(fn, fn);
+    this.queue = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  }
+
+  private async writePacket(
+    command: number,
+    arg0: number,
+    arg1: number,
+    payload?: Uint8Array
+  ): Promise<void> {
+    if (!this.device) throw new Error('Perangkat USB belum terhubung.');
+    const data = payload ?? new Uint8Array(0);
+    let checksum = 0;
+    for (let i = 0; i < data.length; i++) {
+      checksum = (checksum + data[i]) >>> 0;
+    }
+
+    const header = new ArrayBuffer(24);
+    const view = new DataView(header);
+    view.setUint32(0, command, true);
+    view.setUint32(4, arg0, true);
+    view.setUint32(8, arg1, true);
+    view.setUint32(12, data.length, true);
+    view.setUint32(16, checksum, true);
+    view.setUint32(20, (command ^ 0xffffffff) >>> 0, true);
+
+    await this.device.transferOut(this.outEndpoint, header);
+    if (data.length > 0) {
+      await this.device.transferOut(
+        this.outEndpoint,
+        data as unknown as BufferSource
+      );
+    }
+  }
+
+  private async readExact(length: number): Promise<Uint8Array> {
+    if (!this.device) throw new Error('Perangkat USB terputus.');
+    const out = new Uint8Array(length);
+    let offset = 0;
+    while (offset < length) {
+      const res = await this.device.transferIn(
+        this.inEndpoint,
+        Math.max(64, length - offset)
+      );
+      if (res.status !== 'ok' || !res.data) {
+        throw new Error(`Gagal membaca USB (${res.status}).`);
+      }
+      const chunk = new Uint8Array(
+        res.data.buffer,
+        res.data.byteOffset,
+        res.data.byteLength
+      );
+      if (chunk.length > length - offset) {
+        out.set(chunk.subarray(0, length - offset), offset);
+        offset = length;
+      } else {
+        out.set(chunk, offset);
+        offset += chunk.length;
+      }
+    }
+    return out;
+  }
+
+  private async readPacket(): Promise<AdbPacket> {
+    const headerBytes = await this.readExact(24);
+    const view = new DataView(headerBytes.buffer, headerBytes.byteOffset, 24);
+    const command = view.getUint32(0, true);
+    const arg0 = view.getUint32(4, true);
+    const arg1 = view.getUint32(8, true);
+    const length = view.getUint32(12, true);
+    const payload =
+      length > 0 ? await this.readExact(length) : new Uint8Array(0);
+    return { command, arg0, arg1, payload };
+  }
+
+  public async connect(onStatus?: (msg: string) => void): Promise<AdbDeviceInfo> {
+    const nav = navigator as unknown as NavigatorWithUsb;
+    if (!nav.usb) {
+      throw new Error(
+        'Browser ini tidak mendukung WebUSB. Gunakan Google Chrome atau Microsoft Edge di komputer/Android.'
+      );
+    }
+
+    onStatus?.('Memilih perangkat Android via WebUSB...');
+    const device = await nav.usb.requestDevice({
+      filters: [
+        {
+          classCode: ADB_CLASS,
+          subclassCode: ADB_SUBCLASS,
+          protocolCode: ADB_PROTOCOL,
+        },
+      ],
+    });
+
+    this.device = device;
+    await device.open();
+
+    if (!device.configuration && device.configurations.length > 0) {
+      await device.selectConfiguration(
+        device.configurations[0].configurationValue
+      );
+    }
+
+    const config = device.configuration ?? device.configurations[0];
+    if (!config) throw new Error('Konfigurasi USB perangkat tidak ditemukan.');
+
+    let foundIface = -1;
+    let foundIn = -1;
+    let foundOut = -1;
+
+    for (const iface of config.interfaces) {
+      for (const alt of iface.alternates) {
+        if (
+          alt.interfaceClass === ADB_CLASS &&
+          alt.interfaceSubclass === ADB_SUBCLASS &&
+          alt.interfaceProtocol === ADB_PROTOCOL
+        ) {
+          foundIface = iface.interfaceNumber;
+          for (const ep of alt.endpoints) {
+            if (ep.direction === 'in' && ep.type === 'bulk')
+              foundIn = ep.endpointNumber;
+            if (ep.direction === 'out' && ep.type === 'bulk')
+              foundOut = ep.endpointNumber;
+          }
+          break;
+        }
+      }
+      if (foundIface !== -1) break;
+    }
+
+    if (foundIface === -1 || foundIn === -1 || foundOut === -1) {
+      throw new Error('Antarmuka ADB tidak ditemukan pada perangkat ini.');
+    }
+
+    this.interfaceNumber = foundIface;
+    this.inEndpoint = foundIn;
+    this.outEndpoint = foundOut;
+
+    try {
+      await device.claimInterface(foundIface);
+    } catch {
+      await device.close();
+      this.device = null;
+      throw new Error(
+        'Port USB sedang dipakai oleh ADB lain di komputer Anda. Jalankan "adb kill-server" di terminal komputer, lalu coba hubungkan lagi.'
+      );
+    }
+
+    onStatus?.('Melakukan handshake ADB...');
+    const encoder = new TextEncoder();
+    const banner = encoder.encode('host::features=shell_v2,cmd\0');
+    await this.writePacket(CMD_CNXN, ADB_VERSION, MAX_PAYLOAD, banner);
+
+    const rsaKey = await getOrCreateAdbKey();
+    let triedSignature = false;
+
+    while (true) {
+      const pkt = await this.readPacket();
+      if (pkt.command === CMD_CNXN) {
+        this.connected = true;
+        break;
+      }
+      if (pkt.command === CMD_AUTH && pkt.arg0 === AUTH_TOKEN) {
+        if (!triedSignature) {
+          triedSignature = true;
+          const sig = signAdbToken(pkt.payload, rsaKey.jwk);
+          await this.writePacket(CMD_AUTH, AUTH_SIGNATURE, 0, sig);
+        } else {
+          onStatus?.(
+            'Menunggu persetujuan "Izinkan USB Debugging" di layar POCO M4 Pro Anda...'
+          );
+          const pubBytes = encoder.encode(rsaKey.adbPublicKey);
+          await this.writePacket(CMD_AUTH, AUTH_RSAPUBLICKEY, 0, pubBytes);
+        }
+      } else {
+        throw new Error('Autentikasi ADB ditolak atau gagal.');
+      }
+    }
+
+    onStatus?.('Membaca informasi perangkat...');
+    const propsOutput = await this.shell(
+      'echo "DEVICE=$(getprop ro.product.device)"; echo "MODEL=$(getprop ro.product.model)"; echo "ANDROID=$(getprop ro.build.version.release)"; echo "MIUI=$(getprop ro.miui.ui.version.name)"'
+    );
+
+    const parseProp = (key: string) => {
+      const match = propsOutput.match(new RegExp(`^${key}=(.*)$`, 'm'));
+      return match ? match[1].trim() : '';
+    };
+
+    return {
+      productName: device.productName || 'POCO / Xiaomi Device',
+      serial: device.serialNumber || '-',
+      deviceCodename: parseProp('DEVICE') || 'unknown',
+      modelName: parseProp('MODEL') || device.productName || 'Android Device',
+      androidVersion: parseProp('ANDROID') || '-',
+      miuiVersion: parseProp('MIUI') || 'MIUI/HyperOS',
+    };
+  }
+
+  private async runShellRaw(command: string): Promise<string> {
+    if (!this.connected || !this.device) {
+      throw new Error('Perangkat belum terhubung.');
+    }
+
+    const localId = this.nextLocalId++;
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+    const dest = encoder.encode(`shell:${command}\0`);
+
+    await this.writePacket(CMD_OPEN, localId, 0, dest);
+
+    let remoteId = 0;
+    let output = '';
+
+    while (true) {
+      const pkt = await this.readPacket();
+      if (pkt.arg1 !== localId) continue;
+
+      if (pkt.command === CMD_OKAY) {
+        if (remoteId === 0) remoteId = pkt.arg0;
+      } else if (pkt.command === CMD_WRTE) {
+        if (remoteId === 0) remoteId = pkt.arg0;
+        output += decoder.decode(pkt.payload, { stream: true });
+        await this.writePacket(CMD_OKAY, localId, remoteId);
+      } else if (pkt.command === CMD_CLSE) {
+        await this.writePacket(CMD_CLSE, localId, pkt.arg0);
+        break;
+      }
+    }
+
+    output += decoder.decode();
+    return output.trim();
+  }
+
+  public shell(command: string): Promise<string> {
+    return this.enqueue(() => this.runShellRaw(command));
+  }
+
+  private async waitForOkay(localId: number, currentRemoteId: number): Promise<number> {
+    let remoteId = currentRemoteId;
+    while (true) {
+      const pkt = await this.readPacket();
+      if (pkt.arg1 !== localId) continue;
+      if (pkt.command === CMD_OKAY) {
+        return pkt.arg0;
+      }
+      if (pkt.command === CMD_CLSE) {
+        await this.writePacket(CMD_CLSE, localId, pkt.arg0);
+        throw new Error('Stream ADB ditutup oleh perangkat.');
+      }
+      if (pkt.command === CMD_WRTE) {
+        if (remoteId === 0) remoteId = pkt.arg0;
+        await this.writePacket(CMD_OKAY, localId, remoteId);
+      }
+    }
+  }
+
+  public pullFile(
+    remotePath: string,
+    onProgress?: (bytesRead: number) => void
+  ): Promise<Uint8Array> {
+    return this.enqueue(async () => {
+      if (!this.connected || !this.device) {
+        throw new Error('Perangkat belum terhubung.');
+      }
+
+      const localId = this.nextLocalId++;
+      const encoder = new TextEncoder();
+      const decoder = new TextDecoder();
+      await this.writePacket(CMD_OPEN, localId, 0, encoder.encode('sync:\0'));
+
+      let remoteId = await this.waitForOkay(localId, 0);
+      await this.writePacket(
+        CMD_WRTE,
+        localId,
+        remoteId,
+        buildSyncRequest('RECV', remotePath)
+      );
+
+      let buffer: Uint8Array = new Uint8Array(0);
+      const dataChunks: Uint8Array[] = [];
+      let totalReceived = 0;
+      let done = false;
+
+      const appendToBuffer = (next: Uint8Array) => {
+        if (buffer.length === 0) {
+          buffer = next;
+        } else {
+          buffer = concatUint8([buffer, next]);
+        }
+      };
+
+      while (!done) {
+        const pkt = await this.readPacket();
+        if (pkt.arg1 !== localId) continue;
+
+        if (pkt.command === CMD_OKAY) {
+          continue;
+        } else if (pkt.command === CMD_WRTE) {
+          await this.writePacket(CMD_OKAY, localId, remoteId);
+          appendToBuffer(pkt.payload);
+
+          while (buffer.length >= 8) {
+            const tag = String.fromCharCode(
+              buffer[0],
+              buffer[1],
+              buffer[2],
+              buffer[3]
+            );
+            const len = new DataView(
+              buffer.buffer,
+              buffer.byteOffset,
+              buffer.byteLength
+            ).getUint32(4, true);
+
+            if (tag === 'DONE') {
+              buffer = buffer.subarray(8);
+              done = true;
+              break;
+            }
+
+            if (buffer.length < 8 + len) {
+              break;
+            }
+
+            const body = buffer.slice(8, 8 + len);
+            buffer = buffer.subarray(8 + len);
+
+            if (tag === 'DATA') {
+              dataChunks.push(body);
+              totalReceived += body.length;
+              onProgress?.(totalReceived);
+            } else if (tag === 'FAIL') {
+              const errMsg = decoder.decode(body);
+              await this.writePacket(CMD_CLSE, localId, remoteId);
+              throw new Error(`ADB pull gagal (${remotePath}): ${errMsg}`);
+            } else {
+              await this.writePacket(CMD_CLSE, localId, remoteId);
+              throw new Error(`Respons sync tidak dikenal: ${tag}`);
+            }
+          }
+        } else if (pkt.command === CMD_CLSE) {
+          await this.writePacket(CMD_CLSE, localId, pkt.arg0);
+          if (!done) throw new Error('Koneksi sync terputus sebelum selesai.');
+          break;
+        }
+      }
+
+      if (!done) {
+        throw new Error('Transfer file belum selesai.');
+      }
+
+      try {
+        await this.writePacket(
+          CMD_WRTE,
+          localId,
+          remoteId,
+          buildSyncIntPacket('QUIT', 0)
+        );
+        await this.writePacket(CMD_CLSE, localId, remoteId);
+      } catch {
+        // Ignore close cleanup error
+      }
+
+      return concatUint8(dataChunks);
+    });
+  }
+
+  public pushFile(
+    remotePath: string,
+    data: Uint8Array,
+    onProgress?: (bytesWritten: number) => void
+  ): Promise<void> {
+    return this.enqueue(async () => {
+      if (!this.connected || !this.device) {
+        throw new Error('Perangkat belum terhubung.');
+      }
+
+      const localId = this.nextLocalId++;
+      const encoder = new TextEncoder();
+      const decoder = new TextDecoder();
+      await this.writePacket(CMD_OPEN, localId, 0, encoder.encode('sync:\0'));
+
+      const remoteId = await this.waitForOkay(localId, 0);
+
+      // 33188 = 0100644 (regular file rw-r--r--)
+      await this.writePacket(
+        CMD_WRTE,
+        localId,
+        remoteId,
+        buildSyncRequest('SEND', `${remotePath},33188`)
+      );
+      await this.waitForOkay(localId, remoteId);
+
+      let offset = 0;
+      while (offset < data.length) {
+        const end = Math.min(offset + SYNC_DATA_MAX, data.length);
+        const slice = data.subarray(offset, end);
+        await this.writePacket(
+          CMD_WRTE,
+          localId,
+          remoteId,
+          buildSyncIntPacket('DATA', slice.length, slice)
+        );
+        await this.waitForOkay(localId, remoteId);
+        offset = end;
+        onProgress?.(offset);
+      }
+
+      const mtime = Math.floor(Date.now() / 1000);
+      await this.writePacket(
+        CMD_WRTE,
+        localId,
+        remoteId,
+        buildSyncIntPacket('DONE', mtime)
+      );
+      await this.waitForOkay(localId, remoteId);
+
+      // Read sync OKAY or FAIL response
+      while (true) {
+        const pkt = await this.readPacket();
+        if (pkt.arg1 !== localId) continue;
+        if (pkt.command === CMD_WRTE) {
+          await this.writePacket(CMD_OKAY, localId, remoteId);
+          if (pkt.payload.length >= 8) {
+            const tag = String.fromCharCode(
+              pkt.payload[0],
+              pkt.payload[1],
+              pkt.payload[2],
+              pkt.payload[3]
+            );
+            if (tag === 'FAIL') {
+              const len = new DataView(
+                pkt.payload.buffer,
+                pkt.payload.byteOffset,
+                pkt.payload.byteLength
+              ).getUint32(4, true);
+              const msg = decoder.decode(pkt.payload.subarray(8, 8 + len));
+              throw new Error(`ADB push gagal (${remotePath}): ${msg}`);
+            }
+          }
+          break;
+        } else if (pkt.command === CMD_CLSE) {
+          await this.writePacket(CMD_CLSE, localId, pkt.arg0);
+          break;
+        }
+      }
+
+      try {
+        await this.writePacket(
+          CMD_WRTE,
+          localId,
+          remoteId,
+          buildSyncIntPacket('QUIT', 0)
+        );
+        await this.writePacket(CMD_CLSE, localId, remoteId);
+      } catch {
+        // Ignore cleanup errors
+      }
+    });
+  }
+
+  public async getPackageApkPaths(packageId: string): Promise<string[]> {
+    const raw = await this.shell(`pm path ${packageId}`);
+    return raw
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith('package:'))
+      .map((line) => line.slice('package:'.length).trim())
+      .filter(Boolean);
+  }
+
+  public async installApkFiles(
+    files: Array<{ filename: string; data: Uint8Array }>,
+    packageId?: string,
+    onProgress?: (msg: string) => void
+  ): Promise<string> {
+    if (files.length === 0) {
+      throw new Error('Tidak ada file APK untuk dipasang.');
+    }
+
+    if (files.length === 1) {
+      const remoteTmp = `/data/local/tmp/poco_restore_${Date.now()}.apk`;
+      onProgress?.(`Mengirim ${files[0].filename} ke perangkat...`);
+      await this.pushFile(remoteTmp, files[0].data);
+      onProgress?.(`Menginstal ${files[0].filename}...`);
+      const out = await this.shell(`pm install -r -d "${remoteTmp}"`);
+      await this.shell(`rm -f "${remoteTmp}"`);
+
+      if (out.toLowerCase().includes('success')) {
+        return out;
+      }
+
+      // If standard pm install fails for preinstalled system package, fallback to install-existing
+      if (packageId) {
+        onProgress?.(`Mencoba pemulihan sistem untuk ${packageId}...`);
+        const existingOut = await this.shell(
+          `cmd package install-existing ${packageId}`
+        );
+        await this.shell(`pm enable ${packageId}`);
+        if (
+          existingOut.toLowerCase().includes('installed') ||
+          existingOut.toLowerCase().includes('success')
+        ) {
+          return existingOut;
+        }
+      }
+
+      throw new Error(out || 'Gagal menginstal APK.');
+    }
+
+    // Multiple split APKs: use pm install-create session
+    onProgress?.('Membuat sesi instalasi multi-APK...');
+    const createOut = await this.shell('pm install-create -r -d');
+    const sessionMatch = createOut.match(/\[(\d+)\]/);
+    if (!sessionMatch) {
+      throw new Error(`Gagal membuat sesi instalasi: ${createOut}`);
+    }
+    const sessionId = sessionMatch[1];
+    const tmpPaths: string[] = [];
+
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        const remoteTmp = `/data/local/tmp/poco_split_${Date.now()}_${i}.apk`;
+        tmpPaths.push(remoteTmp);
+        onProgress?.(
+          `Mengirim split APK (${i + 1}/${files.length}): ${f.filename}...`
+        );
+        await this.pushFile(remoteTmp, f.data);
+        const writeOut = await this.shell(
+          `pm install-write -S ${f.data.length} ${sessionId} ${i} "${remoteTmp}"`
+        );
+        if (!writeOut.toLowerCase().includes('success')) {
+          throw new Error(`Gagal menulis split ${f.filename}: ${writeOut}`);
+        }
+      }
+
+      onProgress?.('Menyelesaikan instalasi multi-APK...');
+      const commitOut = await this.shell(`pm install-commit ${sessionId}`);
+      if (!commitOut.toLowerCase().includes('success')) {
+        throw new Error(`Gagal commit instalasi: ${commitOut}`);
+      }
+      return commitOut;
+    } finally {
+      for (const p of tmpPaths) {
+        try {
+          await this.shell(`rm -f "${p}"`);
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    }
+  }
+
+  public async pullPackageDataTar(
+    packageId: string,
+    onProgress?: (msg: string) => void
+  ): Promise<{ archiveData: Uint8Array; includedPaths: string[] }> {
+    const candidateRelPaths = [
+      `Android/data/${packageId}`,
+      `Android/media/${packageId}`,
+      `Android/obb/${packageId}`,
+    ];
+
+    onProgress?.(`Memeriksa folder data ${packageId} di penyimpanan HP...`);
+    const checkCmd = candidateRelPaths
+      .map((rel) => `[ -d "/sdcard/${rel}" ] && echo "${rel}"`)
+      .join('; ');
+    const foundRaw = await this.shell(checkCmd);
+    const includedPaths = foundRaw
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.startsWith('Android/'));
+
+    if (includedPaths.length === 0) {
+      throw new Error(
+        `Tidak ditemukan folder data eksternal (/sdcard/Android/data|media|obb/${packageId}) untuk paket ini.`
+      );
+    }
+
+    const remoteTar = `/data/local/tmp/poco_data_${Date.now()}.tar`;
+    const quotedTargets = includedPaths.map((p) => `"${p}"`).join(' ');
+
+    try {
+      onProgress?.(`Mengarsipkan ${includedPaths.length} folder data...`);
+      const tarOut = await this.shell(
+        `tar -cf "${remoteTar}" -C /sdcard ${quotedTargets}`
+      );
+      if (tarOut && tarOut.toLowerCase().includes('error')) {
+        throw new Error(tarOut);
+      }
+
+      onProgress?.(`Menarik arsip data ${packageId} ke browser...`);
+      const archiveData = await this.pullFile(remoteTar, (bytes) => {
+        onProgress?.(
+          `Menarik data ${packageId}: ${(bytes / (1024 * 1024)).toFixed(1)} MB...`
+        );
+      });
+
+      if (archiveData.length === 0) {
+        throw new Error('Arsip data kosong.');
+      }
+
+      return { archiveData, includedPaths };
+    } finally {
+      try {
+        await this.shell(`rm -f "${remoteTar}"`);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+
+  public async restorePackageDataTar(
+    packageId: string,
+    archiveData: Uint8Array,
+    onProgress?: (msg: string) => void
+  ): Promise<string> {
+    const remoteTar = `/data/local/tmp/poco_restore_data_${Date.now()}.tar`;
+    try {
+      onProgress?.(`Mengirim arsip data ${packageId} ke POCO M4 Pro...`);
+      await this.pushFile(remoteTar, archiveData, (bytes) => {
+        onProgress?.(
+          `Mengirim data ${packageId}: ${(bytes / (1024 * 1024)).toFixed(1)} MB...`
+        );
+      });
+
+      onProgress?.(`Mengekstrak data ${packageId} ke /sdcard/...`);
+      const extractOut = await this.shell(`tar -xf "${remoteTar}" -C /sdcard`);
+      if (extractOut && extractOut.toLowerCase().includes('error')) {
+        throw new Error(extractOut);
+      }
+      return `Data ${packageId} berhasil dipulihkan ke penyimpanan internal.`;
+    } finally {
+      try {
+        await this.shell(`rm -f "${remoteTar}"`);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+
+  public async listInstalledPackagesDetailed(): Promise<{
+    all: Set<string>;
+    user: Set<string>;
+    system: Set<string>;
+  }> {
+    const [userRaw, systemRaw] = await Promise.all([
+      this.shell('pm list packages -3'),
+      this.shell('pm list packages -s'),
+    ]);
+
+    const parseSet = (raw: string) => {
+      const s = new Set<string>();
+      raw.split(/\r?\n/).forEach((line) => {
+        const t = line.trim();
+        if (t.startsWith('package:')) s.add(t.slice('package:'.length));
+      });
+      return s;
+    };
+
+    const user = parseSet(userRaw);
+    const system = parseSet(systemRaw);
+    const all = new Set<string>([...user, ...system]);
+    return { all, user, system };
+  }
+
+  public async getDisplayDensity(): Promise<{
+    physical: number | null;
+    override: number | null;
+  }> {
+    const out = await this.shell('wm density');
+    const physMatch = out.match(/Physical density:\s*(\d+)/i);
+    const overMatch = out.match(/Override density:\s*(\d+)/i);
+    return {
+      physical: physMatch ? Number(physMatch[1]) : null,
+      override: overMatch ? Number(overMatch[1]) : null,
+    };
+  }
+
+  public async getDeviceHealthMetrics(): Promise<{
+    batteryLevel: number | null;
+    batteryTempC: number | null;
+    batteryVoltageMv: number | null;
+    batteryStatus: string;
+    batteryHealth: string;
+    memTotalMb: number;
+    memAvailableMb: number;
+    memUsedMb: number;
+    swapTotalMb: number;
+    storageTotalGb: number;
+    storageFreeGb: number;
+  }> {
+    const [battRaw, memRaw, dfRaw] = await Promise.all([
+      this.shell('dumpsys battery'),
+      this.shell('cat /proc/meminfo'),
+      this.shell('df -k /data'),
+    ]);
+
+    const numMatch = (src: string, re: RegExp): number | null => {
+      const m = src.match(re);
+      return m ? Number(m[1]) : null;
+    };
+
+    const level = numMatch(battRaw, /level:\s*(\d+)/i);
+    const tempTenths = numMatch(battRaw, /temperature:\s*(\d+)/i);
+    const voltageMv = numMatch(battRaw, /voltage:\s*(\d+)/i);
+    const statusCode = numMatch(battRaw, /status:\s*(\d+)/i);
+    const healthCode = numMatch(battRaw, /health:\s*(\d+)/i);
+
+    const statusMap: Record<number, string> = {
+      2: 'Mengisi Daya',
+      3: 'Tidak Mengisi (Baterai)',
+      4: 'Tidak Mengisi',
+      5: 'Penuh',
+    };
+    const healthMap: Record<number, string> = {
+      2: 'Baik',
+      3: 'Terlalu Panas',
+      4: 'Rusak',
+      5: 'Tegangan Berlebih',
+      7: 'Dingin',
+    };
+
+    const memTotalKb = numMatch(memRaw, /MemTotal:\s*(\d+)/i) ?? 0;
+    const memAvailKb =
+      numMatch(memRaw, /MemAvailable:\s*(\d+)/i) ??
+      numMatch(memRaw, /MemFree:\s*(\d+)/i) ??
+      0;
+    const swapTotalKb = numMatch(memRaw, /SwapTotal:\s*(\d+)/i) ?? 0;
+
+    let storageTotalGb = 0;
+    let storageFreeGb = 0;
+    const dfLines = dfRaw.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    if (dfLines.length >= 2) {
+      const cols = dfLines[dfLines.length - 1].trim().split(/\s+/);
+      // Filesystem 1K-blocks Used Available Use% Mounted
+      if (cols.length >= 4) {
+        const totalKb = Number(cols[1]);
+        const availKb = Number(cols[3]);
+        if (!Number.isNaN(totalKb)) storageTotalGb = totalKb / (1024 * 1024);
+        if (!Number.isNaN(availKb)) storageFreeGb = availKb / (1024 * 1024);
+      }
+    }
+
+    const memTotalMb = Math.round(memTotalKb / 1024);
+    const memAvailableMb = Math.round(memAvailKb / 1024);
+    const memUsedMb = Math.max(0, memTotalMb - memAvailableMb);
+
+    return {
+      batteryLevel: level,
+      batteryTempC: tempTenths !== null ? tempTenths / 10 : null,
+      batteryVoltageMv: voltageMv,
+      batteryStatus: (statusCode && statusMap[statusCode]) || 'Normal',
+      batteryHealth: (healthCode && healthMap[healthCode]) || 'Baik',
+      memTotalMb,
+      memAvailableMb,
+      memUsedMb,
+      swapTotalMb: Math.round(swapTotalKb / 1024),
+      storageTotalGb,
+      storageFreeGb,
+    };
+  }
+
+  public async scanJunkFolders(installedPackages: Set<string> | null): Promise<
+    Array<{
+      path: string;
+      label: string;
+      kind: 'log' | 'orphan';
+      sizeKb: number;
+    }>
+  > {
+    const knownLogPaths: Array<{ path: string; label: string }> = [
+      { path: '/sdcard/MIUI/debug_log', label: 'Log Debug MIUI' },
+      { path: '/sdcard/MIUI/.debug_log', label: 'Log Tersembunyi MIUI' },
+      { path: '/sdcard/ramdump', label: 'File Ramdump Sistem' },
+      { path: '/sdcard/diag_logs', label: 'Log Diagnostik Qualcomm/Sistem' },
+      { path: '/sdcard/mtklog', label: 'Log MediaTek (MTKLog)' },
+      { path: '/sdcard/debuglogger', label: 'MediaTek DebugLogger' },
+    ];
+
+    const checkCmd = knownLogPaths
+      .map((item) => `[ -d "${item.path}" ] && du -sk "${item.path}" 2>/dev/null`)
+      .join('; ');
+    const logDuRaw = await this.shell(checkCmd);
+
+    const results: Array<{
+      path: string;
+      label: string;
+      kind: 'log' | 'orphan';
+      sizeKb: number;
+    }> = [];
+
+    logDuRaw.split(/\r?\n/).forEach((line) => {
+      const m = line.trim().match(/^(\d+)\s+(.+)$/);
+      if (!m) return;
+      const sizeKb = Number(m[1]);
+      const p = m[2].trim();
+      const matched = knownLogPaths.find((k) => k.path === p);
+      if (matched) {
+        results.push({
+          path: p,
+          label: matched.label,
+          kind: 'log',
+          sizeKb,
+        });
+      }
+    });
+
+    if (installedPackages && installedPackages.size > 0) {
+      const dataDirsRaw = await this.shell('ls -1 /sdcard/Android/data 2>/dev/null');
+      const orphanCandidates = dataDirsRaw
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(
+          (name) =>
+            name.includes('.') &&
+            !name.startsWith('.') &&
+            !installedPackages.has(name)
+        )
+        .slice(0, 30);
+
+      if (orphanCandidates.length > 0) {
+        const orphanCmd = orphanCandidates
+          .map((pkg) => `du -sk "/sdcard/Android/data/${pkg}" 2>/dev/null`)
+          .join('; ');
+        const orphanDu = await this.shell(orphanCmd);
+        orphanDu.split(/\r?\n/).forEach((line) => {
+          const m = line.trim().match(/^(\d+)\s+(.+)$/);
+          if (!m) return;
+          const sizeKb = Number(m[1]);
+          const fullPath = m[2].trim();
+          const pkgName = fullPath.split('/').pop() || fullPath;
+          results.push({
+            path: fullPath,
+            label: `Sisa Folder: ${pkgName}`,
+            kind: 'orphan',
+            sizeKb,
+          });
+        });
+      }
+    }
+
+    return results;
+  }
+
+  public async captureScreenshot(): Promise<Uint8Array> {
+    const remotePng = `/data/local/tmp/poco_shot_${Date.now()}.png`;
+    try {
+      await this.shell(`screencap -p "${remotePng}"`);
+      const bytes = await this.pullFile(remotePng);
+      if (bytes.length === 0) {
+        throw new Error('Hasil screenshot kosong.');
+      }
+      return bytes;
+    } finally {
+      try {
+        await this.shell(`rm -f "${remotePng}"`);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+
+  public async rebootDevice(
+    target: 'system' | 'recovery' | 'bootloader'
+  ): Promise<void> {
+    if (!this.connected || !this.device) {
+      throw new Error('Perangkat belum terhubung.');
+    }
+    const localId = this.nextLocalId++;
+    const destStr =
+      target === 'system' ? 'reboot:\0' : `reboot:${target}\0`;
+    await this.writePacket(
+      CMD_OPEN,
+      localId,
+      0,
+      new TextEncoder().encode(destStr)
+    );
+    await this.disconnect();
+  }
+
+  public async disconnect(): Promise<void> {
+    this.connected = false;
+    if (this.device) {
+      try {
+        if (this.interfaceNumber !== -1) {
+          await this.device.releaseInterface(this.interfaceNumber);
+        }
+      } catch {
+        // Ignore release errors
+      }
+      try {
+        await this.device.close();
+      } catch {
+        // Ignore close errors
+      }
+    }
+    this.device = null;
+    this.interfaceNumber = -1;
+  }
+}

@@ -1,0 +1,1093 @@
+export type DeviceModel = '4g' | '5g';
+
+export type PackageCategory = 'ads' | 'miui' | 'google' | 'vendor' | 'critical';
+
+export type SafetyLevel = 'safe' | 'caution' | 'critical';
+
+export type PresetId = 'ads-only' | 'recommended' | 'gaming';
+
+export interface PocoPackage {
+  id: string;
+  name: string;
+  category: PackageCategory;
+  safety: SafetyLevel;
+  models: 'both' | '4g' | '5g';
+  ramImpactMb: number;
+  description: string;
+  sideEffect?: string;
+  presets: PresetId[];
+}
+
+export interface AdSettingStep {
+  id: string;
+  app: string;
+  title: string;
+  path: string;
+  detail: string;
+}
+
+export interface PerformanceTweak {
+  id: string;
+  title: string;
+  category: 'Iklan DNS' | 'Animasi & UI' | 'Baterai & RAM';
+  impact: string;
+  description: string;
+  commands: string[];
+  revertCommands: string[];
+  models: 'both' | '4g' | '5g';
+}
+
+export const DEVICE_SPECS: Record<
+  DeviceModel,
+  {
+    name: string;
+    codename: string;
+    soc: string;
+    os: string;
+    notes: string;
+  }
+> = {
+  '4g': {
+    name: 'POCO M4 Pro (4G)',
+    codename: 'fleur / miel',
+    soc: 'MediaTek Helio G96 · AMOLED 90Hz',
+    os: 'MIUI 13 / 14 / HyperOS',
+    notes: 'Memiliki fitur Radio FM & IR Blaster. Penghapusan iklan dan layanan MediaTek logger sangat terasa meringankan RAM 6GB/8GB.',
+  },
+  '5g': {
+    name: 'POCO M4 Pro 5G',
+    codename: 'evergreen',
+    soc: 'MediaTek Dimensity 810 5G · IPS 90Hz',
+    os: 'MIUI 12.5 / 13 / 14 / HyperOS',
+    notes: 'Versi 5G dengan manajemen modem Dimensity. Mematikan layanan latar belakang & Digital Wellbeing membantu menjaga suhu dan daya tahan baterai.',
+  },
+};
+
+export const CATEGORY_LABELS: Record<PackageCategory, string> = {
+  ads: 'Iklan & Pelacak',
+  miui: 'Bloatware Xiaomi/POCO',
+  google: 'Aplikasi Google Opsional',
+  vendor: 'MediaTek & Sistem Tambahan',
+  critical: 'Sistem Kritis (Jangan Hapus)',
+};
+
+export const SAFETY_LABELS: Record<SafetyLevel, string> = {
+  safe: 'Aman Dihapus',
+  caution: 'Hati-hati',
+  critical: 'Kritis (Risiko Bootloop)',
+};
+
+export const POCO_PACKAGES: PocoPackage[] = [
+  // === IKLAN & PELACAK (ADS & TELEMETRY) ===
+  {
+    id: 'com.miui.msa.global',
+    name: 'MSA (MIUI System Ads)',
+    category: 'ads',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 48,
+    description: 'Mesin utama penampil iklan di aplikasi bawaan POCO/Xiaomi seperti File Manager, Music, Cleaner, dan folder aplikasi.',
+    presets: ['ads-only', 'recommended', 'gaming'],
+  },
+  {
+    id: 'com.miui.analytics',
+    name: 'MIUI Analytics',
+    category: 'ads',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 36,
+    description: 'Layanan pelacakan aktivitas pengguna di latar belakang untuk keperluan analitik dan penargetan iklan.',
+    presets: ['ads-only', 'recommended', 'gaming'],
+  },
+  {
+    id: 'com.miui.daemon',
+    name: 'MIUI Daemon',
+    category: 'ads',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 42,
+    description: 'Proses sistem yang terus mengumpulkan data diagnostik dan mengirim log secara berkala, memakan RAM dan baterai.',
+    presets: ['ads-only', 'recommended', 'gaming'],
+  },
+  {
+    id: 'com.miui.hybrid',
+    name: 'Quick Apps Service Framework',
+    category: 'ads',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 34,
+    description: 'Layanan aplikasi instan tanpa instalasi yang sering memicu pop-up iklan dari browser atau GetApps.',
+    presets: ['ads-only', 'recommended', 'gaming'],
+  },
+  {
+    id: 'com.miui.hybrid.accessory',
+    name: 'Quick Apps Accessory',
+    category: 'ads',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 18,
+    description: 'Komponen pendukung untuk layanan Quick Apps.',
+    presets: ['ads-only', 'recommended', 'gaming'],
+  },
+  {
+    id: 'com.xiaomi.mipicks',
+    name: 'GetApps (Mi App Store)',
+    category: 'ads',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 55,
+    description: 'Toko aplikasi bawaan Xiaomi yang sering menampilkan notifikasi promo dan memperbarui aplikasi secara diam-diam.',
+    sideEffect: 'Gunakan Google Play Store untuk semua pembaruan aplikasi.',
+    presets: ['ads-only', 'recommended', 'gaming'],
+  },
+  {
+    id: 'com.mi.globalminusscreen',
+    name: 'App Vault (Layar -1)',
+    category: 'ads',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 52,
+    description: 'Halaman paling kiri di layar utama POCO Launcher yang memuat berita, widget belanja, dan rekomendasi aplikasi.',
+    sideEffect: 'Anda bisa mengaktifkan Google Discover atau menonaktifkan Layar -1 di setelan POCO Launcher.',
+    presets: ['ads-only', 'recommended', 'gaming'],
+  },
+  {
+    id: 'com.miui.android.fashiongallery',
+    name: 'Wallpaper Carousel (Glance)',
+    category: 'ads',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 40,
+    description: 'Menampilkan berita bersponsor dan iklan artikel di layar kunci setiap kali layar dinyalakan.',
+    presets: ['ads-only', 'recommended', 'gaming'],
+  },
+  {
+    id: 'com.mfashiongallery.emag',
+    name: 'Wallpaper Carousel (Varian Global)',
+    category: 'ads',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 35,
+    description: 'Paket varian lain dari layanan iklan layar kunci Wallpaper Carousel pada ROM Global/Indonesia.',
+    presets: ['ads-only', 'recommended', 'gaming'],
+  },
+  {
+    id: 'com.xiaomi.glgm',
+    name: 'Game Center (Xiaomi Games)',
+    category: 'ads',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 45,
+    description: 'Portal game bawaan yang sering mengirim notifikasi iklan dan promosi game kasual.',
+    presets: ['ads-only', 'recommended', 'gaming'],
+  },
+  {
+    id: 'com.miui.miservice',
+    name: 'Services & Feedback',
+    category: 'ads',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 22,
+    description: 'Aplikasi umpan balik dan pelaporan isu MIUI yang jarang digunakan pengguna harian.',
+    presets: ['ads-only', 'recommended', 'gaming'],
+  },
+  {
+    id: 'com.miui.bugreport',
+    name: 'MIUI Bug Report',
+    category: 'ads',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 20,
+    description: 'Layanan pengirim log crash ke server Xiaomi.',
+    presets: ['ads-only', 'recommended', 'gaming'],
+  },
+  {
+    id: 'com.miui.yellowpage',
+    name: 'Yellow Pages',
+    category: 'ads',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 24,
+    description: 'Direktori nomor layanan komersial yang terintegrasi dengan aplikasi telepon lama MIUI.',
+    presets: ['ads-only', 'recommended', 'gaming'],
+  },
+  {
+    id: 'com.xiaomi.ab',
+    name: 'Xiaomi A/B Telemetry',
+    category: 'ads',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 14,
+    description: 'Layanan eksperimen dan pengumpulan metrik penggunaan fitur oleh Xiaomi.',
+    presets: ['ads-only', 'recommended', 'gaming'],
+  },
+  {
+    id: 'com.miui.systemAdSolution',
+    name: 'System Ad Solution',
+    category: 'ads',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 28,
+    description: 'Komponen iklan sistem tambahan yang hadir pada beberapa build MIUI 13/14.',
+    presets: ['ads-only', 'recommended', 'gaming'],
+  },
+  {
+    id: 'com.facebook.services',
+    name: 'Facebook Services (Stub)',
+    category: 'ads',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 32,
+    description: 'Layanan latar belakang Facebook bawaan pabrik yang tetap aktif meski aplikasi Facebook tidak terpasang.',
+    presets: ['ads-only', 'recommended', 'gaming'],
+  },
+  {
+    id: 'com.facebook.system',
+    name: 'Facebook App Installer',
+    category: 'ads',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 18,
+    description: 'Layanan pembaru otomatis aplikasi keluarga Meta di latar belakang.',
+    presets: ['ads-only', 'recommended', 'gaming'],
+  },
+  {
+    id: 'com.facebook.appmanager',
+    name: 'Facebook App Manager',
+    category: 'ads',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 24,
+    description: 'Manajer pembaruan latar belakang milik Facebook bawaan ROM.',
+    presets: ['ads-only', 'recommended', 'gaming'],
+  },
+  {
+    id: 'com.xiaomi.joyose',
+    name: 'Xiaomi Joyose',
+    category: 'ads',
+    safety: 'caution',
+    models: 'both',
+    ramImpactMb: 44,
+    description: 'Layanan sinkronisasi & manajemen profil Game Turbo serta komponen promosi bawaan.',
+    sideEffect: 'Menghapus Joyose dapat menghilangkan pembatasan termal ringan (throttling) di game, namun beberapa fitur overlay Game Turbo bisa ikut nonaktif.',
+    presets: ['gaming'],
+  },
+
+  // === BLOATWARE XIAOMI / POCO ===
+  {
+    id: 'com.mi.globalbrowser',
+    name: 'Mi Browser',
+    category: 'miui',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 68,
+    description: 'Browser bawaan Xiaomi yang penuh tab berita dan notifikasi iklan. Ganti dengan Chrome, Brave, atau Firefox.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.miui.videoplayer',
+    name: 'Mi Video',
+    category: 'miui',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 54,
+    description: 'Pemutar video bawaan dengan tab streaming dan iklan pop-up. Disarankan ganti ke VLC atau MX Player.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.miui.player',
+    name: 'Mi Music',
+    category: 'miui',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 46,
+    description: 'Pemutar musik bawaan dengan banyak banner iklan. Gunakan Musicolet atau Poweramp sebagai pengganti ringan.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.miui.cleanmaster',
+    name: 'Cleaner (Pembersih MIUI)',
+    category: 'miui',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 38,
+    description: 'Pembersih file sampah yang sering menampilkan iklan setelah selesai memindai.',
+    sideEffect: 'Tombol "Pembersih" di aplikasi Keamanan tidak akan berfungsi; gunakan Files by Google untuk membersihkan sampah.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.xiaomi.midrop',
+    name: 'ShareMe (Mi Drop)',
+    category: 'miui',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 28,
+    description: 'Aplikasi transfer file lokal Xiaomi. Aman dihapus jika Anda menggunakan Quick Share bawaan Android.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.mi.health',
+    name: 'Mi Fitness / Mi Health',
+    category: 'miui',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 34,
+    description: 'Penghitung langkah dan kebugaran bawaan Xiaomi.',
+    sideEffect: 'Jangan hapus jika Anda menghubungkan Mi Band / Redmi Watch ke aplikasi ini.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.miui.notes',
+    name: 'Mi Notes (Catatan)',
+    category: 'miui',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 26,
+    description: 'Aplikasi catatan bawaan. Aman dihapus jika Anda menyimpan catatan di Google Keep atau Notion.',
+    presets: ['gaming'],
+  },
+  {
+    id: 'com.miui.compass',
+    name: 'Kompas',
+    category: 'miui',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 12,
+    description: 'Aplikasi kompas standar bawaan MIUI.',
+    presets: ['gaming'],
+  },
+  {
+    id: 'com.miui.fm',
+    name: 'Radio FM',
+    category: 'miui',
+    safety: 'safe',
+    models: '4g',
+    ramImpactMb: 16,
+    description: 'Aplikasi Radio FM bawaan pada POCO M4 Pro 4G (butuh headset kabel sebagai antena).',
+    presets: ['gaming'],
+  },
+  {
+    id: 'com.miui.fmservice',
+    name: 'Layanan Radio FM',
+    category: 'miui',
+    safety: 'safe',
+    models: '4g',
+    ramImpactMb: 12,
+    description: 'Layanan latar belakang untuk Radio FM di POCO M4 Pro 4G.',
+    presets: ['gaming'],
+  },
+  {
+    id: 'com.xiaomi.payment',
+    name: 'Mi Coin / Xiaomi Payment',
+    category: 'miui',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 22,
+    description: 'Sistem pembayaran virtual Xiaomi untuk layanan tema/konten berbayar di region tertentu.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.mipay.wallet.in',
+    name: 'Mi Pay (Varian Regional)',
+    category: 'miui',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 20,
+    description: 'Dompet digital Xiaomi yang tidak aktif digunakan di Indonesia.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.miui.phrase',
+    name: 'Frequent Phrases',
+    category: 'miui',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 12,
+    description: 'Fitur frasa teks cepat yang jarang dipakai pada keyboard.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.miui.translation.kingsoft',
+    name: 'Kingsoft Translation',
+    category: 'miui',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 15,
+    description: 'Mesin terjemahan pihak ketiga bawaan Mi Browser dan Galeri.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.miui.translation.youdao',
+    name: 'Youdao Translation',
+    category: 'miui',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 15,
+    description: 'Layanan kamus/terjemahan Cina bawaan sistem MIUI.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.miui.translationservice',
+    name: 'MIUI Translation Service',
+    category: 'miui',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 14,
+    description: 'Layanan perantara terjemahan teks bawaan MIUI.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.miui.touchassistant',
+    name: 'Quick Ball (Bola Pintas)',
+    category: 'miui',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 18,
+    description: 'Tombol navigasi melayang di tepi layar.',
+    sideEffect: 'Jangan hapus jika Anda terbiasa memakai fitur Bola Pintas MIUI.',
+    presets: ['gaming'],
+  },
+  {
+    id: 'com.miui.userguide',
+    name: 'User Guide',
+    category: 'miui',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 10,
+    description: 'Pintasan buku panduan pengguna bawaan.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.mi.globalTrendNews',
+    name: 'Global Trend News',
+    category: 'miui',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 28,
+    description: 'Layanan umpan berita harian yang muncul di browser dan App Vault.',
+    presets: ['ads-only', 'recommended', 'gaming'],
+  },
+  {
+    id: 'com.xiaomi.scanner',
+    name: 'Mi Scanner',
+    category: 'miui',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 22,
+    description: 'Pemindai kode QR dan dokumen bawaan.',
+    sideEffect: 'Pemindai QR di Control Center tidak berfungsi jika dihapus; gunakan kamera Google Lens.',
+    presets: [],
+  },
+  {
+    id: 'com.miui.weather2',
+    name: 'Cuaca MIUI (Weather)',
+    category: 'miui',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 28,
+    description: 'Aplikasi dan widget cuaca bawaan yang melakukan sinkronisasi lokasi berkala.',
+    sideEffect: 'Widget cuaca bawaan di homescreen akan hilang.',
+    presets: ['gaming'],
+  },
+  {
+    id: 'com.amazon.appmanager',
+    name: 'Amazon App Manager',
+    category: 'miui',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 16,
+    description: 'Layanan partner Amazon bawaan pabrik.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.netflix.partner.activation',
+    name: 'Netflix Partner Activation',
+    category: 'miui',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 12,
+    description: 'Modul aktivasi bawaan untuk promosi pra-instal Netflix.',
+    sideEffect: 'Aplikasi Netflix yang diunduh dari Play Store tetap berjalan normal tanpa paket ini.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.xiaomi.discover',
+    name: 'System Apps Updater',
+    category: 'miui',
+    safety: 'caution',
+    models: 'both',
+    ramImpactMb: 26,
+    description: 'Memperbarui aplikasi sistem Xiaomi (Kamera, Galeri, Launcher) melalui Setelan.',
+    sideEffect: 'Jika dihapus, menu "Pembaru Aplikasi Sistem" di Pengaturan tidak bisa mengecek update aplikasi bawaan Xiaomi.',
+    presets: [],
+  },
+  {
+    id: 'com.miui.miwallpaper',
+    name: 'MIUI Wallpaper',
+    category: 'miui',
+    safety: 'caution',
+    models: 'both',
+    ramImpactMb: 30,
+    description: 'Pengelola wallpaper statis dan dinamis bawaan MIUI.',
+    sideEffect: 'Pada beberapa versi MIUI 14/HyperOS, menghapus paket ini membuat wallpaper layar kunci tidak bisa diganti.',
+    presets: [],
+  },
+
+  // === APLIKASI GOOGLE OPSIONAL ===
+  {
+    id: 'com.google.android.apps.wellbeing',
+    name: 'Digital Wellbeing',
+    category: 'google',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 44,
+    description: 'Mencatat statistik penggunaan aplikasi dan durasi layar secara terus-menerus di latar belakang.',
+    sideEffect: 'Menu "Kesehatan Digital & Kontrol Orang Tua" di Pengaturan akan kosong/tidak aktif.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.google.android.apps.tachyon',
+    name: 'Google Meet (Duo)',
+    category: 'google',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 42,
+    description: 'Aplikasi panggilan video bawaan Google.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.google.android.videos',
+    name: 'Google TV',
+    category: 'google',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 34,
+    description: 'Aplikasi sewa/nonton film Google Play Movies & TV.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.google.android.apps.youtube.music',
+    name: 'YouTube Music',
+    category: 'google',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 48,
+    description: 'Aplikasi streaming musik bawaan Google.',
+    sideEffect: 'Lewati paket ini jika Anda pelanggan aktif YouTube Music.',
+    presets: ['gaming'],
+  },
+  {
+    id: 'com.google.android.apps.magazines',
+    name: 'Google News',
+    category: 'google',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 32,
+    description: 'Agregasi berita Google bawaan.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.google.android.apps.podcasts',
+    name: 'Google Podcasts',
+    category: 'google',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 24,
+    description: 'Aplikasi podcast Google yang sudah dihentikan layanannya.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.google.android.apps.subscriptions.red',
+    name: 'Google One',
+    category: 'google',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 24,
+    description: 'Aplikasi manajemen langganan penyimpanan Google Cloud.',
+    presets: ['gaming'],
+  },
+  {
+    id: 'com.google.android.projection.gearhead',
+    name: 'Android Auto',
+    category: 'google',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 46,
+    description: 'Layanan integrasi HP ke layar head unit mobil.',
+    sideEffect: 'Jangan hapus jika Anda menggunakan Android Auto di mobil.',
+    presets: ['gaming'],
+  },
+  {
+    id: 'com.google.android.feedback',
+    name: 'Market Feedback Agent',
+    category: 'google',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 14,
+    description: 'Mengirim laporan crash aplikasi ke Google Play.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.google.android.printservice.recommendation',
+    name: 'Print Service Recommendation',
+    category: 'google',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 12,
+    description: 'Mencari plugin printer nirkabel secara otomatis.',
+    presets: ['gaming'],
+  },
+  {
+    id: 'com.android.bips',
+    name: 'Built-in Print Service',
+    category: 'google',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 14,
+    description: 'Layanan cetak dokumen Wi-Fi bawaan Android.',
+    sideEffect: 'Jangan hapus jika sering mencetak dokumen langsung dari HP ke printer Wi-Fi.',
+    presets: ['gaming'],
+  },
+  {
+    id: 'com.google.mainline.telemetry',
+    name: 'Google Mainline Telemetry',
+    category: 'google',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 16,
+    description: 'Telemetri pembaruan komponen sistem Google Project Mainline.',
+    presets: ['recommended', 'gaming'],
+  },
+
+  // === MEDIATEK & SISTEM TAMBAHAN ===
+  {
+    id: 'com.mediatek.gnssdebugreport',
+    name: 'MediaTek GNSS Debug Report',
+    category: 'vendor',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 16,
+    description: 'Alat pencatat debug GPS khusus chipset MediaTek (Helio G96 & Dimensity 810).',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.debug.loggerui',
+    name: 'MTK Debug Logger UI',
+    category: 'vendor',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 20,
+    description: 'Utilitas logging teknisi MediaTek yang tidak diperlukan pengguna umum.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.bsp.catchlog',
+    name: 'Xiaomi CatchLog',
+    category: 'vendor',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 18,
+    description: 'Penangkap log kernel & hardware di latar belakang.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.tencent.soter.soterserver',
+    name: 'Tencent Soter Server',
+    category: 'vendor',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 22,
+    description: 'Layanan autentikasi sidik jari khusus WeChat Pay / Alipay di Tiongkok.',
+    presets: ['recommended', 'gaming'],
+  },
+  {
+    id: 'com.miui.wmsvc',
+    name: 'MIUI WMService',
+    category: 'vendor',
+    safety: 'safe',
+    models: 'both',
+    ramImpactMb: 12,
+    description: 'Layanan verifikasi aktivasi latar belakang Xiaomi.',
+    presets: ['gaming'],
+  },
+  {
+    id: 'com.xiaomi.simactivate.service',
+    name: 'Xiaomi SIM Activate Service',
+    category: 'vendor',
+    safety: 'caution',
+    models: 'both',
+    ramImpactMb: 20,
+    description: 'Mengaktifkan kartu SIM untuk sinkronisasi SMS dan Riwayat Panggilan ke Mi Cloud.',
+    sideEffect: 'Jika Anda tidak memakai sinkronisasi SMS Mi Cloud, menghapus ini justru menghentikan pesan pop-up "Aktifkan Kartu SIM" yang mengganggu.',
+    presets: [],
+  },
+  {
+    id: 'com.xiaomi.xmsf',
+    name: 'Xiaomi Service Framework',
+    category: 'vendor',
+    safety: 'caution',
+    models: 'both',
+    ramImpactMb: 38,
+    description: 'Layanan push notification & otentikasi untuk Mi Account dan Mi Cloud.',
+    sideEffect: 'Jangan hapus jika Anda memakai Akun Mi, Mi Cloud, atau Find Device aktif.',
+    presets: [],
+  },
+
+  // === SISTEM KRITIS (ZONA MERAH - JANGAN HAPUS) ===
+  {
+    id: 'com.miui.securitycenter',
+    name: 'MIUI Security Center',
+    category: 'critical',
+    safety: 'critical',
+    models: 'both',
+    ramImpactMb: 0,
+    description: 'Pusat Keamanan inti MIUI/HyperOS yang mengatur izin aplikasi, baterai, dan Game Turbo.',
+    sideEffect: 'DILARANG DIHAPUS. Menghapus paket ini menyebabkan bootloop permanen sampai Reset Pabrik.',
+    presets: [],
+  },
+  {
+    id: 'com.xiaomi.finddevice',
+    name: 'Find Device (Cari Perangkat Xiaomi)',
+    category: 'critical',
+    safety: 'critical',
+    models: 'both',
+    ramImpactMb: 0,
+    description: 'Modul keamanan anti-maling tingkat sistem Xiaomi.',
+    sideEffect: 'DILARANG DIHAPUS. Menghapus paket ini menyebabkan error "Find Device closed unexpectedly" dan bootloop.',
+    presets: [],
+  },
+  {
+    id: 'com.mi.android.globallauncher',
+    name: 'POCO Launcher',
+    category: 'critical',
+    safety: 'critical',
+    models: 'both',
+    ramImpactMb: 0,
+    description: 'Layar utama (Home Screen) dan pengelola Recent Apps bawaan POCO M4 Pro.',
+    sideEffect: 'JANGAN HAPUS kecuali Anda sudah memasang & menetapkan launcher lain (misal Lawnchair/Nova) sebagai default. Recent Apps gestur bisa rusak.',
+    presets: [],
+  },
+  {
+    id: 'com.miui.powerkeeper',
+    name: 'Battery & Performance (Powerkeeper)',
+    category: 'critical',
+    safety: 'critical',
+    models: 'both',
+    ramImpactMb: 0,
+    description: 'Mengelola efisiensi baterai MediaTek Helio G96 / Dimensity 810 dan refresh rate 90Hz.',
+    sideEffect: 'Berisiko tinggi merusak manajemen baterai, refresh rate layar, atau menyebabkan bootloop pada HyperOS/MIUI 14.',
+    presets: [],
+  },
+  {
+    id: 'com.android.updater',
+    name: 'MIUI / HyperOS Updater',
+    category: 'critical',
+    safety: 'critical',
+    models: 'both',
+    ramImpactMb: 0,
+    description: 'Aplikasi pembaruan OTA resmi sistem POCO M4 Pro.',
+    sideEffect: 'Jika dihapus, ponsel tidak akan menerima pembaruan keamanan maupun sistem.',
+    presets: [],
+  },
+];
+
+export const AD_SETTINGS_CHECKLIST: AdSettingStep[] = [
+  {
+    id: 'msa-revoke',
+    app: 'Sistem Utama (MSA)',
+    title: 'Cabut Otorisasi MSA & System Daemon',
+    path: 'Setelan → Sandi & keamanan → Otorisasi & pencabutan',
+    detail: 'Matikan sakelar "msa" dan "System Daemon". Tunggu 10 detik lalu ketuk "Cabut". Jika gagal pertama kali, ulangi sekali lagi.',
+  },
+  {
+    id: 'personalized-ads',
+    app: 'Privasi Sistem',
+    title: 'Matikan Layanan Iklan yang Dipersonalisasi',
+    path: 'Setelan → Sandi & keamanan → Privasi → Layanan iklan',
+    detail: 'Nonaktifkan "Rekomendasi iklan yang dipersonalisasi".',
+  },
+  {
+    id: 'security-app',
+    app: 'Aplikasi Keamanan (Security)',
+    title: 'Matikan Rekomendasi di Security & Cleaner',
+    path: 'Buka aplikasi Keamanan → Ikon Roda Gigi (Setelan) → Terima rekomendasi',
+    detail: 'Matikan "Terima rekomendasi". Masuk juga ke menu "Pembersih" → Setelan → Matikan "Terima rekomendasi".',
+  },
+  {
+    id: 'file-manager',
+    app: 'File Manager (Pengelola File)',
+    title: 'Matikan Rekomendasi File Manager',
+    path: 'Buka File Manager → Menu 3 Garis → Setelan → Tentang',
+    detail: 'Matikan opsi "Rekomendasi" agar tidak ada iklan saat membuka folder atau file baru.',
+  },
+  {
+    id: 'downloads-app',
+    app: 'Unduhan (Downloads)',
+    title: 'Matikan Konten yang Disarankan',
+    path: 'Buka aplikasi Unduhan → Titik 3 di kanan atas → Setelan',
+    detail: 'Matikan "Tampilkan konten yang disarankan".',
+  },
+  {
+    id: 'themes-app',
+    app: 'Tema (Themes)',
+    title: 'Matikan Iklan & Personalisasi Tema',
+    path: 'Buka Tema → Profil Saya → Setelan (Ikon Roda Gigi)',
+    detail: 'Matikan "Tampilkan iklan" dan "Rekomendasi yang dipersonalisasi".',
+  },
+  {
+    id: 'poco-launcher',
+    app: 'POCO Launcher',
+    title: 'Matikan Layar -1 (App Vault) & Saran Aplikasi',
+    path: 'Tekan tahan layar kosong → Setelan → Lainnya',
+    detail: 'Ubah "Layar -1" menjadi "Tidak Ada", dan matikan "Tampilkan saran" di laci aplikasi.',
+  },
+  {
+    id: 'private-dns',
+    app: 'DNS Pribadi (Blokir Iklan In-App)',
+    title: 'Aktifkan AdGuard Private DNS',
+    path: 'Setelan → Koneksi & berbagi → DNS Pribadi → Nama host penyedia DNS pribadi',
+    detail: 'Ketik: dns.adguard-dns.com lalu Simpan. Ini memblokir banner iklan di hampir semua game dan aplikasi gratis tanpa aplikasi tambahan.',
+  },
+];
+
+export const PERFORMANCE_TWEAKS: PerformanceTweak[] = [
+  {
+    id: 'adguard-dns',
+    title: 'Aktifkan DNS Pemblokir Iklan Sistem (AdGuard DNS)',
+    category: 'Iklan DNS',
+    impact: 'Blokir iklan in-app & pelacak tanpa VPN',
+    description: 'Mengatur DNS Pribadi Android langsung ke dns.adguard-dns.com melalui ADB sehingga banner iklan di aplikasi dan game terblokir otomatis.',
+    commands: [
+      'settings put global private_dns_mode hostname',
+      'settings put global private_dns_specifier dns.adguard-dns.com',
+    ],
+    revertCommands: [
+      'settings put global private_dns_mode off',
+    ],
+    models: 'both',
+  },
+  {
+    id: 'anim-scale-05',
+    title: 'Percepat Skala Animasi ke 0.5x',
+    category: 'Animasi & UI',
+    impact: 'Navigasi 2x lebih responsif di layar 90Hz',
+    description: 'Mempersingkat durasi animasi buka-tutup jendela dan transisi aplikasi agar POCO M4 Pro terasa jauh lebih gesit tanpa menghilangkan kehalusan visual.',
+    commands: [
+      'settings put global window_animation_scale 0.5',
+      'settings put global transition_animation_scale 0.5',
+      'settings put global animator_duration_scale 0.5',
+    ],
+    revertCommands: [
+      'settings put global window_animation_scale 1.0',
+      'settings put global transition_animation_scale 1.0',
+      'settings put global animator_duration_scale 1.0',
+    ],
+    models: 'both',
+  },
+  {
+    id: 'disable-ram-extension',
+    title: 'Matikan Ekstensi RAM Virtual (Memory Extension)',
+    category: 'Baterai & RAM',
+    impact: 'Kurangi keausan UFS 2.2 & hilangkan micro-stutter',
+    description: 'Swap RAM ke penyimpanan internal UFS 2.2 sering memperlambat Helio G96/Dimensity 810 saat multitasking. Lebih baik memakai RAM fisik murni 6GB/8GB.',
+    commands: [
+      'settings put global persist.sys.miui.extm.enable 0',
+    ],
+    revertCommands: [
+      'settings put global persist.sys.miui.extm.enable 1',
+    ],
+    models: 'both',
+  },
+  {
+    id: 'disable-usage-stats',
+    title: 'Hentikan Pengumpulan Data MIUI Upload & Diagnostik',
+    category: 'Baterai & RAM',
+    impact: 'Kurangi wake-lock & konsumsi data latar belakang',
+    description: 'Menonaktifkan flag pengiriman laporan penggunaan sistem pada MIUI/HyperOS.',
+    commands: [
+      'settings put secure upload_log_pref 0',
+      'settings put global send_action_app_error 0',
+    ],
+    revertCommands: [
+      'settings put secure upload_log_pref 1',
+      'settings put global send_action_app_error 1',
+    ],
+    models: 'both',
+  },
+  {
+    id: 'trim-caches',
+    title: 'Bersihkan Cache Aplikasi Menumpuk (Trim Cache)',
+    category: 'Baterai & RAM',
+    impact: 'Legakan penyimpanan internal seketika',
+    description: 'Meminta sistem Android membersihkan file cache sementara yang aman dihapus hingga batas 999 GB tanpa menghapus data login aplikasi.',
+    commands: [
+      'pm trim-caches 999G',
+    ],
+    revertCommands: [],
+    models: 'both',
+  },
+  {
+    id: 'lock-90hz',
+    title: 'Kunci Refresh Rate 90Hz Konsisten',
+    category: 'Animasi & UI',
+    impact: 'Gulir layar tetap 90Hz di lebih banyak aplikasi',
+    description: 'Memaksa sistem mempertahankan refresh rate 90Hz pada layar AMOLED/IPS POCO M4 Pro alih-alih turun ke 60Hz saat berpindah aplikasi.',
+    commands: [
+      'settings put system user_refresh_rate 90',
+      'settings put system min_refresh_rate 90',
+      'settings put system peak_refresh_rate 90',
+    ],
+    revertCommands: [
+      'settings delete system min_refresh_rate',
+      'settings delete system peak_refresh_rate',
+      'settings put system user_refresh_rate 90',
+    ],
+    models: 'both',
+  },
+];
+
+export interface DpiPreset {
+  dpi: number;
+  label: string;
+  note: string;
+}
+
+export const DPI_PRESETS: DpiPreset[] = [
+  { dpi: 360, label: '360 DPI (Padat Ekstra)', note: 'Tampilan lebih kecil, ruang kerja maksimal' },
+  { dpi: 392, label: '392 DPI (Ringkas Nyaman)', note: 'Populer di pengguna POCO, teks tetap jelas' },
+  { dpi: 440, label: '440 DPI (Bawaan Pabrik)', note: 'Ukuran standar bawaan POCO M4 Pro' },
+  { dpi: 480, label: '480 DPI (Lebih Besar)', note: 'Teks dan ikon lebih besar, mudah dibaca' },
+];
+
+export interface PermissionRule {
+  id: string;
+  label: string;
+  description: string;
+  revokeCmds: (pkg: string) => string[];
+  restoreCmds: (pkg: string) => string[];
+}
+
+export const PERMISSION_RULES: PermissionRule[] = [
+  {
+    id: 'notifications',
+    label: 'Blokir Notifikasi Promo / Gangguan',
+    description: 'Mencegah aplikasi mengirim notifikasi iklan atau pengingat latar belakang.',
+    revokeCmds: (pkg) => [`cmd appops set ${pkg} POST_NOTIFICATION ignore`],
+    restoreCmds: (pkg) => [`cmd appops set ${pkg} POST_NOTIFICATION allow`],
+  },
+  {
+    id: 'location',
+    label: 'Cabut Akses Lokasi & Lokasi Latar Belakang',
+    description: 'Menutup pelacakan GPS di latar belakang untuk menghemat baterai dan privasi.',
+    revokeCmds: (pkg) => [
+      `cmd appops set ${pkg} COARSE_LOCATION ignore`,
+      `cmd appops set ${pkg} FINE_LOCATION ignore`,
+      `pm revoke ${pkg} android.permission.ACCESS_BACKGROUND_LOCATION 2>/dev/null || true`,
+    ],
+    restoreCmds: (pkg) => [
+      `cmd appops set ${pkg} COARSE_LOCATION allow`,
+      `cmd appops set ${pkg} FINE_LOCATION allow`,
+    ],
+  },
+  {
+    id: 'camera-mic',
+    label: 'Blokir Akses Kamera & Mikrofon',
+    description: 'Mencegah aplikasi yang tidak membutuhkannya mengakses kamera atau mikrofon.',
+    revokeCmds: (pkg) => [
+      `cmd appops set ${pkg} CAMERA ignore`,
+      `cmd appops set ${pkg} RECORD_AUDIO ignore`,
+    ],
+    restoreCmds: (pkg) => [
+      `cmd appops set ${pkg} CAMERA allow`,
+      `cmd appops set ${pkg} RECORD_AUDIO allow`,
+    ],
+  },
+  {
+    id: 'contacts-phone',
+    label: 'Blokir Baca Kontak & Status Telepon',
+    description: 'Mencegah aplikasi membaca daftar kontak atau ID perangkat/IMEI status.',
+    revokeCmds: (pkg) => [
+      `cmd appops set ${pkg} READ_CONTACTS ignore`,
+      `cmd appops set ${pkg} READ_PHONE_STATE ignore`,
+    ],
+    restoreCmds: (pkg) => [
+      `cmd appops set ${pkg} READ_CONTACTS allow`,
+      `cmd appops set ${pkg} READ_PHONE_STATE allow`,
+    ],
+  },
+];
+
+export const COMMON_BACKGROUND_TARGETS: Array<{ id: string; name: string }> = [
+  { id: 'com.zhiliaoapp.musically', name: 'TikTok' },
+  { id: 'com.ss.android.ugc.trill', name: 'TikTok (Varian Global)' },
+  { id: 'com.instagram.android', name: 'Instagram' },
+  { id: 'com.facebook.katana', name: 'Facebook' },
+  { id: 'com.shopee.id', name: 'Shopee Indonesia' },
+  { id: 'com.tokopedia.tkpd', name: 'Tokopedia' },
+  { id: 'com.miui.gallery', name: 'Galeri MIUI' },
+  { id: 'com.android.fileexplorer', name: 'File Manager MIUI' },
+  { id: 'com.android.thememanager', name: 'MIUI Themes' },
+  { id: 'com.miui.securitycenter', name: 'MIUI Security (Hanya izin notifikasi)' },
+];
+
+export interface CleanReplacementApp {
+  replaces: string;
+  name: string;
+  packageId: string;
+  category: string;
+  note: string;
+  playStoreUrl: string;
+}
+
+export const CLEAN_REPLACEMENT_APPS: CleanReplacementApp[] = [
+  {
+    replaces: 'Mi Browser',
+    name: 'Brave Browser / Firefox Focus',
+    packageId: 'com.brave.browser',
+    category: 'Browser',
+    note: 'Pemblokir iklan dan pelacak bawaan tanpa tab berita spam.',
+    playStoreUrl: 'https://play.google.com/store/apps/details?id=com.brave.browser',
+  },
+  {
+    replaces: 'Mi Video',
+    name: 'VLC for Android',
+    packageId: 'org.videolan.vlc',
+    category: 'Pemutar Video',
+    note: 'Gratis, sumber terbuka, mendukung hampir semua format video tanpa iklan.',
+    playStoreUrl: 'https://play.google.com/store/apps/details?id=org.videolan.vlc',
+  },
+  {
+    replaces: 'Mi Music',
+    name: 'Musicolet Music Player',
+    packageId: 'in.krosbits.musicolet',
+    category: 'Pemutar Musik Offline',
+    note: 'Sangat ringan, tanpa izin internet, dan nol iklan selamanya.',
+    playStoreUrl: 'https://play.google.com/store/apps/details?id=in.krosbits.musicolet',
+  },
+  {
+    replaces: 'Cleaner MIUI',
+    name: 'Files by Google',
+    packageId: 'com.google.android.apps.nbu.files',
+    category: 'Pengelola File',
+    note: 'Membersihkan cache dan file duplikat tanpa iklan pop-up.',
+    playStoreUrl: 'https://play.google.com/store/apps/details?id=com.google.android.apps.nbu.files',
+  },
+  {
+    replaces: 'MIUI Gallery',
+    name: 'Fossify Gallery',
+    packageId: 'org.fossify.gallery',
+    category: 'Galeri Foto',
+    note: 'Galeri offline cepat, mendukung editor dasar, tanpa pelacakan cloud.',
+    playStoreUrl: 'https://play.google.com/store/apps/details?id=org.fossify.gallery',
+  },
+  {
+    replaces: 'Mi Notes',
+    name: 'Google Keep',
+    packageId: 'com.google.android.keep',
+    category: 'Catatan',
+    note: 'Sinkronisasi ringan antar perangkat dengan pencarian cepat.',
+    playStoreUrl: 'https://play.google.com/store/apps/details?id=com.google.android.keep',
+  },
+];
+
+
