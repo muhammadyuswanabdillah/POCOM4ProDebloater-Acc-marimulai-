@@ -27,6 +27,88 @@ export const UPDATE_CATEGORIES: Array<'Semua' | UpdateCategory> = [
 ];
 
 export const UPDATE_LOGS: UpdateLogItem[] = [
+  // === v2.0 ===
+  {
+    id: 'v2.0-hidden-settings',
+    version: 'v2.0',
+    batchTitle: 'Menu Tersembunyi MIUI, App Diff, Mirror Touch & Wireless ADB',
+    category: 'Kontrol & Utilitas',
+    title: 'Peluncur Menu Tersembunyi MIUI & Android (Hidden Settings Launcher)',
+    description:
+      'Membuka menu sistem tersembunyi di MIUI/HyperOS langsung dari PC, termasuk Info Radio (*#*#4636#*#*) untuk kunci sinyal 4G/LTE Only dan penghemat baterai PowerKeeper.',
+    highlights: [
+      'Pintasan langsung ke Riwayat Notifikasi, Akses Penggunaan, Opsi Pengembang, dan Pengaturan Aplikasi AOSP',
+      'Mendukung eksekusi 1-klik via WebUSB maupun salin perintah ADB shell',
+    ],
+  },
+  {
+    id: 'v2.0-app-diff-tracker',
+    version: 'v2.0',
+    batchTitle: 'Menu Tersembunyi MIUI, App Diff, Mirror Touch & Wireless ADB',
+    category: 'Backup & File',
+    title: 'Pemantau Perubahan Aplikasi Pasca-Update (App Diff Tracker)',
+    description:
+      'Merekam snapshot daftar aplikasi POCO M4 Pro dan membandingkannya dengan kondisi terbaru untuk melacak bloatware yang muncul kembali setelah pembaruan MIUI/HyperOS.',
+    highlights: [
+      'Menampilkan daftar aplikasi baru/muncul kembali (+ Debloat 1 klik) dan aplikasi yang terhapus (Pulihkan 1 klik)',
+      'Menyimpan hingga 15 titik snapshot pembanding di penyimpanan lokal browser',
+    ],
+  },
+  {
+    id: 'v2.0-mini-screen-mirror',
+    version: 'v2.0',
+    batchTitle: 'Menu Tersembunyi MIUI, App Diff, Mirror Touch & Wireless ADB',
+    category: 'Kontrol & Utilitas',
+    title: 'Kontrol Layar & Sentuh dari PC (Mini Screen Mirroring)',
+    description:
+      'Menayangkan pratinjau layar POCO M4 Pro secara langsung di panel Kontrol & Terminal lengkap dengan interaksi klik untuk tap dan seret mouse untuk swipe.',
+    highlights: [
+      'Mode Live Mirror berkala tiap 1,8 detik serta 4 tombol geser cepat (Scroll Atas/Bawah, Geser Kiri/Kanan)',
+      'Koordinat sentuh dipetakan otomatis menyesuaikan resolusi fisik maupun mode 720p',
+    ],
+  },
+  {
+    id: 'v2.0-wireless-adb',
+    version: 'v2.0',
+    batchTitle: 'Menu Tersembunyi MIUI, App Diff, Mirror Touch & Wireless ADB',
+    category: 'WebUSB & Inti',
+    title: 'Pengaktif Wireless ADB via Wi-Fi (adb tcpip)',
+    description:
+      'Mengaktifkan port debugging TCP/IP langsung melalui WebUSB saat kabel tersambung beserta deteksi otomatis IP Wi-Fi (wlan0) dan perintah adb connect siap salin.',
+    highlights: [
+      'Mendukung kustomisasi port TCP/IP (default 5555) dengan satu klik',
+      'Otomatis membaca alamat IP Wi-Fi HP dan menyiapkan perintah adb connect <IP>:<port>',
+    ],
+  },
+  {
+    id: 'v2.0-system-fixer-ping',
+    version: 'v2.0',
+    batchTitle: 'Menu Tersembunyi MIUI, App Diff, Mirror Touch & Wireless ADB',
+    category: 'Optimasi & Layar',
+    title: 'Perbaikan Cepat Play Store, Galeri, MIUI Core & Tes Latensi Ping',
+    description:
+      'Kumpulan aksi perbaikan cepat untuk mengatasi unduhan Play Store macet, file media belum terbaca di Galeri, sinkronisasi jam NTP, serta tes ping langsung dari HP.',
+    highlights: [
+      'Pemulihan darurat komponen inti MIUI (anti-bootloop) tanpa menghapus data',
+      'Alat tes latensi ping & resolusi DNS langsung dari antarmuka jaringan ponsel',
+    ],
+  },
+
+  // === v1.9.1 ===
+  {
+    id: 'v1.9.1-usb-steps-popup',
+    version: 'v1.9.1',
+    batchTitle: 'Panduan Pop-up Langkah Koneksi USB',
+    category: 'WebUSB & Inti',
+    title: 'Pop-up Step-by-Step Otomatis Saat HP Terhubung USB',
+    description:
+      'Menampilkan jendela pop-up berisi tahapan koneksi WebUSB ADB secara langsung (pilih perangkat, otorisasi RSA layar HP, pindai paket & sensor) hingga panduan langkah lanjutan setelah terhubung.',
+    highlights: [
+      'Deteksi otomatis saat kabel USB perangkat dicolokkan ke browser yang mendukung WebUSB',
+      'Pintasan langsung ke Backup APK, Hapus Bloatware, Blokir Iklan, dan Optimasi setelah terhubung',
+    ],
+  },
+
   // === v1.9 ===
   {
     id: 'v1.9-live-logcat',

@@ -16,6 +16,13 @@ import {
   Volume1,
   PlayCircle,
   Bell,
+  MonitorSmartphone,
+  RefreshCw,
+  Pause,
+  ArrowUp,
+  ArrowDown,
+  ArrowRight,
+  MousePointerClick,
 } from 'lucide-react';
 import { useProcessNotification } from './ProcessNotificationContext';
 
@@ -29,9 +36,19 @@ interface TerminalEntry {
 interface RemoteControlAndTerminalPanelProps {
   isUsbConnected: boolean;
   isExecuting: boolean;
+  screenshotUrl: string | null;
+  displaySize: { physical: string | null; override: string | null } | null;
   onConnectUsb: () => void;
   onRunCommands: (title: string, commands: string[]) => Promise<void> | void;
   onRunTerminalCommand: (cmd: string) => Promise<string | null>;
+  onCaptureMirrorFrame: (silent?: boolean) => Promise<void> | void;
+  onSendTouchTap: (x: number, y: number) => Promise<void> | void;
+  onSendTouchSwipe: (
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number
+  ) => Promise<void> | void;
 }
 
 const VIRTUAL_KEYS: Array<{
@@ -101,10 +118,18 @@ const QUICK_TERMINAL_SAMPLES: Array<{ label: string; cmd: string }> = [
 
 function buildSafeInputTextCommand(raw: string): string {
   const sanitized = raw.replace(/[\r\n\t]+/g, ' ').trim();
-  // Android `input text` interprets `%s` as space; single-quote escape for shell safety
   const withSpaces = sanitized.replace(/ /g, '%s');
   const shellEscaped = withSpaces.replace(/'/g, "'\\''");
   return `input text '${shellEscaped}'`;
+}
+
+function parsePhysicalResolution(
+  displaySize: { physical: string | null; override: string | null } | null
+): { w: number; h: number } {
+  const raw = displaySize?.override || displaySize?.physical || '1080x2400';
+  const m = raw.match(/(\d+)x(\d+)/);
+  if (!m) return { w: 1080, h: 2400 };
+  return { w: Number(m[1]) || 1080, h: Number(m[2]) || 2400 };
 }
 
 export const RemoteControlAndTerminalPanel: React.FC<
@@ -112,15 +137,107 @@ export const RemoteControlAndTerminalPanel: React.FC<
 > = ({
   isUsbConnected,
   isExecuting,
+  screenshotUrl,
+  displaySize,
   onConnectUsb,
   onRunCommands,
   onRunTerminalCommand,
+  onCaptureMirrorFrame,
+  onSendTouchTap,
+  onSendTouchSwipe,
 }) => {
   const { confirmAction, notifyQuickProcess } = useProcessNotification();
   const [textToSend, setTextToSend] = useState('');
   const [terminalInput, setTerminalInput] = useState('');
   const [terminalHistory, setTerminalHistory] = useState<TerminalEntry[]>([]);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [isLiveMirror, setIsLiveMirror] = useState(false);
+  const [lastTouchCoord, setLastTouchCoord] = useState<string | null>(null);
+  const dragStartRef = React.useRef<{
+    clientX: number;
+    clientY: number;
+    devX: number;
+    devY: number;
+  } | null>(null);
+
+  React.useEffect(() => {
+    if (!isUsbConnected || !isLiveMirror) return;
+    const timer = window.setInterval(() => {
+      if (!isExecuting) {
+        onCaptureMirrorFrame(true);
+      }
+    }, 1800);
+    return () => window.clearInterval(timer);
+  }, [isUsbConnected, isLiveMirror, isExecuting, onCaptureMirrorFrame]);
+
+  const handleToggleLiveMirror = async () => {
+    if (isLiveMirror) {
+      setIsLiveMirror(false);
+      return;
+    }
+    const confirmed = await confirmAction({
+      title: 'Aktifkan Live Mirror & Kontrol Sentuh PC?',
+      message:
+        'Layar POCO M4 Pro akan ditangkap berkala tiap 1,8 detik sehingga Anda bisa melihat tampilan layar dan melakukan klik/geser langsung dari mouse komputer.',
+      confirmLabel: 'Aktifkan Live Mirror',
+    });
+    if (!confirmed) return;
+    setIsLiveMirror(true);
+    onCaptureMirrorFrame(false);
+  };
+
+  const mapPointerToDevice = (
+    e: React.PointerEvent<HTMLImageElement>
+  ): { devX: number; devY: number } => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const fallback = parsePhysicalResolution(displaySize);
+    const devW = e.currentTarget.naturalWidth || fallback.w;
+    const devH = e.currentTarget.naturalHeight || fallback.h;
+    const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const relY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    return {
+      devX: Math.round(relX * devW),
+      devY: Math.round(relY * devH),
+    };
+  };
+
+  const handleMirrorPointerDown = (e: React.PointerEvent<HTMLImageElement>) => {
+    if (!isUsbConnected || isExecuting) return;
+    const { devX, devY } = mapPointerToDevice(e);
+    dragStartRef.current = {
+      clientX: e.clientX,
+      clientY: e.clientY,
+      devX,
+      devY,
+    };
+  };
+
+  const handleMirrorPointerUp = async (
+    e: React.PointerEvent<HTMLImageElement>
+  ) => {
+    const start = dragStartRef.current;
+    dragStartRef.current = null;
+    if (!start || !isUsbConnected || isExecuting) return;
+
+    const end = mapPointerToDevice(e);
+    const dist = Math.hypot(
+      e.clientX - start.clientX,
+      e.clientY - start.clientY
+    );
+
+    if (dist >= 18) {
+      setLastTouchCoord(
+        `Swipe (${start.devX},${start.devY}) -> (${end.devX},${end.devY})`
+      );
+      await onSendTouchSwipe(start.devX, start.devY, end.devX, end.devY);
+    } else {
+      setLastTouchCoord(`Tap (${start.devX}, ${start.devY})`);
+      await onSendTouchTap(start.devX, start.devY);
+    }
+    window.setTimeout(() => {
+      onCaptureMirrorFrame(true);
+    }, 450);
+  };
 
   const handleCopyCommand = async (key: string, fullCmd: string) => {
     const confirmed = await confirmAction({
@@ -195,6 +312,10 @@ export const RemoteControlAndTerminalPanel: React.FC<
     );
   };
 
+  const res = parsePhysicalResolution(displaySize);
+  const midX = Math.round(res.w / 2);
+  const midY = Math.round(res.h / 2);
+
   return (
     <div className="pt-5 space-y-5">
       {!isUsbConnected && (
@@ -204,7 +325,7 @@ export const RemoteControlAndTerminalPanel: React.FC<
               Mode Offline: Salin Perintah Remote atau Hubungkan USB
             </h2>
             <p className="text-xs text-slate-400 max-w-xl leading-relaxed">
-              Hubungkan POCO M4 Pro lewat USB untuk mengetik langsung dari keyboard PC ke layar HP, menekan tombol virtual, dan menjalankan perintah ADB Shell secara interaktif.
+              Hubungkan POCO M4 Pro lewat USB untuk menayangkan layar HP ke PC, mengklik &amp; menggeser layar pakai mouse, mengetik langsung dari keyboard PC, dan menjalankan ADB Shell interaktif.
             </p>
           </div>
           <button
@@ -217,6 +338,176 @@ export const RemoteControlAndTerminalPanel: React.FC<
           </button>
         </div>
       )}
+
+      {/* 0. Mini Screen Mirroring & Touch Control */}
+      <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-3 border-b border-slate-800/80">
+          <div>
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+              <MonitorSmartphone className="w-4 h-4 text-amber-400" />
+              <span>Kontrol Layar &amp; Sentuh dari PC (Mini Screen Mirroring)</span>
+            </div>
+            <p className="text-xs text-slate-400 mt-1 max-w-2xl">
+              Klik atau seret langsung di pratinjau layar di bawah untuk mengetuk (tap) dan menggeser (swipe) layar POCO M4 Pro lewat mouse komputer.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={!isUsbConnected || isExecuting}
+              onClick={() => onCaptureMirrorFrame(false)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Ambil Frame Layar</span>
+            </button>
+            <button
+              type="button"
+              disabled={!isUsbConnected}
+              onClick={handleToggleLiveMirror}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap ${
+                isLiveMirror
+                  ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                  : 'border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500'
+              }`}
+            >
+              {isLiveMirror ? (
+                <>
+                  <Pause className="w-3.5 h-3.5" />
+                  <span>Hentikan Live Mirror</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Live Mirror (1.8d)</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-5 items-start">
+          {/* Interactive Phone Frame */}
+          <div className="mx-auto w-[230px] rounded-2xl border-2 border-slate-700 bg-[#07090D] p-2 shadow-xl">
+            {screenshotUrl ? (
+              <img
+                src={screenshotUrl}
+                alt="Pratinjau Layar POCO M4 Pro Interaktif"
+                referrerPolicy="no-referrer"
+                draggable={false}
+                onPointerDown={handleMirrorPointerDown}
+                onPointerUp={handleMirrorPointerUp}
+                className="w-full h-auto rounded-xl cursor-crosshair select-none touch-none"
+                title="Klik untuk Tap atau tahan & geser untuk Swipe di layar HP"
+              />
+            ) : (
+              <div className="aspect-[9/20] rounded-xl border border-dashed border-slate-800 flex flex-col items-center justify-center text-center p-4 space-y-2">
+                <MousePointerClick className="w-6 h-6 text-slate-500" />
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  Klik &ldquo;Ambil Frame Layar&rdquo; atau aktifkan &ldquo;Live Mirror&rdquo; untuk melihat &amp; mengontrol layar HP dari mouse PC.
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Touch Controls & Coordinate Feedback */}
+          <div className="space-y-4">
+            <div className="p-3.5 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-slate-200">
+                  Panduan Sentuh Mouse (Resolusi {res.w}×{res.h})
+                </span>
+                {lastTouchCoord && (
+                  <span className="font-mono text-[11px] text-emerald-400">
+                    {lastTouchCoord}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                · <strong className="text-slate-200">Klik kiri sekali</strong> pada gambar layar untuk mengirim ketukan (<code className="font-mono text-amber-300">tap</code>).<br />
+                · <strong className="text-slate-200">Tahan &amp; geser mouse</strong> pada layar untuk menggulir halaman atau membuka kunci (<code className="font-mono text-amber-300">swipe</code>).
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-slate-200">
+                Navigasi Geser Cepat (Swipe Gestures)
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <button
+                  type="button"
+                  disabled={!isUsbConnected || isExecuting}
+                  onClick={async () => {
+                    await onSendTouchSwipe(
+                      midX,
+                      Math.round(res.h * 0.72),
+                      midX,
+                      Math.round(res.h * 0.28)
+                    );
+                    window.setTimeout(() => onCaptureMirrorFrame(true), 450);
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-800 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 disabled:opacity-45 cursor-pointer"
+                >
+                  <ArrowUp className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Scroll Bawah</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!isUsbConnected || isExecuting}
+                  onClick={async () => {
+                    await onSendTouchSwipe(
+                      midX,
+                      Math.round(res.h * 0.28),
+                      midX,
+                      Math.round(res.h * 0.72)
+                    );
+                    window.setTimeout(() => onCaptureMirrorFrame(true), 450);
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-800 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 disabled:opacity-45 cursor-pointer"
+                >
+                  <ArrowDown className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Scroll Atas</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!isUsbConnected || isExecuting}
+                  onClick={async () => {
+                    await onSendTouchSwipe(
+                      Math.round(res.w * 0.8),
+                      midY,
+                      Math.round(res.w * 0.2),
+                      midY
+                    );
+                    window.setTimeout(() => onCaptureMirrorFrame(true), 450);
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-800 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 disabled:opacity-45 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Geser Kanan</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!isUsbConnected || isExecuting}
+                  onClick={async () => {
+                    await onSendTouchSwipe(
+                      Math.round(res.w * 0.2),
+                      midY,
+                      Math.round(res.w * 0.8),
+                      midY
+                    );
+                    window.setTimeout(() => onCaptureMirrorFrame(true), 450);
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-800 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 disabled:opacity-45 cursor-pointer"
+                >
+                  <ArrowRight className="w-3.5 h-3.5 text-sky-400" />
+                  <span>Geser Kiri</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
 
       {/* 1. Remote Keyboard + Virtual Keys */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

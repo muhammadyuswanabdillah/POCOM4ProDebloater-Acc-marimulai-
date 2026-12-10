@@ -17,6 +17,7 @@ import {
   Sparkles,
   Search,
   RefreshCw,
+  Compass,
 } from 'lucide-react';
 import {
   COMMON_BACKGROUND_TARGETS,
@@ -49,6 +50,7 @@ import {
 } from './JunkAndSideloaderPanel';
 import { RemoteControlAndTerminalPanel } from './RemoteControlAndTerminalPanel';
 import { LogcatViewerPanel } from './LogcatViewerPanel';
+import { SystemFixerAndHiddenPanel } from './SystemFixerAndHiddenPanel';
 import { useProcessNotification } from './ProcessNotificationContext';
 
 type OptimSubTab =
@@ -58,7 +60,8 @@ type OptimSubTab =
   | 'monitor'
   | 'logcat'
   | 'cleaner'
-  | 'remote';
+  | 'remote'
+  | 'diagnostics';
 
 interface PerformanceTweaksProps {
   isUsbConnected: boolean;
@@ -73,6 +76,12 @@ interface PerformanceTweaksProps {
   selectedIds: string[];
   screenshotUrl: string | null;
   junkItems: JunkFolderItem[] | null;
+  wirelessAdbInfo: {
+    port: number;
+    wifiIp: string | null;
+    message: string;
+  } | null;
+  pingOutput: string | null;
   onConnectUsb: () => void;
   onRefreshDensity: () => void;
   onRefreshDisplaySize: () => void;
@@ -90,6 +99,16 @@ interface PerformanceTweaksProps {
   ) => Promise<boolean>;
   onAddToQueue: (pkgId: string) => void;
   onCaptureScreenshot: () => void;
+  onCaptureMirrorFrame: (silent?: boolean) => Promise<void> | void;
+  onSendTouchTap: (x: number, y: number) => Promise<void> | void;
+  onSendTouchSwipe: (
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number
+  ) => Promise<void> | void;
+  onEnableWirelessAdb: (port: number) => Promise<void> | void;
+  onRunPingTest: (host: string) => Promise<void> | void;
   onReboot: (target: 'system' | 'recovery' | 'bootloader') => void;
   onScanJunk: () => void;
   onCleanJunkPaths: (paths: string[]) => void;
@@ -112,6 +131,8 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   selectedIds,
   screenshotUrl,
   junkItems,
+  wirelessAdbInfo,
+  pingOutput,
   onConnectUsb,
   onRefreshDensity,
   onRefreshDisplaySize,
@@ -125,6 +146,11 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   onToggleAppOp,
   onAddToQueue,
   onCaptureScreenshot,
+  onCaptureMirrorFrame,
+  onSendTouchTap,
+  onSendTouchSwipe,
+  onEnableWirelessAdb,
+  onRunPingTest,
   onReboot,
   onScanJunk,
   onCleanJunkPaths,
@@ -398,6 +424,18 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             >
               <Terminal className="w-3.5 h-3.5 shrink-0" />
               <span>Kontrol &amp; Terminal</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('diagnostics')}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                subTab === 'diagnostics'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              <Compass className="w-3.5 h-3.5 shrink-0" />
+              <span>Menu Rahasia &amp; Wi-Fi ADB</span>
             </button>
           </div>
         </div>
@@ -1338,9 +1376,28 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
           <RemoteControlAndTerminalPanel
             isUsbConnected={isUsbConnected}
             isExecuting={isExecuting}
+            screenshotUrl={screenshotUrl}
+            displaySize={displaySize}
             onConnectUsb={onConnectUsb}
             onRunCommands={onRunCommands}
             onRunTerminalCommand={onRunTerminalCommand}
+            onCaptureMirrorFrame={onCaptureMirrorFrame}
+            onSendTouchTap={onSendTouchTap}
+            onSendTouchSwipe={onSendTouchSwipe}
+          />
+        )}
+
+        {/* === SUB-TAB 8: HIDDEN MIUI MENUS, WIRELESS ADB & SYSTEM FIXER === */}
+        {subTab === 'diagnostics' && (
+          <SystemFixerAndHiddenPanel
+            isUsbConnected={isUsbConnected}
+            isExecuting={isExecuting}
+            wirelessAdbInfo={wirelessAdbInfo}
+            pingOutput={pingOutput}
+            onConnectUsb={onConnectUsb}
+            onRunCommands={onRunCommands}
+            onEnableWirelessAdb={onEnableWirelessAdb}
+            onRunPingTest={onRunPingTest}
           />
         )}
       </div>

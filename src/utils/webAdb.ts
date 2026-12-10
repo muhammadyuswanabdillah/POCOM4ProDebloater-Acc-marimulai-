@@ -1762,6 +1762,82 @@ export class WebAdbClient {
     return await this.shell(`cmd appops set ${packageId} ${upperOp} ${mode}`);
   }
 
+  public async sendTap(x: number, y: number): Promise<void> {
+    const sx = Math.max(0, Math.min(4000, Math.round(x)));
+    const sy = Math.max(0, Math.min(4000, Math.round(y)));
+    await this.shell(`input tap ${sx} ${sy}`);
+  }
+
+  public async sendSwipe(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    durationMs = 240
+  ): Promise<void> {
+    const sx1 = Math.max(0, Math.min(4000, Math.round(x1)));
+    const sy1 = Math.max(0, Math.min(4000, Math.round(y1)));
+    const sx2 = Math.max(0, Math.min(4000, Math.round(x2)));
+    const sy2 = Math.max(0, Math.min(4000, Math.round(y2)));
+    const dur = Math.max(50, Math.min(2000, Math.round(durationMs)));
+    await this.shell(`input swipe ${sx1} ${sy1} ${sx2} ${sy2} ${dur}`);
+  }
+
+  public async testDeviceNetworkPing(host = 'dns.google'): Promise<string> {
+    const cleanHost = host.trim();
+    if (!/^[a-zA-Z0-9.-]{2,120}$/.test(cleanHost)) {
+      throw new Error('Hostname atau IP tujuan ping tidak valid.');
+    }
+    return await this.shell(`ping -c 3 -W 2 ${cleanHost}`);
+  }
+
+  public async enableTcpipMode(port = 5555): Promise<{
+    port: number;
+    wifiIp: string | null;
+    message: string;
+  }> {
+    if (!this.connected || !this.device) {
+      throw new Error('Perangkat belum terhubung.');
+    }
+    const safePort = Math.max(1024, Math.min(65535, Math.round(port)));
+    const ipOut = await this.shell('ip -4 addr show wlan0 2>/dev/null | grep inet | head -n 1');
+    const ipMatch = ipOut.match(/inet\s+(\d+\.\d+\.\d+\.\d+)/);
+    const wifiIp = ipMatch ? ipMatch[1] : null;
+
+    const localId = this.nextLocalId++;
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+    await this.writePacket(
+      CMD_OPEN,
+      localId,
+      0,
+      encoder.encode(`tcpip:${safePort}\0`)
+    );
+
+    let remoteId = 0;
+    let output = '';
+    while (true) {
+      const pkt = await this.readPacket();
+      if (pkt.arg1 !== localId) continue;
+      if (pkt.command === CMD_OKAY) {
+        if (remoteId === 0) remoteId = pkt.arg0;
+      } else if (pkt.command === CMD_WRTE) {
+        if (remoteId === 0) remoteId = pkt.arg0;
+        output += decoder.decode(pkt.payload, { stream: true });
+        await this.writePacket(CMD_OKAY, localId, remoteId);
+      } else if (pkt.command === CMD_CLSE) {
+        await this.writePacket(CMD_CLSE, localId, pkt.arg0);
+        break;
+      }
+    }
+    output += decoder.decode();
+    return {
+      port: safePort,
+      wifiIp,
+      message: output.trim() || `Mode Wireless ADB aktif di port ${safePort}.`,
+    };
+  }
+
   public async rebootDevice(
     target: 'system' | 'recovery' | 'bootloader'
   ): Promise<void> {

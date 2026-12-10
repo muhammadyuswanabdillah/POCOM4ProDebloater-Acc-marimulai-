@@ -1336,4 +1336,134 @@ export const CLEAN_REPLACEMENT_APPS: CleanReplacementApp[] = [
   },
 ];
 
+export interface HiddenMenuShortcut {
+  id: string;
+  title: string;
+  category: string;
+  description: string;
+  command: string;
+}
+
+export const HIDDEN_MIUI_MENUS: HiddenMenuShortcut[] = [
+  {
+    id: 'radio-info',
+    title: 'Info Telepon & Kunci 4G/LTE Only (*#*#4636#*#*)',
+    category: 'Jaringan & Sinyal',
+    description:
+      'Membuka menu pengujian radio tersembunyi untuk mengunci sinyal LTE Only, mengecek kekuatan dBm, atau statistik ping modem.',
+    command:
+      'am start -n com.android.settings/.TestingSettings || am start -n com.android.phone/.settings.RadioInfo || am start -a android.settings.NETWORK_OPERATOR_SETTINGS',
+  },
+  {
+    id: 'miui-battery-saver',
+    title: 'Penghemat Baterai Per-Aplikasi MIUI (Hidden)',
+    category: 'Baterai MIUI',
+    description:
+      'Mengakses daftar penghemat baterai tersembunyi milik MIUI PowerKeeper untuk membatasi atau membuka pembatasan tiap aplikasi.',
+    command:
+      'am start -n com.miui.powerkeeper/.ui.HiddenAppsConfigActivity || am start -a android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS',
+  },
+  {
+    id: 'android-notif-history',
+    title: 'Riwayat & Setelan Notifikasi Asli Android',
+    category: 'Privasi & UI',
+    description:
+      'Membuka pengaturan riwayat notifikasi bawaan AOSP yang sering disembunyikan pada beberapa versi MIUI.',
+    command:
+      'am start -a android.settings.NOTIFICATION_HISTORY || am start -a android.settings.ALL_APPS_NOTIFICATION_SETTINGS',
+  },
+  {
+    id: 'usage-access',
+    title: 'Daftar Akses Penggunaan Data Aplikasi',
+    category: 'Privasi & Izin',
+    description:
+      'Mengontrol aplikasi mana saja yang diizinkan membaca riwayat pemakaian aplikasi lain di latar belakang.',
+    command: 'am start -a android.settings.USAGE_ACCESS_SETTINGS',
+  },
+  {
+    id: 'dev-options',
+    title: 'Opsi Pengembang (Developer Options)',
+    category: 'Sistem',
+    description:
+      'Langsung melompat ke menu Opsi Pengembang di POCO M4 Pro tanpa perlu mengetuk versi MIUI berulang kali.',
+    command: 'am start -a android.settings.APPLICATION_DEVELOPMENT_SETTINGS',
+  },
+  {
+    id: 'manage-apps-aosp',
+    title: 'Manajer Aplikasi Sistem AOSP Lengkap',
+    category: 'Aplikasi',
+    description:
+      'Menampilkan daftar seluruh aplikasi termasuk komponen sistem inti dengan opsi hapus data atau paksa berhenti.',
+    command: 'am start -a android.settings.MANAGE_ALL_APPLICATIONS_SETTINGS',
+  },
+];
+
+export interface SystemFixAction {
+  id: string;
+  title: string;
+  impact: string;
+  description: string;
+  tone: 'amber' | 'emerald' | 'sky';
+  commands: string[];
+}
+
+export const SYSTEM_FIX_ACTIONS: SystemFixAction[] = [
+  {
+    id: 'fix-playstore',
+    title: 'Segarkan Google Play Store & Play Services',
+    impact: 'Atasi unduhan Play Store macet/pending',
+    description:
+      'Menghentikan sementara layanan Play Store & Download Manager lalu memangkas cache sementara agar proses unduh aplikasi kembali lancar.',
+    tone: 'emerald',
+    commands: [
+      'am force-stop com.android.vending',
+      'am force-stop com.android.providers.downloads',
+      'pm trim-caches 999G',
+    ],
+  },
+  {
+    id: 'fix-media-scanner',
+    title: 'Paksa Scan Ulang Galeri & Media Storage',
+    impact: 'Perbaiki foto/musik baru yang tidak muncul',
+    description:
+      'Memicu pemindaian ulang folder DCIM, Pictures, dan Download oleh MediaProvider setelah transfer file besar via USB.',
+    tone: 'sky',
+    commands: [
+      'am force-stop com.android.providers.media.module',
+      'am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/DCIM',
+      'am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download',
+    ],
+  },
+  {
+    id: 'fix-time-sync',
+    title: 'Sinkronkan Jam & Zona Waktu Otomatis Jaringan',
+    impact: 'Atasi error SSL browser & gagal login',
+    description:
+      'Mengaktifkan sinkronisasi waktu NTP otomatis dan memperbaiki gangguan notifikasi push akibat jam HP tidak akurat.',
+    tone: 'amber',
+    commands: [
+      'settings put global auto_time 1',
+      'settings put global auto_time_zone 1',
+      'am force-stop com.xiaomi.xmsf',
+    ],
+  },
+  {
+    id: 'restore-miui-safety-net',
+    title: 'Pulihkan Komponen Keamanan Inti MIUI (Anti-Bootloop)',
+    impact: 'Kembalikan MIUI Security & Services jika terhapus',
+    description:
+      'Memastikan paket krusial MIUI (Security Center, LBE Permission, Xiaomi Framework, Play Services) aktif agar sistem stabil.',
+    tone: 'emerald',
+    commands: [
+      'cmd package install-existing com.miui.securitycenter',
+      'pm enable com.miui.securitycenter',
+      'cmd package install-existing com.lbe.security.miui',
+      'pm enable com.lbe.security.miui',
+      'cmd package install-existing com.google.android.gms',
+      'pm enable com.google.android.gms',
+    ],
+  },
+];
+
+
 

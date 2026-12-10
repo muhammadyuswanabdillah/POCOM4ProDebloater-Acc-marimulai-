@@ -11,6 +11,11 @@ import { UpdateLogView } from './components/UpdateLogView';
 import { SecurityPanel } from './components/SecurityPanel';
 import { AppLockScreen } from './components/AppLockScreen';
 import { OfflineIndicator } from './components/PWAInstallButton';
+import { APP_SNAPSHOTS_STORAGE_KEY } from './components/AppDiffTracker';
+import {
+  UsbConnectionModalState,
+  UsbConnectionStepsModal,
+} from './components/UsbConnectionStepsModal';
 import {
   DeviceHealthMetrics,
   RamProcessItem,
@@ -213,6 +218,12 @@ function AppContent() {
     string,
     number
   > | null>(null);
+  const [wirelessAdbInfo, setWirelessAdbInfo] = useState<{
+    port: number;
+    wifiIp: string | null;
+    message: string;
+  } | null>(null);
+  const [pingOutput, setPingOutput] = useState<string | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [securityConfig, setSecurityConfig] = useState<SecurityLockConfig>(() =>
     loadSecurityLockConfig()
@@ -220,6 +231,13 @@ function AppContent() {
   const [isAppLocked, setIsAppLocked] = useState<boolean>(
     () => loadSecurityLockConfig().enabled
   );
+  const [usbModalState, setUsbModalState] = useState<UsbConnectionModalState>({
+    open: false,
+    phase: 'prompt',
+    activeStep: 'pick',
+    statusDetail: 'Siap menghubungkan POCO M4 Pro lewat WebUSB ADB.',
+    errorMessage: null,
+  });
 
   const reloadBackups = useCallback(async () => {
     try {
@@ -325,6 +343,55 @@ function AppContent() {
     isAppLocked,
   ]);
 
+  // Listen to WebUSB hardware plug-in / plug-out events for paired devices
+  useEffect(() => {
+    const navUsb = (
+      navigator as unknown as {
+        usb?: {
+          addEventListener?: (type: string, cb: () => void) => void;
+          removeEventListener?: (type: string, cb: () => void) => void;
+        };
+      }
+    ).usb;
+    if (!navUsb?.addEventListener || !navUsb?.removeEventListener) return;
+
+    const handleHardwareConnect = () => {
+      if (isAppLocked || isConnecting || isUsbConnected) return;
+      setUsbModalState({
+        open: true,
+        phase: 'prompt',
+        activeStep: 'pick',
+        statusDetail:
+          'Kabel USB perangkat Android terdeteksi. Ikuti langkah berikut untuk menghubungkan WebUSB ADB.',
+        errorMessage: null,
+      });
+    };
+
+    const handleHardwareDisconnect = () => {
+      if (adbRef.current) {
+        adbRef.current.disconnect().catch(() => undefined);
+        adbRef.current = null;
+      }
+      if (isUsbConnected) {
+        resetDeviceSessionStates();
+        setUsbModalState({
+          open: false,
+          phase: 'prompt',
+          activeStep: 'pick',
+          statusDetail: 'Kabel USB terlepas dari perangkat.',
+          errorMessage: null,
+        });
+      }
+    };
+
+    navUsb.addEventListener('connect', handleHardwareConnect);
+    navUsb.addEventListener('disconnect', handleHardwareDisconnect);
+    return () => {
+      navUsb.removeEventListener?.('connect', handleHardwareConnect);
+      navUsb.removeEventListener?.('disconnect', handleHardwareDisconnect);
+    };
+  }, [isAppLocked, isConnecting, isUsbConnected]);
+
   const allPackages = useMemo(
     () => [...POCO_PACKAGES, ...customPackages],
     [customPackages]
@@ -416,6 +483,8 @@ function AppContent() {
     setCurrentSdcardPath('/sdcard');
     setSdCardEntries(null);
     setQuickFolderSizes(null);
+    setWirelessAdbInfo(null);
+    setPingOutput(null);
     setScreenshotUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return null;
@@ -492,6 +561,13 @@ function AppContent() {
 
     setUsbError(null);
     setIsConnecting(true);
+    setUsbModalState({
+      open: true,
+      phase: 'connecting',
+      activeStep: 'pick',
+      statusDetail: 'Menunggu Anda memilih POCO M4 Pro di jendela browser...',
+      errorMessage: null,
+    });
     const nId = startProcess(
       'Menghubungkan POCO M4 Pro (WebUSB)',
       'Menunggu Anda memilih perangkat di jendela browser...'
@@ -502,6 +578,31 @@ function AppContent() {
       const info = await client.connect((statusMsg) => {
         appendLog('WebUSB ADB', statusMsg, 'info');
         progressProcess(nId, statusMsg, 40);
+        const lower = statusMsg.toLowerCase();
+        if (lower.includes('handshake') || lower.includes('persetujuan')) {
+          setUsbModalState({
+            open: true,
+            phase: 'connecting',
+            activeStep: 'auth',
+            statusDetail: statusMsg,
+            errorMessage: null,
+          });
+        } else if (lower.includes('informasi')) {
+          setUsbModalState({
+            open: true,
+            phase: 'connecting',
+            activeStep: 'scan',
+            statusDetail: statusMsg,
+            errorMessage: null,
+          });
+        } else {
+          setUsbModalState((prev) => ({
+            ...prev,
+            open: true,
+            phase: 'connecting',
+            statusDetail: statusMsg,
+          }));
+        }
       });
       adbRef.current = client;
       setDeviceInfo(info);
@@ -514,6 +615,13 @@ function AppContent() {
         setModel('4g');
       }
 
+      setUsbModalState({
+        open: true,
+        phase: 'connecting',
+        activeStep: 'scan',
+        statusDetail: 'Memindai daftar aplikasi, resolusi layar, dan sensor baterai HP...',
+        errorMessage: null,
+      });
       progressProcess(nId, 'Memindai daftar aplikasi & sensor HP...', 75);
       await scanInstalledPackages(client);
       await refreshDisplayDensity(client);
@@ -526,11 +634,15 @@ function AppContent() {
       } catch {
         // Ignore initial sdcard listing failure
       }
-      finishProcess(
-        nId,
-        'success',
-        `Terhubung ke ${info.modelName} (${info.deviceCodename} · Android ${info.androidVersion}).`
-      );
+      const successDetail = `Terhubung ke ${info.modelName} (${info.deviceCodename} · Android ${info.androidVersion}).`;
+      setUsbModalState({
+        open: true,
+        phase: 'connected',
+        activeStep: 'ready',
+        statusDetail: successDetail,
+        errorMessage: null,
+      });
+      finishProcess(nId, 'success', successDetail);
     } catch (err) {
       await client.disconnect();
       const message =
@@ -546,9 +658,24 @@ function AppContent() {
         const policyMsg =
           'Akses WebUSB diblokir oleh kebijakan jendela iframe/preview. Buka aplikasi di tab browser penuh (Chrome/Edge) untuk koneksi USB langsung, atau gunakan tombol Skrip Windows (.bat) / Mac-Linux (.sh).';
         setUsbError(policyMsg);
+        setUsbModalState({
+          open: true,
+          phase: 'error',
+          activeStep: 'pick',
+          statusDetail: 'Akses WebUSB dibatasi oleh jendela browser.',
+          errorMessage: policyMsg,
+        });
         finishProcess(nId, 'error', policyMsg);
       } else if (message.toLowerCase().includes('no device selected')) {
         setUsbError(null);
+        setUsbModalState({
+          open: true,
+          phase: 'error',
+          activeStep: 'pick',
+          statusDetail: 'Pemilihan perangkat dibatalkan.',
+          errorMessage:
+            'Tidak ada perangkat yang dipilih. Pastikan USB Debugging aktif, kabel terpasang dengan baik, lalu klik Coba Hubungkan Ulang.',
+        });
         finishProcess(
           nId,
           'error',
@@ -556,6 +683,13 @@ function AppContent() {
         );
       } else {
         setUsbError(message);
+        setUsbModalState((prev) => ({
+          open: true,
+          phase: 'error',
+          activeStep: prev.activeStep === 'ready' ? 'auth' : prev.activeStep,
+          statusDetail: 'Gagal menyelesaikan koneksi WebUSB ADB.',
+          errorMessage: message,
+        }));
         finishProcess(nId, 'error', message);
       }
     } finally {
@@ -2404,6 +2538,7 @@ function AppContent() {
       });
       try {
         localStorage.removeItem('poco_debloater_adb_rsa_v1');
+        localStorage.removeItem(APP_SNAPSHOTS_STORAGE_KEY);
       } catch {
         // Ignore
       }
@@ -2530,6 +2665,154 @@ function AppContent() {
     }
   };
 
+  const handleCaptureMirrorFrame = useCallback(async (silent = false) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+
+    const nId = silent
+      ? null
+      : startProcess(
+          'Tangkap Frame Mirror Layar',
+          'Mengambil pratinjau layar POCO M4 Pro...'
+        );
+    if (!silent) setIsExecuting(true);
+    try {
+      if (!silent) await waitBriefUiBeat(70);
+      const pngBytes = await client.captureScreenshot();
+      const blob = new Blob([pngBytes.slice().buffer], { type: 'image/png' });
+      const nextUrl = URL.createObjectURL(blob);
+      setScreenshotUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return nextUrl;
+      });
+      if (nId) {
+        finishProcess(
+          nId,
+          'success',
+          `Frame layar diperbarui (${formatBytes(pngBytes.length)}).`
+        );
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal menangkap frame layar.';
+      if (nId) {
+        appendLog('mirror screencap', msg, 'error');
+        finishProcess(nId, 'error', msg);
+      }
+    } finally {
+      if (!silent) setIsExecuting(false);
+    }
+  }, [finishProcess, startProcess]);
+
+  const handleSendTouchTap = async (x: number, y: number) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    try {
+      await client.sendTap(x, y);
+      appendLog(`input tap ${x} ${y}`, 'Ketukan sentuh dikirim ke layar HP.', 'ok');
+    } catch (err) {
+      appendLog(
+        `input tap ${x} ${y}`,
+        err instanceof Error ? err.message : 'Gagal mengirim sentuhan.',
+        'error'
+      );
+    }
+  };
+
+  const handleSendTouchSwipe = async (
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number
+  ) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    try {
+      await client.sendSwipe(x1, y1, x2, y2, 240);
+      appendLog(
+        `input swipe ${x1} ${y1} ${x2} ${y2}`,
+        'Gerakan geser dikirim ke layar HP.',
+        'ok'
+      );
+    } catch (err) {
+      appendLog(
+        `input swipe ${x1} ${y1} ${x2} ${y2}`,
+        err instanceof Error ? err.message : 'Gagal mengirim swipe.',
+        'error'
+      );
+    }
+  };
+
+  const handleEnableWirelessAdb = async (port: number) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: `Aktifkan Wireless ADB pada Port ${port}?`,
+      message:
+        'Daemon ADB di POCO M4 Pro akan dialihkan ke mode TCP/IP agar Anda dapat mencabut kabel USB dan terhubung lewat Wi-Fi dari komputer.',
+      details: `adb tcpip ${port}`,
+      confirmLabel: 'Aktifkan Wireless ADB',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Aktifkan Wireless ADB (Wi-Fi)',
+      `Membaca IP Wi-Fi & mengaktifkan adb tcpip ${port}...`
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      progressProcess(nId, `Mengirim paket tcpip:${port} ke perangkat...`, 60);
+      const res = await client.enableTcpipMode(port);
+      setWirelessAdbInfo(res);
+      const summary = `${res.message}${res.wifiIp ? ` (IP: ${res.wifiIp}:${res.port})` : ''}`;
+      appendLog(`adb tcpip ${res.port}`, summary, 'ok');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mengaktifkan Wireless ADB.';
+      appendLog(`adb tcpip ${port}`, msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleRunPingTest = async (host: string) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: `Tes Latensi Ping ke "${host}"?`,
+      message:
+        'Ponsel POCO M4 Pro akan mengirim 3 paket ping ICMP melalui koneksi Wi-Fi/seluler aktif untuk mengecek kestabilan DNS & jaringan.',
+      details: `ping -c 3 -W 2 ${host}`,
+      confirmLabel: 'Jalankan Tes Ping',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      `Tes Ping Jaringan (${host})`,
+      `Mengirim ping dari HP ke ${host}...`
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      progressProcess(nId, `Menunggu balasan ICMP dari ${host}...`, 60);
+      const out = await client.testDeviceNetworkPing(host);
+      setPingOutput(out || '(Tidak ada output ping)');
+      appendLog(`ping -c 3 ${host}`, out || 'Selesai', 'info');
+      finishProcess(nId, 'success', `Tes ping ke ${host} selesai.`);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal menjalankan tes ping.';
+      setPingOutput(`ERROR: ${msg}`);
+      appendLog(`ping ${host}`, msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
   const handleToggleAdStep = (stepId: string) => {
     setCompletedAdSteps((prev) =>
       prev.includes(stepId)
@@ -2558,6 +2841,24 @@ function AppContent() {
           }}
         />
       )}
+
+      <UsbConnectionStepsModal
+        state={usbModalState}
+        deviceInfo={deviceInfo}
+        installedCount={installedPackages ? installedPackages.size : null}
+        onClose={() =>
+          setUsbModalState((prev) => ({
+            ...prev,
+            open: false,
+          }))
+        }
+        onStartConnect={() => {
+          if (!isConnecting && !isUsbConnected) {
+            handleToggleUsb();
+          }
+        }}
+        onNavigateTab={setActiveTab}
+      />
 
       <Header
         activeTab={activeTab}
@@ -2679,6 +2980,8 @@ function AppContent() {
                     selectedIds={selectedIds}
                     screenshotUrl={screenshotUrl}
                     junkItems={junkItems}
+                    wirelessAdbInfo={wirelessAdbInfo}
+                    pingOutput={pingOutput}
                     onConnectUsb={handleToggleUsb}
                     onRefreshDensity={() => {
                       if (adbRef.current && adbRef.current.isConnected()) {
@@ -2700,6 +3003,11 @@ function AppContent() {
                     onToggleAppOp={handleToggleAppOp}
                     onAddToQueue={handleAddCustomPackage}
                     onCaptureScreenshot={handleCaptureScreenshot}
+                    onCaptureMirrorFrame={handleCaptureMirrorFrame}
+                    onSendTouchTap={handleSendTouchTap}
+                    onSendTouchSwipe={handleSendTouchSwipe}
+                    onEnableWirelessAdb={handleEnableWirelessAdb}
+                    onRunPingTest={handleRunPingTest}
                     onReboot={handleReboot}
                     onScanJunk={handleScanJunk}
                     onCleanJunkPaths={handleCleanJunkPaths}

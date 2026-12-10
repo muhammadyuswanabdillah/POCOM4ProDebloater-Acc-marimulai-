@@ -23,6 +23,7 @@ import {
 import { ActionMode, buildAdbCommand } from '../utils/scriptGenerator';
 import { PocoDeviceVisual } from './PocoDeviceVisual';
 import { LiveAppInspector } from './LiveAppInspector';
+import { AppDiffTracker } from './AppDiffTracker';
 import { useProcessNotification } from './ProcessNotificationContext';
 
 interface PackageManagerProps {
@@ -86,7 +87,7 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
   mode,
 }) => {
   const { confirmAction, notifyQuickProcess } = useProcessNotification();
-  const [viewMode, setViewMode] = useState<'curated' | 'live'>('curated');
+  const [viewMode, setViewMode] = useState<'curated' | 'live' | 'diff'>('curated');
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<FilterCategory>('all');
   const [onlyInstalled, setOnlyInstalled] = useState(false);
@@ -350,10 +351,10 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
         </div>
       </section>
 
-      {/* Search, Category Filter & Package Table / Live App Inspector */}
+      {/* Search, Category Filter & Package Table / Live App Inspector / App Diff Tracker */}
       <section className="bg-[#12161F] border border-slate-800/90 rounded-xl overflow-hidden">
-        <div className="px-4 sm:px-5 pt-4 pb-3 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-[#0E121A]">
-          <div className="inline-flex p-1 bg-[#090B10] border border-slate-800 rounded-lg self-start">
+        <div className="px-4 sm:px-5 pt-4 pb-3 border-b border-slate-800 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 bg-[#0E121A]">
+          <div className="flex flex-wrap p-1 bg-[#090B10] border border-slate-800 rounded-lg self-start gap-1">
             <button
               type="button"
               onClick={() => setViewMode('curated')}
@@ -376,11 +377,24 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
             >
               Semua Aplikasi HP ({installedPackages ? installedPackages.size : 'Live'})
             </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('diff')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                viewMode === 'diff'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              Lacak Perubahan
+            </button>
           </div>
           <span className="text-xs text-slate-400">
             {viewMode === 'curated'
               ? 'Daftar aman teruji khusus MIUI & HyperOS POCO M4 Pro'
-              : 'Pindai seluruh paket HP untuk Force Stop, Cache, & Batasi Background'}
+              : viewMode === 'live'
+              ? 'Pindai seluruh paket HP untuk Force Stop, Cache, & Batasi Background'
+              : 'Bandingkan snapshot aplikasi sebelum & sesudah update sistem'}
           </span>
         </div>
 
@@ -412,6 +426,22 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
                 presets: [],
               })
             }
+            onRunCommands={onRunCommands}
+          />
+        ) : viewMode === 'diff' ? (
+          <AppDiffTracker
+            isUsbConnected={isUsbConnected}
+            isExecuting={isExecuting}
+            installedPackages={installedPackages}
+            userPackages={userPackages}
+            selectedIds={selectedIds}
+            curatedPackages={packages}
+            onConnectUsb={onConnectUsb}
+            onRescan={onRescanInstalled}
+            onAddToQueue={(pkgId) => {
+              setActivePreset(null);
+              onAddCustomPackage(pkgId);
+            }}
             onRunCommands={onRunCommands}
           />
         ) : (
