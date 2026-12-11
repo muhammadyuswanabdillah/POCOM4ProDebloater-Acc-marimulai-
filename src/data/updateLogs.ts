@@ -27,6 +27,60 @@ export const UPDATE_CATEGORIES: Array<'Semua' | UpdateCategory> = [
 ];
 
 export const UPDATE_LOGS: UpdateLogItem[] = [
+  // === v2.5 ===
+  {
+    id: 'v2.5-network-signal-guard',
+    version: 'v2.5',
+    batchTitle: 'Sinyal & Kuota, Backup Kontak .VCF, Audio/BT, Navigasi & Bundel Skrip',
+    category: 'Kontrol & Utilitas',
+    title: 'Inspektor Sinyal Seluler, Pita Wi-Fi & Kuota Data Per-Aplikasi',
+    description:
+      'Memantau kekuatan sinyal operator seluler (dBm & bar), pita Wi-Fi (2.4 GHz vs 5 GHz), kecepatan link Mbps, serta daftar aplikasi dengan trafik data tertinggi beserta tombol segarkan Wi-Fi 1-klik.',
+    highlights: [
+      'Membaca operator, tipe jaringan 4G/5G, SSID, RSSI, dan IP lokal perangkat secara langsung',
+      'Menampilkan rincian unduh/unggah aplikasi terpasang untuk melacak pemakaian data berlebih',
+    ],
+  },
+  {
+    id: 'v2.5-contacts-vcf-backup',
+    version: 'v2.5',
+    batchTitle: 'Sinyal & Kuota, Backup Kontak .VCF, Audio/BT, Navigasi & Bundel Skrip',
+    category: 'Backup & File',
+    title: 'Ekspor Cadangan Kontak Telepon ke File .VCF (100% Offline)',
+    description:
+      'Menarik daftar nama, nomor telepon, dan email kontak dari perangkat via ADB menjadi satu file vCard standar (.vcf) siap impor ulang sebelum pindah Custom ROM atau reset pabrik.',
+    highlights: [
+      'Pratinjau daftar kontak lengkap langsung di tab Cadangan & File -> Kontak (.VCF)',
+      'Format vCard 3.0 UTF-8 kompatibel dengan seluruh HP Android, MIUI & HyperOS',
+    ],
+  },
+  {
+    id: 'v2.5-audio-bt-tuner',
+    version: 'v2.5',
+    batchTitle: 'Sinyal & Kuota, Backup Kontak .VCF, Audio/BT, Navigasi & Bundel Skrip',
+    category: 'Optimasi & Layar',
+    title: 'Penyetel Audio, Volume Stream, Codec Bluetooth & Suara Sistem',
+    description:
+      'Mengatur level volume Media, Nada Dering, Alarm, Notifikasi, dan Panggilan langsung dari PC, memeriksa perangkat & codec Bluetooth (SBC/AAC/aptX/LDAC), serta sakelar suara sentuh/kunci layar.',
+    highlights: [
+      'Slider volume presisi per-stream tanpa perlu menyentuh tombol fisik HP',
+      'Sakelar cepat suara sentuh menu, suara kunci layar, getar ketik, suara charger & dial tone',
+    ],
+  },
+  {
+    id: 'v2.5-nav-lock-shizuku-bundle',
+    version: 'v2.5',
+    batchTitle: 'Sinyal & Kuota, Backup Kontak .VCF, Audio/BT, Navigasi & Bundel Skrip',
+    category: 'Kontrol & Utilitas',
+    title: 'Kontrol Gestur & Layar Kunci, Asisten Shizuku & Skrip All-in-One',
+    description:
+      'Beralih mode navigasi Gestur vs 3-Tombol, pasang teks pesan pemilik di Layar Kunci, jalankan layanan Shizuku via WebUSB, serta unduh bundel skrip pemeliharaan All-in-One (.BAT / .SH).',
+    highlights: [
+      'Tombol cek status & aktivasi instan Shizuku (start.sh) tanpa repot mengetik perintah manual',
+      'Bundel skrip All-in-One menggabungkan debloat, 90Hz, animasi 0.5x, Private DNS, Mode Gelap & TRIM',
+    ],
+  },
+
   // === v2.4 ===
   {
     id: 'v2.4-custom-rom-assistant',

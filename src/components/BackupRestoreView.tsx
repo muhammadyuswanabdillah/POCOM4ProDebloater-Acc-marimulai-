@@ -12,7 +12,10 @@ import {
   FileJson,
   Check,
   FolderSync,
+  Contact,
+  Usb,
 } from 'lucide-react';
+import { ContactBackupResult } from '../utils/webAdb';
 import {
   FileTransferPanel,
   DeviceFileEntry,
@@ -37,7 +40,7 @@ import {
   generateWindowsRestoreApkScript,
 } from '../utils/scriptGenerator';
 
-type VaultSubTab = 'apk' | 'data' | 'files' | 'profile';
+type VaultSubTab = 'apk' | 'data' | 'files' | 'contacts' | 'profile';
 
 interface BackupRestoreViewProps {
   model: DeviceModel;
@@ -78,6 +81,8 @@ interface BackupRestoreViewProps {
   ) => void;
   onUploadFilesToPhone: (targetDir: string, files: FileList) => void;
   onRestoreFilesTarToPhone: (file: File) => void;
+  contactBackup: ContactBackupResult | null;
+  onScanContactsVcf: () => Promise<void> | void;
 }
 
 export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
@@ -114,6 +119,8 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
   onBackupSdcardItemsAsTar,
   onUploadFilesToPhone,
   onRestoreFilesTarToPhone,
+  contactBackup,
+  onScanContactsVcf,
 }) => {
   const { notifyQuickProcess, confirmAction } = useProcessNotification();
   const [subTab, setSubTab] = useState<VaultSubTab>('apk');
@@ -352,6 +359,22 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
             >
               <FolderSync className="w-3.5 h-3.5 shrink-0" />
               <span>Transfer File HP</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSubTab('contacts');
+                setImportError(null);
+                setImportSuccess(null);
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                subTab === 'contacts'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              <Contact className="w-3.5 h-3.5 shrink-0" />
+              <span>Kontak (.VCF)</span>
             </button>
             <button
               type="button"
@@ -784,6 +807,137 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
                   className="hidden"
                 />
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* === SUB-TAB 5: CONTACTS VCF BACKUP === */}
+        {subTab === 'contacts' && (
+          <div className="pt-5 space-y-4">
+            <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-3 border-b border-slate-800/80">
+                <div>
+                  <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
+                    <span className="font-medium text-slate-300">
+                      Cadangan Offline Sebelum Reset / Ganti ROM
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-emerald-400 font-medium">
+                      100% lokal di browser tanpa cloud
+                    </span>
+                  </div>
+                  <h2 className="text-base font-semibold text-slate-100 flex items-center gap-2 mt-1">
+                    <Contact className="w-4 h-4 text-amber-400" />
+                    <span>Ekspor Daftar Kontak Telepon ke File .VCF (vCard)</span>
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
+                    Tarik seluruh nomor telepon &amp; email kontak langsung dari POCO M4 Pro melalui ADB menjadi satu berkas standar <code className="font-mono text-amber-300">.vcf</code> yang dapat diimpor ulang ke Android, MIUI, maupun Custom ROM mana saja.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {!isUsbConnected ? (
+                    <button
+                      type="button"
+                      onClick={onConnectUsb}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Usb className="w-3.5 h-3.5" />
+                      <span>Hubungkan USB</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isExecuting}
+                      onClick={() => onScanContactsVcf()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                    >
+                      <Contact className="w-3.5 h-3.5" />
+                      <span>Baca Kontak dari HP</span>
+                    </button>
+                  )}
+
+                  {contactBackup && contactBackup.vcfContent && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const filename = `poco-m4-pro-kontak-${new Date()
+                          .toISOString()
+                          .slice(0, 10)}.vcf`;
+                        const confirmed = await confirmAction({
+                          title: 'Unduh Cadangan Kontak (.VCF)?',
+                          message: `${contactBackup.contacts.length} kontak akan disimpan sebagai berkas vCard standar (${filename}).`,
+                          confirmLabel: 'Unduh File .VCF',
+                        });
+                        if (!confirmed) return;
+                        downloadTextFile(filename, contactBackup.vcfContent);
+                        notifyQuickProcess(
+                          'Ekspor Kontak .VCF',
+                          'Menyusun format vCard 3.0...',
+                          `Menyimpan ${filename}...`,
+                          `${contactBackup.contacts.length} kontak selesai diunduh.`
+                        );
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-slate-100 text-slate-950 hover:bg-white transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Unduh .VCF ({contactBackup.contacts.length})</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {!contactBackup ? (
+                <div className="py-6 text-center text-xs text-slate-400 space-y-1">
+                  <p className="font-medium text-slate-200">
+                    Belum ada data kontak yang dibaca dari perangkat.
+                  </p>
+                  <p>
+                    Klik tombol <span className="text-amber-300 font-semibold">Baca Kontak dari HP</span> saat USB terhubung untuk menyiapkan cadangan .VCF.
+                  </p>
+                </div>
+              ) : contactBackup.permissionBlocked ? (
+                <div className="p-3.5 rounded-lg border border-amber-500/40 bg-amber-500/[0.06] text-xs text-amber-200 leading-relaxed">
+                  {contactBackup.message}
+                </div>
+              ) : contactBackup.contacts.length === 0 ? (
+                <div className="py-5 text-center text-xs text-slate-400">
+                  {contactBackup.message}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 tabular-nums">
+                    <span>
+                      Terbaca{' '}
+                      <strong className="text-slate-100">
+                        {contactBackup.contacts.length}
+                      </strong>{' '}
+                      kontak dari POCO M4 Pro
+                    </span>
+                    <span>Format Standar vCard 3.0 (.VCF)</span>
+                  </div>
+                  <div className="border border-slate-800 rounded-lg divide-y divide-slate-800/80 max-h-72 overflow-y-auto bg-[#0B0E15]">
+                    {contactBackup.contacts.slice(0, 80).map((c) => (
+                      <div
+                        key={c.id}
+                        className="px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 text-xs"
+                      >
+                        <span className="font-semibold text-slate-100 truncate">
+                          {c.name}
+                        </span>
+                        <span className="font-mono text-slate-400 tabular-nums truncate">
+                          {c.phones.join(' · ') || c.emails.join(' · ') || '-'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  {contactBackup.contacts.length > 80 && (
+                    <p className="text-[11px] text-slate-400 tabular-nums">
+                      Menampilkan 80 dari {contactBackup.contacts.length} kontak di pratinjau. Seluruh kontak tetap disertakan saat unduh .VCF.
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}

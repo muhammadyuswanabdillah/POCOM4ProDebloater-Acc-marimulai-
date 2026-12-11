@@ -1,5 +1,9 @@
 import { DeviceModel } from '../data/pocoPackages';
-import { isValidPackageId, sanitizePackageIdList } from './security';
+import {
+  isValidDnsHostname,
+  isValidPackageId,
+  sanitizePackageIdList,
+} from './security';
 
 export type ActionMode = 'uninstall' | 'disable' | 'restore';
 
@@ -834,6 +838,101 @@ export function generateCustomRomFlashScript(
     }
   }
 
+  if (isBat) lines.push('pause');
+  return lines.join(isBat ? '\r\n' : '\n');
+}
+
+export interface AllInOneScriptOptions {
+  model: DeviceModel;
+  debloatPackages: string[];
+  debloatMode: 'uninstall' | 'disable';
+  includeDebloat: boolean;
+  includeDisplayAndAnim: boolean;
+  includePrivateDns: boolean;
+  dnsHostname: string;
+  includeDarkModeAndDoze: boolean;
+  includeTrimCacheAndUfs: boolean;
+}
+
+export function generateAllInOneMaintenanceScript(
+  options: AllInOneScriptOptions,
+  platform: 'bat' | 'sh'
+): string {
+  const isBat = platform === 'bat';
+  const safePackages = sanitizePackageIdList(options.debloatPackages);
+  const safeDns = isValidDnsHostname(options.dnsHostname)
+    ? options.dnsHostname.trim()
+    : 'dns.adguard-dns.com';
+
+  const lines: string[] = isBat
+    ? [
+        '@echo off',
+        'chcp 65001 >nul',
+        `title POCO M4 Pro (${options.model.toUpperCase()}) - Paket Pemeliharaan All-in-One`,
+        'echo ============================================================',
+        `echo   POCO M4 Pro (${options.model.toUpperCase()}) - All-in-One Setup Bundle`,
+        'echo ============================================================',
+        'where adb >nul 2>nul',
+        'if %errorlevel% neq 0 (',
+        '  echo [ERROR] adb.exe tidak ditemukan.',
+        '  pause',
+        '  exit /b 1',
+        ')',
+        'adb devices',
+        'pause',
+      ]
+    : [
+        '#!/usr/bin/env bash',
+        `# POCO M4 Pro (${options.model.toUpperCase()}) - Paket Pemeliharaan All-in-One`,
+        'set -u',
+        'command -v adb >/dev/null 2>&1 || { echo "[ERROR] adb tidak ditemukan."; exit 1; }',
+        'adb devices',
+        'read -rp "Tekan Enter jika perangkat sudah terhubung..."',
+      ];
+
+  const log = (msg: string) => (isBat ? `echo ${msg}` : `echo "${msg}"`);
+
+  if (options.includeDebloat && safePackages.length > 0) {
+    lines.push(
+      log(
+        `[Debloat] Memproses ${safePackages.length} paket (${options.debloatMode})...`
+      )
+    );
+    safePackages.forEach((pkg) => {
+      lines.push(`adb shell ${buildShellCommand(pkg, options.debloatMode)}`);
+    });
+  }
+
+  if (options.includeDisplayAndAnim) {
+    lines.push(log('[Layar & Animasi] Mengunci 90Hz, skala animasi 0.5x & matikan Memory Extension...'));
+    lines.push('adb shell settings put system user_refresh_rate 90');
+    lines.push('adb shell settings put system min_refresh_rate 90');
+    lines.push('adb shell settings put system peak_refresh_rate 90');
+    lines.push('adb shell settings put global window_animation_scale 0.5');
+    lines.push('adb shell settings put global transition_animation_scale 0.5');
+    lines.push('adb shell settings put global animator_duration_scale 0.5');
+    lines.push('adb shell settings put persist.sys.miui_extm_dm_opt_enable false');
+  }
+
+  if (options.includePrivateDns) {
+    lines.push(log(`[Privasi & Iklan] Memasang Private DNS: ${safeDns}...`));
+    lines.push('adb shell settings put global private_dns_mode hostname');
+    lines.push(`adb shell settings put global private_dns_specifier ${safeDns}`);
+  }
+
+  if (options.includeDarkModeAndDoze) {
+    lines.push(log('[Baterai & AMOLED] Mengaktifkan Mode Gelap AMOLED & langkah Deep Doze...'));
+    lines.push('adb shell cmd uimode night yes');
+    lines.push('adb shell dumpsys deviceidle step');
+  }
+
+  if (options.includeTrimCacheAndUfs) {
+    lines.push(log('[Penyimpanan] Membersihkan cache global & merapikan UFS TRIM...'));
+    lines.push('adb shell pm trim-caches 999999999999999');
+    lines.push('adb shell sm fstrim');
+  }
+
+  lines.push(log('Selesai! Seluruh paket pemeliharaan telah diterapkan.'));
   if (isBat) lines.push('pause');
   return lines.join(isBat ? '\r\n' : '\n');
 }

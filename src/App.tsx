@@ -58,7 +58,9 @@ import {
 import {
   AdbDeviceInfo,
   AppOpEntry,
+  AudioBluetoothState,
   BatteryDiagnosticsData,
+  ContactBackupResult,
   CustomRomReadinessInfo,
   DefaultRoleInfo,
   DeviceUserProfile,
@@ -69,8 +71,11 @@ import {
   LargeSdcardFile,
   LogcatEntry,
   MonetThemeState,
+  NavAndLockScreenState,
+  NetworkSignalUsageInfo,
   PackageInstallSourceInfo,
   QuickDisplayDemoState,
+  ShizukuStatusInfo,
   SpecialAccessEntry,
   ThermalFpsSnapshot,
   WebAdbClient,
@@ -270,6 +275,16 @@ function AppContent() {
   const [romReadiness, setRomReadiness] =
     useState<CustomRomReadinessInfo | null>(null);
   const [monetState, setMonetState] = useState<MonetThemeState | null>(null);
+  const [networkSignalInfo, setNetworkSignalInfo] =
+    useState<NetworkSignalUsageInfo | null>(null);
+  const [contactBackup, setContactBackup] =
+    useState<ContactBackupResult | null>(null);
+  const [audioBluetoothState, setAudioBluetoothState] =
+    useState<AudioBluetoothState | null>(null);
+  const [navLockState, setNavLockState] =
+    useState<NavAndLockScreenState | null>(null);
+  const [shizukuStatus, setShizukuStatus] =
+    useState<ShizukuStatusInfo | null>(null);
   const [recordedVideoUrl, setRecordedVideoUrl] = useState<string | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [securityConfig, setSecurityConfig] = useState<SecurityLockConfig>(() =>
@@ -547,6 +562,11 @@ function AppContent() {
     setFocusReadabilityState(null);
     setRomReadiness(null);
     setMonetState(null);
+    setNetworkSignalInfo(null);
+    setContactBackup(null);
+    setAudioBluetoothState(null);
+    setNavLockState(null);
+    setShizukuStatus(null);
     setScreenshotUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return null;
@@ -4016,6 +4036,312 @@ function AppContent() {
     }
   };
 
+  const handleScanNetworkSignal = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const nId = startProcess(
+      'Pindai Sinyal & Kuota Aplikasi',
+      'Membaca kekuatan sinyal seluler, pita Wi-Fi & statistik trafik...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(70);
+      progressProcess(nId, 'Mengumpulkan statistik sinyal & penggunaan data...', 55);
+      const info = await client.getNetworkSignalAndUsage();
+      setNetworkSignalInfo(info);
+      const summary = `${info.operatorName} (${info.networkType}) · Wi-Fi: ${info.wifiSsid} (${info.wifiBandLabel})`;
+      appendLog('dumpsys telephony, wifi & netstats', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal memindai sinyal & kuota jaringan.';
+      appendLog('network signal scan', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleResetWifi = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Segarkan Koneksi Wi-Fi HP?',
+      message:
+        'Wi-Fi akan dimatikan sebentar lalu dinyalakan ulang via ADB untuk mengatasi koneksi macet tanpa menghapus sandi Wi-Fi.',
+      details: 'svc wifi disable && sleep 1 && svc wifi enable',
+      confirmLabel: 'Segarkan Wi-Fi',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess('Segarkan Antarmuka Wi-Fi', 'Memuat ulang layanan Wi-Fi...');
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      const out = await client.resetWifiConnection();
+      appendLog('svc wifi disable && svc wifi enable', out, 'ok');
+      finishProcess(nId, 'success', out);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menyegarkan Wi-Fi.';
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleScanContactsVcf = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const nId = startProcess(
+      'Baca Kontak untuk Cadangan .VCF',
+      'Mengambil daftar nomor & email dari ContactsProvider...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(70);
+      progressProcess(nId, 'Menyusun format vCard 3.0 offline...', 60);
+      const result = await client.exportContactsToVcf();
+      setContactBackup(result);
+      appendLog('content query contacts -> .vcf', result.message, result.permissionBlocked ? 'error' : 'ok');
+      finishProcess(nId, result.permissionBlocked ? 'error' : 'success', result.message);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal membaca kontak perangkat.';
+      appendLog('export contacts vcf', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleRefreshAudioBluetooth = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const nId = startProcess(
+      'Baca Status Audio & Bluetooth',
+      'Membaca level stream volume, codec A2DP & suara sentuh...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(60);
+      const st = await client.getAudioAndBluetoothState();
+      setAudioBluetoothState(st);
+      const summary = `Bluetooth: ${st.bluetoothEnabled ? 'Aktif' : 'Mati'} · Codec: ${st.activeCodec || 'Standar'} · ${st.streams.length} stream terbaca.`;
+      appendLog('dumpsys audio & bluetooth_manager', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal membaca status audio.';
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleSetStreamVolume = async (streamId: number, level: number) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const nId = startProcess(
+      'Atur Level Volume',
+      `Mengubah volume stream #${streamId} ke ${level}...`
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(50);
+      const out = await client.setAudioStreamVolume(streamId, level);
+      const updated = await client.getAudioAndBluetoothState();
+      setAudioBluetoothState(updated);
+      appendLog(`volume --stream ${streamId} --set ${level}`, out, 'ok');
+      finishProcess(nId, 'success', out);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal mengatur level volume.';
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleToggleSoundFeedback = async (
+    key:
+      | 'sound_effects_enabled'
+      | 'lockscreen_sounds_enabled'
+      | 'haptic_feedback_enabled'
+      | 'charging_sounds_enabled'
+      | 'dtmf_tone',
+    enabled: boolean
+  ) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const nId = startProcess(
+      'Ubah Suara Sistem',
+      `Mengatur ${key} menjadi ${enabled ? 'Aktif' : 'Nonaktif'}...`
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(50);
+      const out = await client.setSoundFeedbackSetting(key, enabled);
+      const updated = await client.getAudioAndBluetoothState();
+      setAudioBluetoothState(updated);
+      appendLog(`settings put ${key} ${enabled ? 1 : 0}`, out, 'ok');
+      finishProcess(nId, 'success', out);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal mengubah pengaturan suara.';
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleRefreshNavLockState = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const nId = startProcess(
+      'Cek Navigasi & Layar Kunci',
+      'Membaca mode gestur, pesan pemilik & double tap...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(60);
+      const st = await client.getNavAndLockScreenState();
+      setNavLockState(st);
+      const summary = `Navigasi: ${st.navMode} · Double Tap: ${st.doubleTapToWake ? 'Aktif' : 'Mati'}`;
+      appendLog('read nav & lock screen state', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal membaca status layar.';
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleSetNavigationMode = async (mode: 'gesture' | 'buttons') => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title:
+        mode === 'gesture'
+          ? 'Aktifkan Navigasi Gestur Layar Penuh?'
+          : 'Aktifkan Navigasi 3-Tombol Klasik?',
+      message:
+        'Mode bilah navigasi sistem di POCO M4 Pro akan langsung beralih.',
+      confirmLabel: 'Ubah Navigasi',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Ubah Mode Navigasi',
+      `Mengatur navigasi ke mode ${mode}...`
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      const out = await client.setNavigationMode(mode);
+      const updated = await client.getNavAndLockScreenState();
+      setNavLockState(updated);
+      appendLog(`setNavigationMode ${mode}`, out, 'ok');
+      finishProcess(nId, 'success', out);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal mengubah navigasi.';
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleSetLockOwnerInfo = async (text: string) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: text.trim()
+        ? 'Pasang Teks Info Pemilik di Layar Kunci?'
+        : 'Hapus Teks Info Pemilik dari Layar Kunci?',
+      message: text.trim()
+        ? `Teks "${text.trim().slice(0, 80)}" akan ditampilkan pada Layar Kunci POCO M4 Pro.`
+        : 'Pesan pemilik pada Layar Kunci akan dikosongkan.',
+      confirmLabel: 'Simpan Perubahan',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Atur Info Pemilik Layar Kunci',
+      'Menulis pengaturan lock_screen_owner_info...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      const out = await client.setLockScreenOwnerInfo(text);
+      const updated = await client.getNavAndLockScreenState();
+      setNavLockState(updated);
+      appendLog('settings put secure lock_screen_owner_info', out, 'ok');
+      finishProcess(nId, 'success', out);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal menyimpan teks Layar Kunci.';
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleScanShizukuStatus = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const nId = startProcess(
+      'Periksa Status Shizuku',
+      'Memeriksa instalasi & proses shizuku_server...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(60);
+      const st = await client.getShizukuStatus();
+      setShizukuStatus(st);
+      const summary = st.installed
+        ? `Shizuku ${st.versionName || ''} · Status: ${st.running ? 'Berjalan' : 'Belum Aktif'}`
+        : 'Aplikasi Shizuku belum terpasang di perangkat.';
+      appendLog('check shizuku status', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal memeriksa status Shizuku.';
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleStartShizuku = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Aktifkan Layanan Shizuku via WebUSB?',
+      message:
+        'Skrip aktivasi resmi Shizuku (/sdcard/Android/data/moe.shizuku.privileged.api/start.sh) akan dijalankan melalui shell ADB.',
+      confirmLabel: 'Aktifkan Shizuku',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Aktifkan Layanan Shizuku',
+      'Menjalankan start.sh Shizuku via ADB...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      const out = await client.startShizukuService();
+      const updated = await client.getShizukuStatus();
+      setShizukuStatus(updated);
+      appendLog('start shizuku server', out, 'ok');
+      finishProcess(nId, 'success', out);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mengaktifkan layanan Shizuku.';
+      appendLog('start shizuku', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
   const handleToggleAdStep = (stepId: string) => {
     setCompletedAdSteps((prev) =>
       prev.includes(stepId)
@@ -4154,6 +4480,8 @@ function AppContent() {
                     onBackupSdcardItemsAsTar={handleBackupSdcardItemsAsTar}
                     onUploadFilesToPhone={handleUploadFilesToPhone}
                     onRestoreFilesTarToPhone={handleRestoreFilesTarToPhone}
+                    contactBackup={contactBackup}
+                    onScanContactsVcf={handleScanContactsVcf}
                   />
                 )}
 
@@ -4171,6 +4499,7 @@ function AppContent() {
 
                 {activeTab === 'performance' && (
                   <PerformanceTweaks
+                    model={model}
                     isUsbConnected={isUsbConnected}
                     isExecuting={isExecuting}
                     userPackages={userPackages}
@@ -4264,6 +4593,20 @@ function AppContent() {
                     onResetMonetTheme={handleResetMonetTheme}
                     onPushWallpaper={handlePushWallpaper}
                     onPushMtzTheme={handlePushMtzTheme}
+                    networkSignalInfo={networkSignalInfo}
+                    audioBluetoothState={audioBluetoothState}
+                    navLockState={navLockState}
+                    shizukuStatus={shizukuStatus}
+                    onScanNetworkSignal={handleScanNetworkSignal}
+                    onResetWifi={handleResetWifi}
+                    onRefreshAudioBluetooth={handleRefreshAudioBluetooth}
+                    onSetStreamVolume={handleSetStreamVolume}
+                    onToggleSoundFeedback={handleToggleSoundFeedback}
+                    onRefreshNavLockState={handleRefreshNavLockState}
+                    onSetNavigationMode={handleSetNavigationMode}
+                    onSetLockOwnerInfo={handleSetLockOwnerInfo}
+                    onScanShizukuStatus={handleScanShizukuStatus}
+                    onStartShizuku={handleStartShizuku}
                   />
                 )}
 

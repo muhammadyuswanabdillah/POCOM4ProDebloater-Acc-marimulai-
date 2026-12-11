@@ -25,9 +25,11 @@ import {
   Languages,
   Sun,
   Palette,
+  Radio,
 } from 'lucide-react';
 import {
   COMMON_BACKGROUND_TARGETS,
+  DeviceModel,
   DPI_PRESETS,
   ONE_CLICK_SCENARIOS,
   PERFORMANCE_TWEAKS,
@@ -42,6 +44,7 @@ import {
 } from '../utils/scriptGenerator';
 import {
   AppOpEntry,
+  AudioBluetoothState,
   BatteryDiagnosticsData,
   CustomRomReadinessInfo,
   DefaultRoleInfo,
@@ -53,8 +56,11 @@ import {
   LargeSdcardFile,
   LogcatEntry,
   MonetThemeState,
+  NavAndLockScreenState,
+  NetworkSignalUsageInfo,
   PackageInstallSourceInfo,
   QuickDisplayDemoState,
+  ShizukuStatusInfo,
   SpecialAccessEntry,
   ThermalFpsSnapshot,
 } from '../utils/webAdb';
@@ -72,6 +78,7 @@ import { RemoteControlAndTerminalPanel } from './RemoteControlAndTerminalPanel';
 import { LogcatViewerPanel } from './LogcatViewerPanel';
 import { SystemFixerAndHiddenPanel } from './SystemFixerAndHiddenPanel';
 import { CustomRomAndThemePanel } from './CustomRomAndThemePanel';
+import { UtilitiesAndConnectivityPanel } from './UtilitiesAndConnectivityPanel';
 import { useProcessNotification } from './ProcessNotificationContext';
 
 type OptimSubTab =
@@ -83,9 +90,11 @@ type OptimSubTab =
   | 'cleaner'
   | 'remote'
   | 'diagnostics'
-  | 'rom_theme';
+  | 'rom_theme'
+  | 'utilities';
 
 interface PerformanceTweaksProps {
+  model: DeviceModel;
   isUsbConnected: boolean;
   isExecuting: boolean;
   userPackages: Set<string> | null;
@@ -196,9 +205,32 @@ interface PerformanceTweaksProps {
   onResetMonetTheme: () => Promise<void> | void;
   onPushWallpaper: (pngBytes: Uint8Array, fileName: string) => Promise<void> | void;
   onPushMtzTheme: (mtzBytes: Uint8Array, fileName: string) => Promise<void> | void;
+  networkSignalInfo: NetworkSignalUsageInfo | null;
+  audioBluetoothState: AudioBluetoothState | null;
+  navLockState: NavAndLockScreenState | null;
+  shizukuStatus: ShizukuStatusInfo | null;
+  onScanNetworkSignal: () => Promise<void> | void;
+  onResetWifi: () => Promise<void> | void;
+  onRefreshAudioBluetooth: () => Promise<void> | void;
+  onSetStreamVolume: (streamId: number, level: number) => Promise<void> | void;
+  onToggleSoundFeedback: (
+    key:
+      | 'sound_effects_enabled'
+      | 'lockscreen_sounds_enabled'
+      | 'haptic_feedback_enabled'
+      | 'charging_sounds_enabled'
+      | 'dtmf_tone',
+    enabled: boolean
+  ) => Promise<void> | void;
+  onRefreshNavLockState: () => Promise<void> | void;
+  onSetNavigationMode: (mode: 'gesture' | 'buttons') => Promise<void> | void;
+  onSetLockOwnerInfo: (text: string) => Promise<void> | void;
+  onScanShizukuStatus: () => Promise<void> | void;
+  onStartShizuku: () => Promise<void> | void;
 }
 
 export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
+  model,
   isUsbConnected,
   isExecuting,
   userPackages,
@@ -284,6 +316,20 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   onResetMonetTheme,
   onPushWallpaper,
   onPushMtzTheme,
+  networkSignalInfo,
+  audioBluetoothState,
+  navLockState,
+  shizukuStatus,
+  onScanNetworkSignal,
+  onResetWifi,
+  onRefreshAudioBluetooth,
+  onSetStreamVolume,
+  onToggleSoundFeedback,
+  onRefreshNavLockState,
+  onSetNavigationMode,
+  onSetLockOwnerInfo,
+  onScanShizukuStatus,
+  onStartShizuku,
 }) => {
   const { notifyQuickProcess, confirmAction } = useProcessNotification();
   const [subTab, setSubTab] = useState<OptimSubTab>('tweaks');
@@ -581,6 +627,18 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             >
               <Palette className="w-3.5 h-3.5 shrink-0" />
               <span>Custom ROM &amp; Tema</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('utilities')}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                subTab === 'utilities'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              <Radio className="w-3.5 h-3.5 shrink-0" />
+              <span>Jaringan, Audio &amp; Utilitas</span>
             </button>
           </div>
         </div>
@@ -2220,6 +2278,32 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             onResetMonetTheme={onResetMonetTheme}
             onPushWallpaper={onPushWallpaper}
             onPushMtzTheme={onPushMtzTheme}
+          />
+        )}
+
+        {/* === SUB-TAB 10: NETWORK, AUDIO, NAV & SHIZUKU === */}
+        {subTab === 'utilities' && (
+          <UtilitiesAndConnectivityPanel
+            model={model}
+            selectedIds={selectedIds}
+            isUsbConnected={isUsbConnected}
+            isExecuting={isExecuting}
+            networkSignalInfo={networkSignalInfo}
+            audioBluetoothState={audioBluetoothState}
+            navLockState={navLockState}
+            shizukuStatus={shizukuStatus}
+            onConnectUsb={onConnectUsb}
+            onScanNetworkSignal={onScanNetworkSignal}
+            onResetWifi={onResetWifi}
+            onRefreshAudioBluetooth={onRefreshAudioBluetooth}
+            onSetStreamVolume={onSetStreamVolume}
+            onToggleSoundFeedback={onToggleSoundFeedback}
+            onRefreshNavLockState={onRefreshNavLockState}
+            onSetNavigationMode={onSetNavigationMode}
+            onSetLockOwnerInfo={onSetLockOwnerInfo}
+            onRunCommands={onRunCommands}
+            onScanShizukuStatus={onScanShizukuStatus}
+            onStartShizuku={onStartShizuku}
           />
         )}
       </div>

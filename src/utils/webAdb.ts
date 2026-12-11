@@ -3003,6 +3003,534 @@ export class WebAdbClient {
     return `Paket tema dikirim ke ${remotePath} dan aplikasi Tema MIUI dibuka.`;
   }
 
+  public async getNetworkSignalAndUsage(): Promise<NetworkSignalUsageInfo> {
+    const raw = await this.shell(
+      [
+        'echo "===OP==="$(getprop gsm.operator.alpha)',
+        'echo "===NETTYPE==="$(getprop gsm.network.type)',
+        'echo "===TEL==="',
+        'dumpsys telephony.registry 2>/dev/null | grep -m 6 -E "mServiceState|mSignalStrength|SignalStrength:|rsrp=" || true',
+        'echo "===WIFI==="',
+        'cmd wifi status 2>/dev/null | head -n 20 || dumpsys wifi 2>/dev/null | grep -E "mWifiInfo|SSID:|RSSI:|Link speed:|Frequency:" | head -n 15',
+        'echo "===IP==="',
+        'ip -4 addr show wlan0 2>/dev/null | head -n 6 || true',
+        'echo "===PKGS==="',
+        'pm list packages -U -3 2>/dev/null | head -n 250 || true',
+        'echo "===NETSTATS==="',
+        'dumpsys netstats --uid 2>/dev/null | grep -E "uid=[0-9]+|rb=|tb=|rxBytes=|txBytes=" | head -n 400 || true',
+      ].join('; ')
+    );
+
+    const section = (name: string): string => {
+      const re = new RegExp(`===${name}===([\\s\\S]*?)(?====[A-Z]+===|$)`);
+      return (raw.match(re)?.[1] ?? '').trim();
+    };
+
+    const operatorName = section('OP') || 'Tidak terdeteksi';
+    const networkType = section('NETTYPE') || '-';
+    const telRaw = section('TEL');
+    const wifiRaw = section('WIFI');
+    const ipRaw = section('IP');
+    const pkgsRaw = section('PKGS');
+    const netstatsRaw = section('NETSTATS');
+
+    let cellularDbm: number | null = null;
+    const rsrpMatch = telRaw.match(/(?:rsrp|dbm|ss)[=:]\s*(-?\d+)/i);
+    if (rsrpMatch) {
+      const parsed = Number(rsrpMatch[1]);
+      if (Number.isFinite(parsed) && parsed < 0 && parsed > -160) {
+        cellularDbm = parsed;
+      }
+    }
+
+    let cellularLevel: number | null = null;
+    const levelMatch = telRaw.match(/level[=:]\s*(\d+)/i);
+    if (levelMatch) {
+      const lvl = Number(levelMatch[1]);
+      if (Number.isFinite(lvl) && lvl >= 0 && lvl <= 4) {
+        cellularLevel = lvl;
+      }
+    }
+
+    const wifiConnected =
+      /Wifi is connected/i.test(wifiRaw) ||
+      (/SSID:\s*"?[^"<>\n]+/i.test(wifiRaw) && !/<unknown ssid>/i.test(wifiRaw));
+    const ssidMatch =
+      wifiRaw.match(/SSID:\s*"([^"\n]+)"/i) ||
+      wifiRaw.match(/SSID:\s*([^,\n]+)/i);
+    const wifiSsid =
+      ssidMatch && !/<unknown ssid>/i.test(ssidMatch[1])
+        ? ssidMatch[1].trim()
+        : wifiConnected
+        ? 'Wi-Fi Terhubung'
+        : 'Tidak terhubung';
+
+    const rssiMatch = wifiRaw.match(/RSSI:\s*(-?\d+)/i);
+    const wifiRssi = rssiMatch ? Number(rssiMatch[1]) : null;
+
+    const linkMatch = wifiRaw.match(/Link speed:\s*(\d+)\s*Mbps/i);
+    const wifiLinkSpeedMbps = linkMatch ? Number(linkMatch[1]) : null;
+
+    const freqMatch = wifiRaw.match(/Frequency:\s*(\d+)\s*MHz/i);
+    const wifiFrequencyMhz = freqMatch ? Number(freqMatch[1]) : null;
+    const wifiBandLabel =
+      wifiFrequencyMhz === null
+        ? '-'
+        : wifiFrequencyMhz >= 4900
+        ? '5 GHz'
+        : wifiFrequencyMhz >= 2400
+        ? '2.4 GHz'
+        : `${wifiFrequencyMhz} MHz`;
+
+    const ipMatch = ipRaw.match(/inet\s+(\d+\.\d+\.\d+\.\d+)/);
+    const wifiIp = ipMatch ? ipMatch[1] : null;
+
+    const uidToPkg = new Map<string, string>();
+    pkgsRaw.split('\n').forEach((line) => {
+      const m = line.match(/package:([^\s]+)\s+uid:(\d+)/);
+      if (m) uidToPkg.set(m[2], m[1]);
+    });
+
+    const trafficByPkg = new Map<string, { rx: number; tx: number }>();
+    let activeUid: string | null = null;
+    netstatsRaw.split('\n').forEach((line) => {
+      const uidMatch = line.match(/uid=(\d+)/);
+      if (uidMatch) {
+        activeUid = uidMatch[1];
+      }
+      if (!activeUid) return;
+      const pkg = uidToPkg.get(activeUid);
+      if (!pkg) return;
+
+      const rbMatch = line.match(/\b(?:rb|rxBytes)=(\d+)/);
+      const tbMatch = line.match(/\b(?:tb|txBytes)=(\d+)/);
+      if (rbMatch || tbMatch) {
+        const rx = rbMatch ? Number(rbMatch[1]) : 0;
+        const tx = tbMatch ? Number(tbMatch[1]) : 0;
+        if (Number.isFinite(rx) && Number.isFinite(tx)) {
+          const prev = trafficByPkg.get(pkg) ?? { rx: 0, tx: 0 };
+          prev.rx += rx;
+          prev.tx += tx;
+          trafficByPkg.set(pkg, prev);
+        }
+      }
+    });
+
+    const topDataApps: NetworkAppTrafficItem[] = Array.from(trafficByPkg.entries())
+      .map(([packageId, v]) => ({
+        packageId,
+        rxBytes: v.rx,
+        txBytes: v.tx,
+        totalBytes: v.rx + v.tx,
+      }))
+      .filter((item) => item.totalBytes > 1024 * 100)
+      .sort((a, b) => b.totalBytes - a.totalBytes)
+      .slice(0, 18);
+
+    const note =
+      topDataApps.length === 0
+        ? 'Statistik trafik per-aplikasi disembunyikan oleh pembatasan non-root di versi ROM ini; info sinyal seluler & Wi-Fi tetap terbaca.'
+        : null;
+
+    return {
+      operatorName,
+      networkType,
+      cellularLevel,
+      cellularDbm,
+      wifiConnected,
+      wifiSsid,
+      wifiRssi,
+      wifiLinkSpeedMbps,
+      wifiFrequencyMhz,
+      wifiBandLabel,
+      wifiIp,
+      topDataApps,
+      note,
+    };
+  }
+
+  public async resetWifiConnection(): Promise<string> {
+    await this.shell('svc wifi disable && sleep 1 && svc wifi enable');
+    return 'Antarmuka Wi-Fi dimuat ulang (disable → enable) tanpa menghapus sandi tersimpan.';
+  }
+
+  public async exportContactsToVcf(): Promise<ContactBackupResult> {
+    const phonesRaw = await this.shell(
+      'content query --uri content://com.android.contacts/data/phones --projection contact_id:display_name:data1 2>&1 || true'
+    );
+    const emailsRaw = await this.shell(
+      'content query --uri content://com.android.contacts/data/emails --projection contact_id:display_name:data1 2>&1 || true'
+    );
+
+    if (
+      /SecurityException|Permission Denial|Requires READ_CONTACTS/i.test(phonesRaw)
+    ) {
+      return {
+        contacts: [],
+        vcfContent: '',
+        permissionBlocked: true,
+        message:
+          'Akses baca kontak melalui shell ADB dibatasi oleh kebijakan privasi MIUI/HyperOS ini. Ekspor .VCF dari aplikasi Kontak HP lalu tarik berkasnya lewat Transfer File HP.',
+      };
+    }
+
+    const contactsMap = new Map<
+      string,
+      { id: string; name: string; phones: Set<string>; emails: Set<string> }
+    >();
+
+    const parseRows = (rawText: string, field: 'phones' | 'emails') => {
+      rawText.split('\n').forEach((line) => {
+        if (!line.startsWith('Row:')) return;
+        const idMatch = line.match(/contact_id=([^,]+)/);
+        const nameMatch = line.match(/display_name=(.*?),\s*data1=/);
+        const valMatch = line.match(/data1=(.*)$/);
+        const cid = (idMatch?.[1] ?? '').trim();
+        const name = (nameMatch?.[1] ?? 'Tanpa Nama').trim() || 'Tanpa Nama';
+        const val = (valMatch?.[1] ?? '').trim();
+        if (!val || val === 'NULL') return;
+        const key = cid || name;
+        let entry = contactsMap.get(key);
+        if (!entry) {
+          entry = {
+            id: key,
+            name,
+            phones: new Set<string>(),
+            emails: new Set<string>(),
+          };
+          contactsMap.set(key, entry);
+        }
+        entry[field].add(val);
+      });
+    };
+
+    parseRows(phonesRaw, 'phones');
+    parseRows(emailsRaw, 'emails');
+
+    const contacts: ContactBackupItem[] = Array.from(contactsMap.values())
+      .map((item) => ({
+        id: item.id,
+        name: item.name,
+        phones: Array.from(item.phones),
+        emails: Array.from(item.emails),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    const escapeVcard = (value: string): string =>
+      value
+        .replace(/[\r\n\0]/g, ' ')
+        .replace(/\\/g, '\\\\')
+        .replace(/;/g, '\\;')
+        .replace(/,/g, '\\,')
+        .trim();
+
+    const vcfLines: string[] = [];
+    contacts.forEach((c) => {
+      const safeName = escapeVcard(c.name) || 'Kontak';
+      vcfLines.push('BEGIN:VCARD');
+      vcfLines.push('VERSION:3.0');
+      vcfLines.push(`FN:${safeName}`);
+      vcfLines.push(`N:;${safeName};;;`);
+      c.phones.forEach((phone) => {
+        const cleanPhone = phone.replace(/[\r\n\0]/g, '').trim();
+        if (cleanPhone) vcfLines.push(`TEL;TYPE=CELL:${cleanPhone}`);
+      });
+      c.emails.forEach((email) => {
+        const cleanEmail = email.replace(/[\r\n\0]/g, '').trim();
+        if (cleanEmail) vcfLines.push(`EMAIL;TYPE=INTERNET:${cleanEmail}`);
+      });
+      vcfLines.push('END:VCARD');
+    });
+
+    const vcfContent = vcfLines.length > 0 ? `${vcfLines.join('\r\n')}\r\n` : '';
+    const message =
+      contacts.length === 0
+        ? 'Tidak ada data kontak telepon yang ditemukan di akun lokal perangkat.'
+        : `Berhasil membaca ${contacts.length} kontak siap unduh sebagai file .VCF offline.`;
+
+    return {
+      contacts,
+      vcfContent,
+      permissionBlocked: false,
+      message,
+    };
+  }
+
+  public async getAudioAndBluetoothState(): Promise<AudioBluetoothState> {
+    const raw = await this.shell(
+      [
+        'echo "===VOL==="',
+        'dumpsys audio 2>/dev/null | grep -A 6 -E "^- STREAM_(MUSIC|RING|ALARM|NOTIFICATION|VOICE_CALL):" | head -n 60 || true',
+        'echo "===BT_ON==="$(settings get global bluetooth_on)',
+        'echo "===BT_INFO==="',
+        'dumpsys bluetooth_manager 2>/dev/null | grep -E "Active device|mName:|ConnectionState:|Codec|a2dp" | head -n 30 || true',
+        'echo "===TOUCH==="$(settings get system sound_effects_enabled)',
+        'echo "===LOCK==="$(settings get system lockscreen_sounds_enabled)',
+        'echo "===HAPTIC==="$(settings get system haptic_feedback_enabled)',
+        'echo "===CHARGE==="$(settings get global charging_sounds_enabled)',
+        'echo "===DIAL==="$(settings get system dtmf_tone)',
+      ].join('; ')
+    );
+
+    const section = (name: string): string => {
+      const re = new RegExp(`===${name}===([\\s\\S]*?)(?====[A-Z_]+===|$)`);
+      return (raw.match(re)?.[1] ?? '').trim();
+    };
+
+    const volRaw = section('VOL');
+    const btOn = section('BT_ON').trim() === '1';
+    const btInfo = section('BT_INFO');
+
+    const streamMeta: Array<{
+      block: string;
+      streamId: number;
+      key: AudioStreamLevel['key'];
+      label: string;
+      defaultMax: number;
+    }> = [
+      { block: 'STREAM_MUSIC', streamId: 3, key: 'music', label: 'Media & Musik', defaultMax: 15 },
+      { block: 'STREAM_RING', streamId: 2, key: 'ring', label: 'Nada Dering', defaultMax: 15 },
+      { block: 'STREAM_ALARM', streamId: 4, key: 'alarm', label: 'Alarm', defaultMax: 15 },
+      { block: 'STREAM_NOTIFICATION', streamId: 5, key: 'notification', label: 'Notifikasi', defaultMax: 15 },
+      { block: 'STREAM_VOICE_CALL', streamId: 0, key: 'call', label: 'Panggilan Suara', defaultMax: 10 },
+    ];
+
+    const streams: AudioStreamLevel[] = streamMeta.map((meta) => {
+      const blockMatch = volRaw.match(
+        new RegExp(`- ${meta.block}:[\\s\\S]*?(?=- STREAM_|$)`)
+      );
+      const blockText = blockMatch?.[0] ?? '';
+      const maxMatch = blockText.match(/Max:\s*(\d+)/);
+      const speakerMatch =
+        blockText.match(/Current:.*?\(speaker\):\s*(\d+)/i) ||
+        blockText.match(/Current:.*?:\s*(\d+)/i);
+      const max = maxMatch ? Number(maxMatch[1]) : meta.defaultMax;
+      const current = speakerMatch ? Number(speakerMatch[1]) : Math.round(max * 0.5);
+      return {
+        streamId: meta.streamId,
+        key: meta.key,
+        label: meta.label,
+        current: Math.max(0, Math.min(max, current)),
+        max: Math.max(1, max),
+      };
+    });
+
+    const devNameMatch =
+      btInfo.match(/Active device:\s*([^\n(]+)/i) ||
+      btInfo.match(/mName:\s*([^\n]+)/i);
+    const connectedDeviceName =
+      btOn && devNameMatch && !/null|none/i.test(devNameMatch[1])
+        ? devNameMatch[1].trim()
+        : null;
+
+    const codecMatch = btInfo.match(/\b(LDAC|aptX HD|aptX|AAC|SBC|LHDC)\b/i);
+    const activeCodec = codecMatch ? codecMatch[1] : null;
+
+    const flagIsOn = (name: string, fallback = true): boolean => {
+      const val = section(name).trim();
+      if (val === '0') return false;
+      if (val === '1') return true;
+      return fallback;
+    };
+
+    return {
+      streams,
+      bluetoothEnabled: btOn,
+      connectedDeviceName,
+      activeCodec,
+      touchSounds: flagIsOn('TOUCH', true),
+      lockSounds: flagIsOn('LOCK', true),
+      hapticFeedback: flagIsOn('HAPTIC', true),
+      chargingSounds: flagIsOn('CHARGE', true),
+      dialTone: flagIsOn('DIAL', true),
+    };
+  }
+
+  public async setAudioStreamVolume(
+    streamId: number,
+    level: number
+  ): Promise<string> {
+    if (![0, 2, 3, 4, 5].includes(streamId)) {
+      throw new Error('ID stream audio tidak dikenali.');
+    }
+    const safeLevel = Math.max(0, Math.min(30, Math.round(level)));
+    await this.shell(
+      `cmd media_session volume --stream ${streamId} --set ${safeLevel} 2>/dev/null || media volume --stream ${streamId} --set ${safeLevel}`
+    );
+    return `Volume stream #${streamId} diatur ke level ${safeLevel}.`;
+  }
+
+  public async setSoundFeedbackSetting(
+    key:
+      | 'sound_effects_enabled'
+      | 'lockscreen_sounds_enabled'
+      | 'haptic_feedback_enabled'
+      | 'charging_sounds_enabled'
+      | 'dtmf_tone',
+    enabled: boolean
+  ): Promise<string> {
+    const allowed = new Set([
+      'sound_effects_enabled',
+      'lockscreen_sounds_enabled',
+      'haptic_feedback_enabled',
+      'charging_sounds_enabled',
+      'dtmf_tone',
+    ]);
+    if (!allowed.has(key)) {
+      throw new Error('Pengaturan audio tidak valid.');
+    }
+    const ns = key === 'charging_sounds_enabled' ? 'global' : 'system';
+    const val = enabled ? '1' : '0';
+    await this.shell(`settings put ${ns} ${key} ${val}`);
+    return `Pengaturan ${key} diubah menjadi ${enabled ? 'Aktif' : 'Nonaktif'}.`;
+  }
+
+  public async getNavAndLockScreenState(): Promise<NavAndLockScreenState> {
+    const raw = await this.shell(
+      [
+        'echo "===FSG==="$(settings get global force_fsg_nav_bar)',
+        'echo "===NAVMODE==="$(settings get secure navigation_mode)',
+        'echo "===OWNON==="$(settings get secure lock_screen_owner_info_enabled)',
+        'echo "===OWNTXT==="$(settings get secure lock_screen_owner_info)',
+        'echo "===DT2W==="$(settings get system double_tap_to_wake)',
+        'echo "===LOCKMS==="$(settings get secure lock_screen_lock_after_timeout)',
+        'echo "===LOCKNOTIF==="$(settings get secure lock_screen_show_notifications)',
+      ].join('; ')
+    );
+
+    const readVal = (key: string): string => {
+      const m = raw.match(new RegExp(`===${key}===([^\\r\\n]*)`));
+      const v = (m?.[1] ?? '').trim();
+      return v === 'null' ? '' : v;
+    };
+
+    const fsg = readVal('FSG');
+    const nav = readVal('NAVMODE');
+    let navMode: NavAndLockScreenState['navMode'] = 'unknown';
+    if (fsg === '1' || nav === '2') {
+      navMode = 'gesture';
+    } else if (fsg === '0' || nav === '0') {
+      navMode = 'buttons';
+    }
+
+    const ownerInfoEnabled = readVal('OWNON') === '1';
+    const ownerInfoText = readVal('OWNTXT');
+    const doubleTapToWake = readVal('DT2W') !== '0';
+    const lockMsParsed = Number(readVal('LOCKMS'));
+    const lockAfterTimeoutMs =
+      Number.isFinite(lockMsParsed) && lockMsParsed >= 0 ? lockMsParsed : 5000;
+    const showLockNotifications = readVal('LOCKNOTIF') !== '0';
+
+    return {
+      navMode,
+      ownerInfoEnabled,
+      ownerInfoText,
+      doubleTapToWake,
+      lockAfterTimeoutMs,
+      showLockNotifications,
+    };
+  }
+
+  public async setNavigationMode(
+    mode: 'gesture' | 'buttons'
+  ): Promise<string> {
+    if (mode === 'gesture') {
+      await this.shell(
+        'settings put global force_fsg_nav_bar 1; settings put secure navigation_mode 2; cmd overlay enable com.android.internal.systemui.navbar.gestural >/dev/null 2>&1 || true'
+      );
+      return 'Navigasi layar diubah ke Mode Gestur Layar Penuh.';
+    }
+    await this.shell(
+      'settings put global force_fsg_nav_bar 0; settings put secure navigation_mode 0; cmd overlay enable com.android.internal.systemui.navbar.threebutton >/dev/null 2>&1 || true'
+    );
+    return 'Navigasi layar diubah ke Mode 3-Tombol Klasik.';
+  }
+
+  public async setLockScreenOwnerInfo(text: string): Promise<string> {
+    const cleaned = text
+      .replace(/['"`$\\;\r\n<>|&]/g, '')
+      .trim()
+      .slice(0, 80);
+
+    if (!cleaned) {
+      await this.shell(
+        'settings put secure lock_screen_owner_info_enabled 0; settings put secure lock_screen_owner_info ""'
+      );
+      return 'Teks pesan pemilik di Layar Kunci dihapus.';
+    }
+
+    await this.shell(
+      `settings put secure lock_screen_owner_info_enabled 1; settings put secure lock_screen_owner_info '${cleaned}'`
+    );
+    return `Teks Layar Kunci diperbarui: "${cleaned}"`;
+  }
+
+  public async getShizukuStatus(): Promise<ShizukuStatusInfo> {
+    const raw = await this.shell(
+      [
+        'echo "===PATH==="$(pm path moe.shizuku.privileged.api 2>/dev/null || true)',
+        'echo "===PKG==="',
+        'dumpsys package moe.shizuku.privileged.api 2>/dev/null | grep -E "versionName=|legacyNativeLibraryDir=" | head -n 5 || true',
+        'echo "===PID==="$(pidof shizuku_server 2>/dev/null || ps -A 2>/dev/null | grep -m 1 shizuku_server || true)',
+        'echo "===STARTSH==="',
+        '[ -f /sdcard/Android/data/moe.shizuku.privileged.api/start.sh ] && echo "OK" || echo "NO"',
+      ].join('; ')
+    );
+
+    const section = (name: string): string => {
+      const re = new RegExp(`===${name}===([\\s\\S]*?)(?====[A-Z]+===|$)`);
+      return (raw.match(re)?.[1] ?? '').trim();
+    };
+
+    const pkgPath = section('PATH');
+    const installed = /package:/i.test(pkgPath);
+    const pkgDump = section('PKG');
+    const verMatch = pkgDump.match(/versionName=([^\s]+)/);
+    const libMatch = pkgDump.match(/legacyNativeLibraryDir=([^\s]+)/);
+    const pidRaw = section('PID');
+    const running = Boolean(pidRaw && /\d+/.test(pidRaw));
+    const startScriptExists = section('STARTSH').includes('OK');
+
+    return {
+      installed,
+      versionName: verMatch ? verMatch[1] : null,
+      running,
+      pid: running ? pidRaw.split(/\s+/)[0] : null,
+      startScriptExists,
+      nativeBinaryPath: libMatch ? `${libMatch[1]}/arm64/libshizuku.so` : null,
+    };
+  }
+
+  public async startShizukuService(): Promise<string> {
+    const status = await this.getShizukuStatus();
+    if (!status.installed) {
+      throw new Error(
+        'Aplikasi Shizuku (moe.shizuku.privileged.api) belum terpasang di POCO M4 Pro.'
+      );
+    }
+
+    const out = await this.shell(
+      [
+        'if [ -f /sdcard/Android/data/moe.shizuku.privileged.api/start.sh ]; then',
+        '  sh /sdcard/Android/data/moe.shizuku.privileged.api/start.sh 2>&1',
+        'else',
+        '  echo "START_SH_MISSING"',
+        'fi',
+      ].join(' ')
+    );
+
+    if (out.includes('START_SH_MISSING') && status.nativeBinaryPath) {
+      const fallbackPath = status.nativeBinaryPath.replace(/['"`$\\;\r\n|&<>]/g, '');
+      await this.shell(`${fallbackPath} >/dev/null 2>&1 &`);
+    }
+
+    const after = await this.getShizukuStatus();
+    if (after.running) {
+      return `Layanan Shizuku aktif berjalan (PID: ${after.pid || 'OK'}).`;
+    }
+    return `Perintah mulai Shizuku dikirim (${out.slice(0, 120) || 'selesai'}). Buka aplikasi Shizuku di HP untuk memastikan status aktif.`;
+  }
+
   public async rebootDevice(
     target: 'system' | 'recovery' | 'bootloader'
   ): Promise<void> {
@@ -3111,6 +3639,81 @@ const ALLOWED_MONET_STYLES = new Set<string>([
   'RAINBOW',
   'FRUIT_SALAD',
 ]);
+
+export interface NetworkAppTrafficItem {
+  packageId: string;
+  rxBytes: number;
+  txBytes: number;
+  totalBytes: number;
+}
+
+export interface NetworkSignalUsageInfo {
+  operatorName: string;
+  networkType: string;
+  cellularLevel: number | null;
+  cellularDbm: number | null;
+  wifiConnected: boolean;
+  wifiSsid: string;
+  wifiRssi: number | null;
+  wifiLinkSpeedMbps: number | null;
+  wifiFrequencyMhz: number | null;
+  wifiBandLabel: string;
+  wifiIp: string | null;
+  topDataApps: NetworkAppTrafficItem[];
+  note: string | null;
+}
+
+export interface ContactBackupItem {
+  id: string;
+  name: string;
+  phones: string[];
+  emails: string[];
+}
+
+export interface ContactBackupResult {
+  contacts: ContactBackupItem[];
+  vcfContent: string;
+  permissionBlocked: boolean;
+  message: string;
+}
+
+export interface AudioStreamLevel {
+  streamId: number;
+  key: 'music' | 'ring' | 'alarm' | 'notification' | 'call';
+  label: string;
+  current: number;
+  max: number;
+}
+
+export interface AudioBluetoothState {
+  streams: AudioStreamLevel[];
+  bluetoothEnabled: boolean;
+  connectedDeviceName: string | null;
+  activeCodec: string | null;
+  touchSounds: boolean;
+  lockSounds: boolean;
+  hapticFeedback: boolean;
+  chargingSounds: boolean;
+  dialTone: boolean;
+}
+
+export interface NavAndLockScreenState {
+  navMode: 'gesture' | 'buttons' | 'unknown';
+  ownerInfoEnabled: boolean;
+  ownerInfoText: string;
+  doubleTapToWake: boolean;
+  lockAfterTimeoutMs: number;
+  showLockNotifications: boolean;
+}
+
+export interface ShizukuStatusInfo {
+  installed: boolean;
+  versionName: string | null;
+  running: boolean;
+  pid: string | null;
+  startScriptExists: boolean;
+  nativeBinaryPath: string | null;
+}
 
 export interface PackageInstallSourceInfo {
   packageId: string;
