@@ -710,6 +710,134 @@ export function generateLadbOneLiner(rawPackages: string[], mode: ActionMode): s
     .join(' && ');
 }
 
+export interface CustomRomScriptOptions {
+  variant: '4g_fleur' | '5g_evergreen';
+  method: 'aosp_recovery_sideload' | 'twrp_orangefox_zip' | 'xiaomi_eu_fastboot';
+  bootImageName: string;
+  romZipName: string;
+  disableVbmetaVerity: boolean;
+  formatData: boolean;
+}
+
+function sanitizeImageFilename(raw: string, fallback: string): string {
+  const cleaned = raw.trim().replace(/[^a-zA-Z0-9._-]/g, '_');
+  return cleaned || fallback;
+}
+
+export function generateCustomRomFlashScript(
+  options: CustomRomScriptOptions,
+  format: 'bat' | 'sh'
+): string {
+  const isBat = format === 'bat';
+  const variantLabel =
+    options.variant === '4g_fleur'
+      ? 'POCO M4 Pro 4G (fleur / Helio G96 - Virtual A/B)'
+      : 'POCO M4 Pro 5G (evergreen / Dimensity 810 - Virtual A/B)';
+  const safeBootImg = sanitizeImageFilename(options.bootImageName, 'boot.img');
+  const safeRomZip = sanitizeImageFilename(options.romZipName, 'custom-rom.zip');
+
+  const lines: string[] = isBat
+    ? [
+        '@echo off',
+        'chcp 65001 >nul',
+        `title Asisten Flash Custom ROM - ${variantLabel}`,
+        'echo ============================================================',
+        `echo   ${variantLabel}`,
+        'echo   PERINGATAN: Pastikan Bootloader SUDAH UNLOCKED & Data Ter-backup!',
+        'echo ============================================================',
+        'echo.',
+        'where fastboot >nul 2>nul',
+        'if %errorlevel% neq 0 (',
+        '  echo [ERROR] fastboot.exe tidak ditemukan. Letakkan di folder Platform-Tools!',
+        '  pause',
+        '  exit /b 1',
+        ')',
+        'echo Memeriksa perangkat di mode Fastboot...',
+        'fastboot devices',
+        'pause',
+      ]
+    : [
+        '#!/usr/bin/env bash',
+        `# Asisten Flash Custom ROM - ${variantLabel}`,
+        'set -euo pipefail',
+        '',
+        'echo "============================================================"',
+        `echo "  ${variantLabel}"`,
+        'echo "  PERINGATAN: Pastikan Bootloader SUDAH UNLOCKED & Data Ter-backup!"',
+        'echo "============================================================"',
+        'command -v fastboot >/dev/null 2>&1 || { echo "[ERROR] fastboot tidak ditemukan."; exit 1; }',
+        'command -v adb >/dev/null 2>&1 || { echo "[ERROR] adb tidak ditemukan."; exit 1; }',
+        'fastboot devices',
+        'read -rp "Tekan Enter jika serial perangkat muncul di fastboot..."',
+      ];
+
+  const echoLine = (msg: string) => (isBat ? `echo ${msg}` : `echo "${msg}"`);
+  const pausePrompt = (msg: string) =>
+    isBat
+      ? `${echoLine(msg)}\r\npause`
+      : `read -rp "${msg} Tekan Enter untuk lanjut..."`;
+
+  if (options.method === 'aosp_recovery_sideload') {
+    lines.push(echoLine('1. Verifikasi codename perangkat sebelum flash...'));
+    lines.push('fastboot getvar product');
+    if (options.disableVbmetaVerity) {
+      lines.push(echoLine('2. Menonaktifkan verifikasi vbmeta (anti-DM-Verity bootloop)...'));
+      lines.push('fastboot flash vbmeta --disable-verity --disable-verification vbmeta.img');
+    }
+    lines.push(echoLine(`3. Mem-flash recovery/boot image (${safeBootImg}) ke slot aktif...`));
+    lines.push(
+      options.variant === '4g_fleur'
+        ? `fastboot flash boot ${safeBootImg}`
+        : `fastboot flash vendor_boot ${safeBootImg}`
+    );
+    lines.push(echoLine('4. Reboot ke Recovery Custom ROM...'));
+    lines.push('fastboot reboot recovery');
+    lines.push(
+      pausePrompt(
+        'Di layar Recovery HP: Pilih Factory Reset -> Format Data, lalu pilih Apply Update -> Apply from ADB.'
+      )
+    );
+    lines.push(echoLine(`5. Mengirim ROM (${safeRomZip}) melalui ADB Sideload...`));
+    lines.push(`adb sideload "${safeRomZip}"`);
+    lines.push(echoLine('Selesai! Jika ingin flash GApps/Magisk lagi, pilih Reboot to Recovery dulu, lalu Reboot System.'));
+  } else if (options.method === 'twrp_orangefox_zip') {
+    lines.push(echoLine('1. Memeriksa produk & slot aktif...'));
+    lines.push('fastboot getvar product');
+    lines.push('fastboot getvar current-slot');
+    lines.push(echoLine(`2. Boot sementara / flash Recovery (${safeBootImg})...`));
+    lines.push(`fastboot flash boot ${safeBootImg}`);
+    lines.push('fastboot reboot recovery');
+    lines.push(
+      pausePrompt(
+        'Masuk ke OrangeFox / TWRP di HP. Aktifkan menu ADB Sideload di Advanced.'
+      )
+    );
+    if (options.formatData) {
+      lines.push(echoLine('Catatan: Lakukan Format Data (ketik yes) di menu Wipe sebelum/sesudah flash.'));
+    }
+    lines.push(echoLine(`3. Mengirim ZIP ROM (${safeRomZip}) ke Recovery...`));
+    lines.push(`adb sideload "${safeRomZip}"`);
+    lines.push(echoLine('Selesai! Centang Reflash Recovery after flashing ROM jika tersedia.'));
+  } else {
+    lines.push(echoLine('Mode Xiaomi.eu / HyperOS Port (Fastboot Package):'));
+    lines.push(echoLine('1. Pastikan paket Xiaomi.eu sudah diekstrak ke folder yang sama dengan skrip ini.'));
+    lines.push('fastboot getvar product');
+    lines.push(
+      pausePrompt(
+        'Jalankan skrip resmi bawaan arsip Xiaomi.eu: windows_fastboot_first_install_with_data_format.bat (clean flash) atau update_rom.bat (dirty flash).'
+      )
+    );
+    if (isBat) {
+      lines.push('if exist "windows_fastboot_first_install_with_data_format.bat" call windows_fastboot_first_install_with_data_format.bat');
+    } else {
+      lines.push('if [ -f "./linux_fastboot_first_install_with_data_format.sh" ]; then bash ./linux_fastboot_first_install_with_data_format.sh; fi');
+    }
+  }
+
+  if (isBat) lines.push('pause');
+  return lines.join(isBat ? '\r\n' : '\n');
+}
+
 export function downloadTextFile(filename: string, content: string): void {
   const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);

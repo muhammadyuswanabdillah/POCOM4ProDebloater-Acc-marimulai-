@@ -59,9 +59,18 @@ import {
   AdbDeviceInfo,
   AppOpEntry,
   BatteryDiagnosticsData,
+  CustomRomReadinessInfo,
+  DefaultRoleInfo,
+  DeviceUserProfile,
+  FocusReadabilityState,
   ForegroundActivityInfo,
+  HardwareDeepInfo,
+  IdleDozeAuditData,
   LargeSdcardFile,
   LogcatEntry,
+  MonetThemeState,
+  PackageInstallSourceInfo,
+  QuickDisplayDemoState,
   SpecialAccessEntry,
   ThermalFpsSnapshot,
   WebAdbClient,
@@ -235,6 +244,32 @@ function AppContent() {
   const [specialAccessEntries, setSpecialAccessEntries] = useState<
     SpecialAccessEntry[] | null
   >(null);
+  const [installSources, setInstallSources] = useState<
+    PackageInstallSourceInfo[] | null
+  >(null);
+  const [deviceUsers, setDeviceUsers] = useState<DeviceUserProfile[] | null>(
+    null
+  );
+  const [defaultRoles, setDefaultRoles] = useState<DefaultRoleInfo[] | null>(
+    null
+  );
+  const [quickDisplayState, setQuickDisplayState] =
+    useState<QuickDisplayDemoState | null>(null);
+  const [idleDozeData, setIdleDozeData] = useState<IdleDozeAuditData | null>(
+    null
+  );
+  const [hardwareInfo, setHardwareInfo] = useState<HardwareDeepInfo | null>(
+    null
+  );
+  const [emptyFolders, setEmptyFolders] = useState<string[] | null>(null);
+  const [lastCacheTrimResult, setLastCacheTrimResult] = useState<string | null>(
+    null
+  );
+  const [focusReadabilityState, setFocusReadabilityState] =
+    useState<FocusReadabilityState | null>(null);
+  const [romReadiness, setRomReadiness] =
+    useState<CustomRomReadinessInfo | null>(null);
+  const [monetState, setMonetState] = useState<MonetThemeState | null>(null);
   const [recordedVideoUrl, setRecordedVideoUrl] = useState<string | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [securityConfig, setSecurityConfig] = useState<SecurityLockConfig>(() =>
@@ -501,6 +536,17 @@ function AppContent() {
     setForegroundActivity(null);
     setLargeFiles(null);
     setSpecialAccessEntries(null);
+    setInstallSources(null);
+    setDeviceUsers(null);
+    setDefaultRoles(null);
+    setQuickDisplayState(null);
+    setIdleDozeData(null);
+    setHardwareInfo(null);
+    setEmptyFolders(null);
+    setLastCacheTrimResult(null);
+    setFocusReadabilityState(null);
+    setRomReadiness(null);
+    setMonetState(null);
     setScreenshotUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return null;
@@ -3162,6 +3208,814 @@ function AppContent() {
     }
   };
 
+  const handleScanInstallSources = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Pindai Sumber Instalasi APK?',
+      message:
+        'Aplikasi akan memeriksa asal penginstal seluruh aplikasi pihak ketiga (Google Play Store, Xiaomi GetApps, atau sideload .APK manual).',
+      confirmLabel: 'Mulai Pemindaian',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Audit Sumber Instalasi APK',
+      'Membaca pm list packages -i -3 dari POCO M4 Pro...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      progressProcess(nId, 'Mengklasifikasikan penginstal aplikasi...', 60);
+      const list = await client.scanPackageInstallSources();
+      setInstallSources(list);
+      const sideloadCount = list.filter(
+        (i) => i.sourceCategory === 'sideload'
+      ).length;
+      const summary = `Terdeteksi ${list.length} aplikasi pengguna (${sideloadCount} sideload manual/non-toko).`;
+      appendLog('pm list packages -i -3', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal memindai sumber APK.';
+      appendLog('scan install sources', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleScanDeviceUsers = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Pindai Profil User & Dual Apps?',
+      message:
+        'Aplikasi akan memeriksa seluruh user profile di perangkat (termasuk profil user 999 Dual Apps MIUI) dan sisa aplikasi di dalamnya.',
+      confirmLabel: 'Pindai Profil User',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Pindai Multi-User & Dual Apps',
+      'Membaca pm list users & daftar paket per user...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      progressProcess(nId, 'Memeriksa profil user 999 & user sekunder...', 60);
+      const users = await client.scanDeviceUsers();
+      setDeviceUsers(users);
+      const secondaryCount = users.filter((u) => u.userId !== 0).length;
+      const summary = `Terdeteksi ${users.length} profil user (${secondaryCount} profil sekunder / Dual Apps).`;
+      appendLog('pm list users', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal memindai profil user.';
+      appendLog('pm list users', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleRemoveDualAppUserOrPackage = async (
+    userId: number,
+    packageId?: string
+  ) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: packageId
+        ? `Hapus ${packageId} dari User ${userId}?`
+        : `Hapus Seluruh Profil User ${userId}?`,
+      message: packageId
+        ? `Aplikasi ${packageId} pada profil User ${userId} (Dual Apps) akan dihapus tanpa mengganggu aplikasi di profil utama Anda.`
+        : `Profil sekunder User ${userId} beserta seluruh sisa paket & datanya akan dihapus dari sistem.`,
+      details: packageId
+        ? `pm uninstall --user ${userId} ${packageId}`
+        : `pm remove-user ${userId}`,
+      confirmLabel: 'Hapus Sekarang',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      packageId ? `Hapus ${packageId} (User ${userId})` : `Hapus Profil User ${userId}`,
+      'Menjalankan perintah ADB pada profil sekunder...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      progressProcess(nId, 'Menghapus target dari profil sekunder...', 55);
+      const out = await client.removeDualAppUserOrPackage(userId, packageId);
+      const updated = await client.scanDeviceUsers();
+      setDeviceUsers(updated);
+      appendLog(
+        packageId
+          ? `pm uninstall --user ${userId} ${packageId}`
+          : `pm remove-user ${userId}`,
+        out,
+        'ok'
+      );
+      finishProcess(nId, 'success', out);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal menghapus profil/paket Dual Apps.';
+      appendLog(`remove dual app user ${userId}`, msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleScanDefaultRoles = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Periksa Aplikasi Default HP?',
+      message:
+        'Aplikasi akan membaca pemegang role default saat ini untuk Browser, Launcher, Telepon, SMS, dan Asisten.',
+      confirmLabel: 'Periksa Sekarang',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Periksa Aplikasi Default',
+      'Membaca cmd role get-role-holders dari perangkat...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      progressProcess(nId, 'Mengambil daftar aplikasi default aktif...', 60);
+      const roles = await client.getDefaultRoleHolders();
+      setDefaultRoles(roles);
+      const summary = `Berhasil membaca ${roles.length} kategori aplikasi default.`;
+      appendLog('cmd role get-role-holders', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal membaca aplikasi default.';
+      appendLog('cmd role get-role-holders', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleSetDefaultRole = async (role: string, packageId: string) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const roleShort = role.split('.').pop() || role;
+    const confirmed = await confirmAction({
+      title: `Ubah Default ${roleShort}?`,
+      message: `Aplikasi default untuk kategori ${roleShort} akan dialihkan ke paket ${packageId}.`,
+      details: `cmd role add-role-holder ${role} ${packageId}`,
+      confirmLabel: 'Terapkan Default Baru',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      `Atur Default ${roleShort}`,
+      `Mengatur ${packageId} sebagai default...`
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      progressProcess(nId, `Menjalankan cmd role add-role-holder...`, 55);
+      const out = await client.setDefaultRoleHolder(role, packageId);
+      const updated = await client.getDefaultRoleHolders();
+      setDefaultRoles(updated);
+      appendLog(`cmd role add-role-holder ${role} ${packageId}`, out, 'ok');
+      finishProcess(nId, 'success', out);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mengatur aplikasi default.';
+      appendLog(`set default ${role}`, msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleRefreshQuickDisplayState = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const nId = startProcess(
+      'Baca Status Layar & Demo Mode',
+      'Membaca screen_off_timeout, kecerahan & rotasi...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(70);
+      const st = await client.getQuickDisplayAndDemoState();
+      setQuickDisplayState(st);
+      const summary = `Timeout: ${st.screenOffTimeoutMs ? `${Math.round(st.screenOffTimeoutMs / 1000)}d` : '-'} · Kecerahan: ${st.brightness ?? '-'} · Rotasi: ${st.autoRotate ? 'Aktif' : 'Terkunci'}`;
+      appendLog('settings get system display state', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal membaca status layar.';
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleToggleDemoMode = async (enable: boolean) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: enable
+        ? 'Aktifkan Mode Demo Status Bar?'
+        : 'Matikan Mode Demo Status Bar?',
+      message: enable
+        ? 'Ikon status bar di atas layar HP akan dibuat bersih sementara (Jam 12:00, Baterai 100%, Wi-Fi & 5G penuh, tanpa notifikasi) agar rapi saat screenshot atau rekam layar.'
+        : 'Status bar POCO M4 Pro akan dikembalikan menampilkan jam, baterai, dan notifikasi asli.',
+      confirmLabel: enable ? 'Aktifkan Status Bar Bersih' : 'Kembalikan Normal',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      enable ? 'Aktifkan Status Bar Bersih' : 'Matikan Mode Demo Status Bar',
+      'Mengirim broadcast ke SystemUI perangkat...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(80);
+      const msg = await client.applyDemoStatusBarMode(enable);
+      const st = await client.getQuickDisplayAndDemoState();
+      setQuickDisplayState(st);
+      appendLog(`sysui demo mode (${enable ? 'enter' : 'exit'})`, msg, 'ok');
+      finishProcess(nId, 'success', msg);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mengubah mode demo status bar.';
+      appendLog('sysui demo mode', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleLaunchAppOrIntent = async (payload: {
+    type: 'package' | 'url' | 'tel';
+    value: string;
+  }) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Luncurkan Target di Layar HP?',
+      message:
+        payload.type === 'package'
+          ? `Aplikasi ${payload.value} akan dibuka langsung di layar POCO M4 Pro.`
+          : payload.type === 'url'
+          ? `Tautan ${payload.value} akan dibuka di browser perangkat.`
+          : `Layar panggilan akan dibuka dengan nomor ${payload.value}.`,
+      confirmLabel: 'Luncurkan Sekarang',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Luncurkan Target ke HP',
+      `Mengirim perintah peluncuran untuk ${payload.value}...`
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(80);
+      const msg = await client.launchAppOrIntentOnDevice(payload);
+      appendLog(`launch ${payload.type}: ${payload.value}`, msg, 'ok');
+      finishProcess(nId, 'success', msg);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal meluncurkan target di HP.';
+      appendLog(`launch ${payload.value}`, msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleScanIdleDoze = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Audit Doze Whitelist & Penyedot Standby?',
+      message:
+        'Aplikasi akan memeriksa status Deep Doze, aplikasi yang dikecualikan dari penghematan tidur, dan daftar pemicu wakeup alarm terbanyak.',
+      confirmLabel: 'Mulai Audit Doze',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Audit Doze & Wakeup Standby',
+      'Membaca deviceidle whitelist & alarm wakeup stats...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      progressProcess(nId, 'Menganalisis pengecualian Doze & alarm wakeup...', 60);
+      const data = await client.scanIdleAndDozeWhitelist();
+      setIdleDozeData(data);
+      const summary = `Status Deep Doze: ${data.deepDozeState} · ${data.whitelist.filter((w) => w.removable).length} aplikasi user di whitelist · ${data.topWakeups.length} pemicu alarm.`;
+      appendLog('dumpsys deviceidle & alarm', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mengaudit Doze whitelist.';
+      appendLog('dumpsys deviceidle', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleRemoveDozeWhitelist = async (pkgId: string) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Hapus dari Pengecualian Doze?',
+      message: `Aplikasi ${pkgId} tidak lagi bebas bangun di latar belakang dan akan mengikuti penghematan Deep Doze saat layar mati.`,
+      details: `dumpsys deviceidle whitelist -${pkgId}`,
+      confirmLabel: 'Batasi di Mode Doze',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Hapus Whitelist Doze',
+      `Menghapus ${pkgId} dari daftar bebas Doze...`
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      const out = await client.removeFromDozeWhitelist(pkgId);
+      const updated = await client.scanIdleAndDozeWhitelist();
+      setIdleDozeData(updated);
+      appendLog(`dumpsys deviceidle whitelist -${pkgId}`, out, 'ok');
+      finishProcess(nId, 'success', out);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal menghapus dari whitelist Doze.';
+      appendLog(`deviceidle -${pkgId}`, msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleTriggerDeepDoze = async (restore = false) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: restore
+        ? 'Kembalikan Status Deep Doze ke Normal?'
+        : 'Paksa Masuk Mode Tidur Deep Doze?',
+      message: restore
+        ? 'Perintah ini akan melepaskan paksaan Deep Doze (unforce) agar HP kembali beroperasi normal.'
+        : 'Sistem Android akan langsung didorong ke mode hemat daya Deep Doze sekarang untuk menekan konsumsi baterai idle.',
+      confirmLabel: restore ? 'Kembalikan Normal' : 'Aktifkan Deep Doze',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      restore ? 'Pulihkan Mode Doze' : 'Paksa Mode Deep Doze',
+      'Mengirim perintah deviceidle via ADB...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      const out = await client.triggerDeepDozeNow(restore);
+      const updated = await client.scanIdleAndDozeWhitelist();
+      setIdleDozeData(updated);
+      appendLog(
+        restore ? 'dumpsys deviceidle unforce' : 'dumpsys deviceidle force-idle deep',
+        out,
+        'ok'
+      );
+      finishProcess(nId, 'success', out);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mengatur mode Deep Doze.';
+      appendLog('dumpsys deviceidle', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleScanHardwareInfo = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const nId = startProcess(
+      'Inspeksi Hardware & Bootloader',
+      'Membaca properti sistem, zRAM, verified boot & uptime...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(70);
+      const info = await client.getHardwareDeepDiagnostics();
+      setHardwareInfo(info);
+      const summary = `${info.miuiVersion} · Bootloader: ${info.bootloaderStatus} · zRAM: ${info.zramUsedMb}/${info.zramTotalMb} MB`;
+      appendLog('getprop & /proc/swaps', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal membaca info hardware mendalam.';
+      appendLog('hardware inspector', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleTestVibration = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const nId = startProcess(
+      'Tes Motor Getar Perangkat',
+      'Mengirim sinyal getar haptic 350 ms ke HP...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(60);
+      const msg = await client.testDeviceVibration(350);
+      appendLog('cmd vibrator_manager oneshot 350', msg, 'ok');
+      finishProcess(nId, 'success', msg);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal memicu motor getar perangkat.';
+      appendLog('vibrator test', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleTrimAllCaches = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Pangkas Cache Global Seluruh Aplikasi?',
+      message:
+        'Android akan menjalankan pm trim-caches untuk membersihkan berkas cache sementara di seluruh aplikasi tanpa menghapus akun atau data login Anda.',
+      details: 'pm trim-caches 999999999999999',
+      confirmLabel: 'Bersihkan Cache Sekarang',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Pembersihan Cache Global',
+      'Mengukur ruang kosong /data sebelum pemangkasan...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      progressProcess(nId, 'Menjalankan pm trim-caches di POCO M4 Pro...', 55);
+      const res = await client.trimAllAppCaches();
+      let summary = res.output;
+      if (res.beforeFreeKb !== null && res.afterFreeKb !== null) {
+        const freedKb = Math.max(0, res.afterFreeKb - res.beforeFreeKb);
+        const freedText =
+          freedKb >= 1024
+            ? `${(freedKb / 1024).toFixed(1)} MB`
+            : `${freedKb} KB`;
+        const freeNowGb = (res.afterFreeKb / (1024 * 1024)).toFixed(2);
+        summary = `Cache global dibersihkan · Ruang lega bertambah sekitar ${freedText} (Sisa /data: ${freeNowGb} GB).`;
+      }
+      setLastCacheTrimResult(summary);
+      await refreshHealthMetrics(client);
+      appendLog('pm trim-caches 999999999999999', summary, 'ok');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal memangkas cache global.';
+      appendLog('pm trim-caches', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleScanEmptyFolders = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Pindai Folder Kosong di /sdcard?',
+      message:
+        'Aplikasi akan mencari folder yatim piatu yang kosong tanpa file di penyimpanan internal untuk dirapikan.',
+      confirmLabel: 'Pindai Folder Kosong',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Pemindaian Folder Kosong',
+      'Mencari direktori kosong di /sdcard...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      progressProcess(nId, 'Memeriksa struktur direktori penyimpanan internal...', 60);
+      const dirs = await client.scanEmptyFoldersSdcard();
+      setEmptyFolders(dirs);
+      const summary =
+        dirs.length === 0
+          ? 'Tidak ditemukan folder kosong yang menumpuk di /sdcard.'
+          : `Ditemukan ${dirs.length} folder kosong di /sdcard.`;
+      appendLog('find /sdcard -type d -empty', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal memindai folder kosong.';
+      appendLog('scan empty folders', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleDeleteEmptyFolders = async (paths: string[]) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected() || paths.length === 0) return;
+    const confirmed = await confirmAction({
+      title: `Hapus ${paths.length} Folder Kosong?`,
+      message:
+        'Hanya direktori kosong yang dihapus menggunakan perintah aman rmdir (file dan folder berisi data tidak tersentuh).',
+      details: paths.slice(0, 8).join('\n'),
+      confirmLabel: 'Hapus Folder Kosong',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Hapus Folder Kosong',
+      `Menghapus ${paths.length} direktori kosong...`
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      const count = await client.deleteEmptyFoldersSdcard(paths);
+      const remaining = await client.scanEmptyFoldersSdcard();
+      setEmptyFolders(remaining);
+      await refreshHealthMetrics(client);
+      const summary = `${count} folder kosong berhasil dihapus dari /sdcard.`;
+      appendLog(`rmdir (${count} folder kosong)`, summary, 'ok');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal menghapus folder kosong.';
+      appendLog('rmdir empty folders', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleRefreshFocusReadabilityState = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const nId = startProcess(
+      'Baca Status Fokus & Keterbacaan',
+      'Membaca status Heads-Up, DND, Font Scale & Mode Gelap...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(60);
+      const st = await client.getFocusAndReadabilityState();
+      setFocusReadabilityState(st);
+      const summary = `Heads-Up: ${st.headsUpEnabled ? 'Aktif' : 'Mati'} · DND: ${st.dndActive ? 'Aktif' : 'Mati'} · Font: ${st.fontScale.toFixed(2)}x · Tema: ${st.darkMode}`;
+      appendLog('read focus & readability state', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal membaca status fokus & font.';
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleSetPerAppLocale = async (pkgId: string, localeTag: string) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Ubah Bahasa Aplikasi Spesifik?',
+      message:
+        localeTag === 'default'
+          ? `Bahasa aplikasi ${pkgId} akan dikembalikan mengikuti bahasa sistem.`
+          : `Bahasa tampilan untuk ${pkgId} akan diatur ke "${localeTag}" (khusus Android 13 / HyperOS).`,
+      confirmLabel: 'Terapkan Bahasa',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Atur Bahasa Per-Aplikasi',
+      `Mengirim pengaturan bahasa untuk ${pkgId}...`
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      const out = await client.setPerAppLocale(pkgId, localeTag);
+      appendLog(`cmd locale set-app-locales ${pkgId} --locales ${localeTag}`, out, 'ok');
+      finishProcess(nId, 'success', out);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mengatur bahasa aplikasi.';
+      appendLog(`cmd locale ${pkgId}`, msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleScanCustomRomReadiness = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const nId = startProcess(
+      'Cek Kesiapan Custom ROM',
+      'Membaca codename, status bootloader, slot A/B, dynamic partitions & ARB...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(70);
+      progressProcess(nId, 'Menganalisis partisi & bootloader perangkat...', 55);
+      const info = await client.getCustomRomReadiness();
+      setRomReadiness(info);
+      const summary = `${info.marketName} (${info.codename || 'unknown'}) · Bootloader: ${info.bootloaderLabel} · ${info.abUpdateSupport ? `A/B (${info.activeSlot || '_a'})` : 'A-Only'} · Treble/VNDK: ${info.vndkVersion || '-'}`;
+      appendLog('getprop custom-rom readiness', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal membaca kesiapan Custom ROM perangkat.';
+      appendLog('custom-rom readiness', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleRefreshMonetState = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const nId = startProcess(
+      'Baca Tema Material You',
+      'Membaca pengaturan Monet overlay & mode malam aktif...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(60);
+      const st = await client.getCurrentMonetSettings();
+      setMonetState(st);
+      const summary = `Aksen Seed: ${st.seedHex || 'Default Sistem'} · Gaya: ${st.themeStyle || 'TONAL_SPOT'} · Mode Gelap: ${st.darkMode}`;
+      appendLog('settings get secure theme_customization_overlay_packages', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal membaca pengaturan tema Monet aktif.';
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleApplyMonetTheme = async (seedHex: string, themeStyle: string) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Terapkan Warna Aksen Material You?',
+      message: `Palet warna sistem Android/HyperOS akan diperbarui memakai warna utama ${seedHex.toUpperCase()} dengan gaya ${themeStyle}.`,
+      details: 'settings put secure theme_customization_overlay_packages',
+      confirmLabel: 'Terapkan Tema Monet',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Terapkan Tema Material You',
+      `Mengatur aksen ${seedHex.toUpperCase()} (${themeStyle})...`
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      const out = await client.applyMaterialYouTheme(seedHex, themeStyle);
+      const updated = await client.getCurrentMonetSettings();
+      setMonetState(updated);
+      appendLog(`applyMaterialYouTheme ${seedHex} ${themeStyle}`, out, 'ok');
+      finishProcess(nId, 'success', out);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal menerapkan tema Material You.';
+      appendLog('applyMaterialYouTheme', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleResetMonetTheme = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Kembalikan Warna Aksen Material You ke Default?',
+      message:
+        'Pengaturan warna kustom Material You (Monet) akan dihapus agar sistem kembali memakai warna bawaan wallpaper.',
+      details: 'settings delete secure theme_customization_overlay_packages',
+      confirmLabel: 'Reset ke Default',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Reset Tema Material You',
+      'Mengembalikan aksen warna sistem ke bawaan...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      const out = await client.resetMaterialYouTheme();
+      const updated = await client.getCurrentMonetSettings();
+      setMonetState(updated);
+      appendLog('resetMaterialYouTheme', out, 'ok');
+      finishProcess(nId, 'success', out);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mereset tema Material You.';
+      appendLog('resetMaterialYouTheme', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handlePushWallpaper = async (pngBytes: Uint8Array, fileName: string) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const safeName = sanitizeLocalFilename(fileName) || 'POCO_Wallpaper_AMOLED.png';
+    const confirmed = await confirmAction({
+      title: 'Kirim Wallpaper AMOLED & Buka Pemilih Wallpaper?',
+      message: `Wallpaper FHD+ (${safeName}) akan dikirim ke /sdcard/Pictures/POCO_Themes/ di POCO M4 Pro dan layar HP akan membuka dialog pasang wallpaper.`,
+      confirmLabel: 'Kirim ke HP Sekarang',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Kirim Wallpaper AMOLED ke HP',
+      `Mengunggah ${safeName} (${formatBytes(pngBytes.length)}) via WebUSB...`
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      progressProcess(nId, 'Menyalin gambar FHD+ & memicu pemilih wallpaper...', 65);
+      const out = await client.pushAndApplyWallpaper(pngBytes, safeName);
+      appendLog(`push wallpaper ${safeName}`, out, 'ok');
+      finishProcess(nId, 'success', out);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mengirim wallpaper ke HP.';
+      appendLog(`push wallpaper ${safeName}`, msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handlePushMtzTheme = async (mtzBytes: Uint8Array, fileName: string) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const safeName = sanitizeLocalFilename(fileName) || 'POCO_Custom_Theme.mtz';
+    const confirmed = await confirmAction({
+      title: 'Kirim Paket Tema .MTZ ke POCO M4 Pro?',
+      message: `Paket tema ${safeName} (${formatBytes(mtzBytes.length)}) akan disalin ke /sdcard/MIUI/theme/ untuk diimpor lewat aplikasi Tema MIUI/HyperOS.`,
+      confirmLabel: 'Kirim Paket .MTZ',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Kirim Paket Tema .MTZ',
+      `Mengunggah ${safeName} ke /sdcard/MIUI/theme/...`
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      progressProcess(nId, 'Mengunggah arsip .MTZ ke penyimpanan tema MIUI...', 65);
+      const out = await client.pushMtzThemeFile(mtzBytes, safeName);
+      appendLog(`push mtz ${safeName}`, out, 'ok');
+      finishProcess(nId, 'success', out);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mengirim paket tema .MTZ ke HP.';
+      appendLog(`push mtz ${safeName}`, msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
   const handleToggleAdStep = (stepId: string) => {
     setCompletedAdSteps((prev) =>
       prev.includes(stepId)
@@ -3334,6 +4188,17 @@ function AppContent() {
                     junkItems={junkItems}
                     largeFiles={largeFiles}
                     specialAccessEntries={specialAccessEntries}
+                    installSources={installSources}
+                    deviceUsers={deviceUsers}
+                    defaultRoles={defaultRoles}
+                    quickDisplayState={quickDisplayState}
+                    idleDozeData={idleDozeData}
+                    hardwareInfo={hardwareInfo}
+                    emptyFolders={emptyFolders}
+                    lastCacheTrimResult={lastCacheTrimResult}
+                    focusReadabilityState={focusReadabilityState}
+                    romReadiness={romReadiness}
+                    monetState={monetState}
                     wirelessAdbInfo={wirelessAdbInfo}
                     pingOutput={pingOutput}
                     onConnectUsb={handleToggleUsb}
@@ -3359,6 +4224,24 @@ function AppContent() {
                     onToggleAppOp={handleToggleAppOp}
                     onScanSpecialAccess={handleScanSpecialAccess}
                     onRevokeSpecialAccess={handleRevokeSpecialAccess}
+                    onScanInstallSources={handleScanInstallSources}
+                    onScanDeviceUsers={handleScanDeviceUsers}
+                    onRemoveDualAppUserOrPackage={handleRemoveDualAppUserOrPackage}
+                    onScanDefaultRoles={handleScanDefaultRoles}
+                    onSetDefaultRole={handleSetDefaultRole}
+                    onRefreshQuickDisplayState={handleRefreshQuickDisplayState}
+                    onToggleDemoMode={handleToggleDemoMode}
+                    onLaunchAppOrIntent={handleLaunchAppOrIntent}
+                    onScanIdleDoze={handleScanIdleDoze}
+                    onRemoveDozeWhitelist={handleRemoveDozeWhitelist}
+                    onTriggerDeepDoze={handleTriggerDeepDoze}
+                    onScanHardwareInfo={handleScanHardwareInfo}
+                    onTestVibration={handleTestVibration}
+                    onTrimAllCaches={handleTrimAllCaches}
+                    onScanEmptyFolders={handleScanEmptyFolders}
+                    onDeleteEmptyFolders={handleDeleteEmptyFolders}
+                    onRefreshFocusReadabilityState={handleRefreshFocusReadabilityState}
+                    onSetPerAppLocale={handleSetPerAppLocale}
                     onAddToQueue={handleAddCustomPackage}
                     onCaptureScreenshot={handleCaptureScreenshot}
                     onCaptureMirrorFrame={handleCaptureMirrorFrame}
@@ -3375,6 +4258,12 @@ function AppContent() {
                     onDeleteLargeFile={handleDeleteLargeFile}
                     onBatchInstallApks={handleBatchInstallApks}
                     onRunTerminalCommand={handleRunTerminalCommand}
+                    onScanCustomRomReadiness={handleScanCustomRomReadiness}
+                    onRefreshMonetState={handleRefreshMonetState}
+                    onApplyMonetTheme={handleApplyMonetTheme}
+                    onResetMonetTheme={handleResetMonetTheme}
+                    onPushWallpaper={handlePushWallpaper}
+                    onPushMtzTheme={handlePushMtzTheme}
                   />
                 )}
 

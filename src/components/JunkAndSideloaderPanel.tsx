@@ -9,6 +9,8 @@ import {
   AlertCircle,
   Sparkles,
   HardDrive,
+  FolderX,
+  Layers,
 } from 'lucide-react';
 import { CLEAN_REPLACEMENT_APPS } from '../data/pocoPackages';
 import { formatBytes } from '../utils/apkBackupDb';
@@ -32,11 +34,16 @@ interface JunkAndSideloaderPanelProps {
   isExecuting: boolean;
   junkItems: JunkFolderItem[] | null;
   largeFiles: LargeSdcardFile[] | null;
+  emptyFolders: string[] | null;
+  lastCacheTrimResult: string | null;
   onScanJunk: () => void;
   onCleanJunkPaths: (paths: string[]) => void;
   onScanLargeFiles: (minSizeMb: number) => void;
   onDownloadLargeFile: (file: LargeSdcardFile) => void;
   onDeleteLargeFile: (file: LargeSdcardFile) => void;
+  onTrimAllCaches: () => void;
+  onScanEmptyFolders: () => void;
+  onDeleteEmptyFolders: (paths: string[]) => void;
   onBatchInstallApks: (files: FileList) => Promise<
     Array<{ filename: string; ok: boolean; message: string }>
   >;
@@ -47,11 +54,16 @@ export const JunkAndSideloaderPanel: React.FC<JunkAndSideloaderPanelProps> = ({
   isExecuting,
   junkItems,
   largeFiles,
+  emptyFolders,
+  lastCacheTrimResult,
   onScanJunk,
   onCleanJunkPaths,
   onScanLargeFiles,
   onDownloadLargeFile,
   onDeleteLargeFile,
+  onTrimAllCaches,
+  onScanEmptyFolders,
+  onDeleteEmptyFolders,
   onBatchInstallApks,
 }) => {
   const { notifyQuickProcess, confirmAction } = useProcessNotification();
@@ -332,6 +344,90 @@ export const JunkAndSideloaderPanel: React.FC<JunkAndSideloaderPanelProps> = ({
                       <span>Hapus</span>
                     </button>
                   </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Section 1C: Global App Cache Trimmer & Empty Folder Sweeper */}
+      <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-3 border-b border-slate-800/80">
+          <div>
+            <h2 className="text-base font-semibold text-slate-100 flex items-center gap-2">
+              <Layers className="w-4 h-4 text-emerald-400" />
+              <span>Sapu Bersih Cache Global &amp; Folder Kosong (/sdcard)</span>
+            </h2>
+            <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
+              Pangkas cache sementara seluruh aplikasi sekaligus lewat perintah sistem <code className="font-mono text-amber-300">pm trim-caches</code> tanpa menghapus data login, serta bersihkan folder kosong sisa aplikasi lama.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={!isUsbConnected || isExecuting}
+              onClick={onTrimAllCaches}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-400 text-slate-950 hover:bg-emerald-300 transition-colors cursor-pointer disabled:opacity-45 whitespace-nowrap"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Sapu Cache Semua App</span>
+            </button>
+            <button
+              type="button"
+              disabled={!isUsbConnected || isExecuting}
+              onClick={onScanEmptyFolders}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 transition-colors cursor-pointer disabled:opacity-45 whitespace-nowrap"
+            >
+              <FolderX className="w-3.5 h-3.5 text-amber-400" />
+              <span>Pindai Folder Kosong</span>
+            </button>
+          </div>
+        </div>
+
+        {lastCacheTrimResult && (
+          <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/35 text-xs text-emerald-300">
+            {lastCacheTrimResult}
+          </div>
+        )}
+
+        {!isUsbConnected ? (
+          <p className="text-xs text-slate-400">
+            Hubungkan USB untuk menyapu cache global aplikasi dan memindai folder kosong di memori HP.
+          </p>
+        ) : emptyFolders === null ? (
+          <p className="text-xs text-slate-400">
+            Klik &ldquo;Pindai Folder Kosong&rdquo; untuk menemukan direktori kosong (<code className="font-mono text-amber-300">0 byte</code>) yang mengotori penyimpanan internal.
+          </p>
+        ) : emptyFolders.length === 0 ? (
+          <div className="py-2 text-xs text-emerald-400 font-medium">
+            Bersih! Tidak ditemukan folder kosong pada kedalaman standar di /sdcard.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs text-slate-300 tabular-nums">
+                Ditemukan {emptyFolders.length} folder kosong di /sdcard
+              </span>
+              <button
+                type="button"
+                disabled={isExecuting}
+                onClick={() => onDeleteEmptyFolders(emptyFolders)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-500 text-white hover:bg-red-400 transition-colors disabled:opacity-45 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Hapus Semua ({emptyFolders.length})</span>
+              </button>
+            </div>
+            <div className="divide-y divide-slate-800/80 border border-slate-800 rounded-lg max-h-52 overflow-y-auto bg-[#0B0E15] px-3">
+              {emptyFolders.map((folderPath) => (
+                <div
+                  key={folderPath}
+                  className="py-2 flex items-center justify-between gap-2 text-xs font-mono text-slate-300"
+                >
+                  <span className="truncate">{folderPath}</span>
+                  <span className="text-[11px] text-slate-500 shrink-0">kosong</span>
                 </div>
               ))}
             </div>

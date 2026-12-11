@@ -22,11 +22,16 @@ import {
   ShieldAlert,
   BellOff,
   Crosshair,
+  ShieldCheck,
+  Vibrate,
+  Clock,
 } from 'lucide-react';
 import { COMMON_BACKGROUND_TARGETS, POCO_PACKAGES } from '../data/pocoPackages';
 import {
   BatteryDiagnosticsData,
   ForegroundActivityInfo,
+  HardwareDeepInfo,
+  IdleDozeAuditData,
   ThermalFpsSnapshot,
 } from '../utils/webAdb';
 import { useProcessNotification } from './ProcessNotificationContext';
@@ -64,6 +69,8 @@ interface DeviceMonitorPanelProps {
   ramProcesses: RamProcessItem[] | null;
   thermalFps: ThermalFpsSnapshot | null;
   foregroundActivity: ForegroundActivityInfo | null;
+  idleDozeData: IdleDozeAuditData | null;
+  hardwareInfo: HardwareDeepInfo | null;
   selectedIds: string[];
   screenshotUrl: string | null;
   onConnectUsb: () => void;
@@ -72,6 +79,11 @@ interface DeviceMonitorPanelProps {
   onScanRamProcesses: () => void;
   onSampleThermalFps: (silent?: boolean) => Promise<void> | void;
   onDetectForeground: (silent?: boolean) => Promise<void> | void;
+  onScanIdleDoze: () => Promise<void> | void;
+  onRemoveDozeWhitelist: (pkgId: string) => Promise<void> | void;
+  onTriggerDeepDoze: (restore?: boolean) => Promise<void> | void;
+  onScanHardwareInfo: () => Promise<void> | void;
+  onTestVibration: () => Promise<void> | void;
   onRunCommands: (title: string, commands: string[]) => Promise<void> | void;
   onAddToQueue: (pkgId: string) => void;
   onCaptureScreenshot: () => void;
@@ -86,6 +98,8 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
   ramProcesses,
   thermalFps,
   foregroundActivity,
+  idleDozeData,
+  hardwareInfo,
   selectedIds,
   screenshotUrl,
   onConnectUsb,
@@ -94,6 +108,11 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
   onScanRamProcesses,
   onSampleThermalFps,
   onDetectForeground,
+  onScanIdleDoze,
+  onRemoveDozeWhitelist,
+  onTriggerDeepDoze,
+  onScanHardwareInfo,
+  onTestVibration,
   onRunCommands,
   onAddToQueue,
   onCaptureScreenshot,
@@ -1000,6 +1019,220 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
                 </div>
               );
             })}
+          </div>
+        )}
+      </div>
+
+      {/* Hardware Deep Inspector & Vibration Test */}
+      <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-800/80">
+          <div>
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+              <ShieldCheck className="w-4 h-4 text-emerald-400" />
+              <span>
+                Inspektor Hardware Mendalam, Bootloader, zRAM &amp; Tes Getar
+              </span>
+            </div>
+            <p className="text-xs text-slate-400 mt-1 max-w-2xl">
+              Periksa versi MIUI/HyperOS asli, patch keamanan, status kunci Bootloader, alokasi zRAM, dan uji motor getar haptic langsung via ADB.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={isExecuting}
+              onClick={() => onTestVibration()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 disabled:opacity-45 cursor-pointer whitespace-nowrap"
+            >
+              <Vibrate className="w-3.5 h-3.5 text-amber-400" />
+              <span>Tes Getar HP</span>
+            </button>
+            <button
+              type="button"
+              disabled={isExecuting}
+              onClick={() => onScanHardwareInfo()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-400 text-slate-950 hover:bg-emerald-300 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Cek Info Hardware</span>
+            </button>
+          </div>
+        </div>
+
+        {!hardwareInfo ? (
+          <div className="py-4 text-xs text-slate-400">
+            Klik &ldquo;Cek Info Hardware&rdquo; untuk membaca detail sistem, status bootloader, operator, dan zRAM dari kernel POCO M4 Pro.
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-0.5">
+              <div className="text-[11px] text-slate-400">MIUI / HyperOS &amp; SDK</div>
+              <div className="font-semibold text-slate-100">{hardwareInfo.miuiVersion}</div>
+              <div className="text-[11px] text-slate-400">
+                SDK {hardwareInfo.sdkLevel} · Patch {hardwareInfo.securityPatch}
+              </div>
+            </div>
+            <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-0.5">
+              <div className="text-[11px] text-slate-400">Bootloader &amp; Verified</div>
+              <div className="font-semibold text-amber-300">{hardwareInfo.bootloaderStatus}</div>
+              <div className="text-[11px] text-slate-400">
+                Verified Boot: {hardwareInfo.verifiedBoot}
+              </div>
+            </div>
+            <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-0.5">
+              <div className="text-[11px] text-slate-400">Chipset &amp; zRAM Swap</div>
+              <div className="font-semibold text-slate-100">
+                {hardwareInfo.boardPlatform} ({hardwareInfo.hardwareName})
+              </div>
+              <div className="text-[11px] text-slate-400 tabular-nums">
+                RAM {hardwareInfo.ramTotalGb ?? '-'} GB · zRAM {hardwareInfo.zramUsedMb}/{hardwareInfo.zramTotalMb} MB
+              </div>
+            </div>
+            <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-0.5">
+              <div className="text-[11px] text-slate-400">Operator &amp; Uptime</div>
+              <div className="font-semibold text-sky-300 truncate">{hardwareInfo.operatorName}</div>
+              <div className="text-[11px] text-slate-400 truncate">
+                {hardwareInfo.uptimeText}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Doze Whitelist & Idle Wakelock Inspector */}
+      <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-3 border-b border-slate-800/80">
+          <div>
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+              <Clock className="w-4 h-4 text-amber-400" />
+              <span>
+                Audit Doze Whitelist &amp; Pemicu Bangun Standby (Idle Guard)
+              </span>
+            </div>
+            <p className="text-xs text-slate-400 mt-1 max-w-2xl">
+              Temukan aplikasi yang lolos dari penghemat baterai saat layar mati (<code className="font-mono text-amber-300">deviceidle whitelist</code>) dan aplikasi paling sering membangunkan CPU, lalu paksa masuk mode tidur dalam (Deep Doze).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={isExecuting}
+              onClick={() => onScanIdleDoze()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Audit Doze &amp; Wakeup</span>
+            </button>
+            <button
+              type="button"
+              disabled={isExecuting}
+              onClick={() => onTriggerDeepDoze(false)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 disabled:opacity-45 cursor-pointer whitespace-nowrap"
+            >
+              <Moon className="w-3.5 h-3.5 text-sky-400" />
+              <span>Paksa Deep Doze</span>
+            </button>
+            <button
+              type="button"
+              disabled={isExecuting}
+              onClick={() => onTriggerDeepDoze(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-800 bg-[#0B0E15] text-slate-400 hover:text-slate-200 disabled:opacity-45 cursor-pointer whitespace-nowrap"
+            >
+              <span>Reset Doze</span>
+            </button>
+          </div>
+        </div>
+
+        {!idleDozeData ? (
+          <div className="py-4 text-xs text-slate-400">
+            Klik &ldquo;Audit Doze &amp; Wakeup&rdquo; untuk memeriksa daftar pengecualian Doze dan alarm pemicu bangun di POCO M4 Pro.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Removable / Whitelisted apps */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs text-slate-300">
+                <span className="font-semibold">
+                  Pengecualian Doze ({idleDozeData.whitelist.filter((w) => w.removable).length} aplikasi pengguna)
+                </span>
+                <span className="font-mono text-[11px] text-amber-300">
+                  Status: {idleDozeData.deepDozeState}
+                </span>
+              </div>
+              <div className="divide-y divide-slate-800/70 rounded-lg border border-slate-800 bg-[#0B0E15] px-3 max-h-60 overflow-y-auto">
+                {idleDozeData.whitelist.filter((w) => w.removable).length === 0 ? (
+                  <p className="py-3 text-xs text-emerald-400">
+                    Tidak ada aplikasi pihak ketiga yang dikecualikan dari Doze.
+                  </p>
+                ) : (
+                  idleDozeData.whitelist
+                    .filter((w) => w.removable)
+                    .map((item) => (
+                      <div
+                        key={item.packageId}
+                        className="py-2 flex items-center justify-between gap-2 text-xs"
+                      >
+                        <span className="font-mono text-slate-200 truncate">
+                          {item.packageId}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={isExecuting}
+                          onClick={() => onRemoveDozeWhitelist(item.packageId)}
+                          className="px-2.5 py-1 text-[11px] font-semibold rounded border border-red-500/40 bg-red-500/10 text-red-300 hover:bg-red-500/20 disabled:opacity-45 cursor-pointer shrink-0"
+                        >
+                          Cabut Bebas Tidur
+                        </button>
+                      </div>
+                    ))
+                )}
+              </div>
+            </div>
+
+            {/* Top Alarm Wakeups */}
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-slate-300">
+                Aplikasi Paling Sering Membangunkan CPU (Alarm Wakeups)
+              </div>
+              <div className="divide-y divide-slate-800/70 rounded-lg border border-slate-800 bg-[#0B0E15] px-3 max-h-60 overflow-y-auto">
+                {idleDozeData.topWakeups.length === 0 ? (
+                  <p className="py-3 text-xs text-slate-400">
+                    Belum ada catatan wakeup alarm yang signifikan.
+                  </p>
+                ) : (
+                  idleDozeData.topWakeups.map((w) => (
+                    <div
+                      key={w.packageId}
+                      className="py-2 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <span className="font-mono text-slate-200 truncate">
+                        {w.packageId}
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="font-mono text-amber-300 tabular-nums">
+                          {w.wakeups}× wakeup
+                        </span>
+                        {!CRITICAL_IDS.has(w.packageId) && (
+                          <button
+                            type="button"
+                            disabled={isExecuting}
+                            onClick={() =>
+                              onRunCommands(`Batasi Wakeup ${w.packageId}`, [
+                                `cmd appops set ${w.packageId} WAKE_LOCK ignore`,
+                                `am set-standby-bucket ${w.packageId} restricted`,
+                              ])
+                            }
+                            className="px-2 py-0.5 text-[11px] rounded border border-slate-700 bg-[#12161F] text-slate-200 hover:border-amber-400/70 cursor-pointer"
+                          >
+                            Batasi
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
           </div>
         )}
       </div>

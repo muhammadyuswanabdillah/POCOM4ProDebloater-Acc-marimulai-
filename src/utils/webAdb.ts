@@ -2217,6 +2217,792 @@ export class WebAdbClient {
     }
   }
 
+  public async scanPackageInstallSources(): Promise<PackageInstallSourceInfo[]> {
+    const raw = await this.shell('pm list packages -i -3');
+    const items: PackageInstallSourceInfo[] = [];
+
+    raw.split(/\r?\n/).forEach((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      const m = trimmed.match(/^package:([^\s]+)\s+installer=([^\s]+)$/i);
+      if (!m) return;
+      const packageId = m[1].trim();
+      const rawInstaller = m[2].trim();
+      if (!isValidPackageId(packageId)) return;
+
+      let sourceCategory: PackageInstallSourceInfo['sourceCategory'] = 'other_store';
+      let installerLabel = rawInstaller;
+
+      if (rawInstaller === 'com.android.vending') {
+        sourceCategory = 'play_store';
+        installerLabel = 'Google Play Store';
+      } else if (
+        rawInstaller === 'com.xiaomi.mipicks' ||
+        rawInstaller === 'com.xiaomi.market'
+      ) {
+        sourceCategory = 'getapps';
+        installerLabel = 'Xiaomi GetApps';
+      } else if (
+        rawInstaller === 'null' ||
+        rawInstaller === 'com.google.android.packageinstaller' ||
+        rawInstaller === 'com.miui.packageinstaller' ||
+        rawInstaller === 'com.android.packageinstaller'
+      ) {
+        sourceCategory = 'sideload';
+        installerLabel =
+          rawInstaller === 'null'
+            ? 'Tanpa Sumber / Sideload ADB'
+            : 'Instalasi APK Manual';
+      } else if (rawInstaller === 'com.android.shell') {
+        sourceCategory = 'sideload';
+        installerLabel = 'Sideload USB ADB (shell)';
+      }
+
+      items.push({
+        packageId,
+        installerPackage: rawInstaller,
+        installerLabel,
+        sourceCategory,
+      });
+    });
+
+    const rank: Record<PackageInstallSourceInfo['sourceCategory'], number> = {
+      sideload: 0,
+      other_store: 1,
+      getapps: 2,
+      play_store: 3,
+    };
+
+    return items.sort(
+      (a, b) =>
+        rank[a.sourceCategory] - rank[b.sourceCategory] ||
+        a.packageId.localeCompare(b.packageId)
+    );
+  }
+
+  public async scanDeviceUsers(): Promise<DeviceUserProfile[]> {
+    const raw = await this.shell('pm list users');
+    const users: DeviceUserProfile[] = [];
+    const userRe = /UserInfo\{(\d+):([^:}]+):([0-9a-fA-F]+)\}/g;
+
+    for (const m of raw.matchAll(userRe)) {
+      const userId = Number(m[1]);
+      const name = m[2].trim();
+      const flagsHex = m[3].trim();
+      if (!Number.isFinite(userId)) continue;
+
+      let packages: string[] = [];
+      if (userId !== 0) {
+        try {
+          const pkgOut = await this.shell(`pm list packages -3 --user ${userId}`);
+          packages = pkgOut
+            .split(/\r?\n/)
+            .map((line) => line.replace(/^package:/, '').trim())
+            .filter((pkg) => isValidPackageId(pkg));
+        } catch {
+          packages = [];
+        }
+      }
+
+      users.push({
+        userId,
+        name,
+        flagsHex,
+        isDualAppProfile: userId === 999 || /xspace|dual/i.test(name),
+        packages,
+      });
+    }
+
+    return users.sort((a, b) => a.userId - b.userId);
+  }
+
+  public async removeDualAppUserOrPackage(
+    userId: number,
+    packageId?: string
+  ): Promise<string> {
+    if (!Number.isInteger(userId) || userId <= 0 || userId > 9999) {
+      throw new Error('User ID target tidak valid atau tidak boleh user utama (0).');
+    }
+
+    if (packageId) {
+      if (!isValidPackageId(packageId)) {
+        throw new Error('Package ID tidak valid.');
+      }
+      const out = await this.shell(`pm uninstall --user ${userId} ${packageId}`);
+      return (
+        out ||
+        `Paket ${packageId} pada profil User ${userId} berhasil dihapus.`
+      );
+    }
+
+    const out = await this.shell(`pm remove-user ${userId}`);
+    return (
+      out ||
+      `Perintah penghapusan profil User ${userId} selesai dijalankan.`
+    );
+  }
+
+  public async getDefaultRoleHolders(): Promise<DefaultRoleInfo[]> {
+    const roles: Array<{
+      role: DefaultRoleInfo['role'];
+      label: string;
+      description: string;
+    }> = [
+      {
+        role: 'android.app.role.BROWSER',
+        label: 'Browser Default',
+        description: 'Menangani tautan web HTTP/HTTPS dari semua aplikasi.',
+      },
+      {
+        role: 'android.app.role.HOME',
+        label: 'Launcher / Layar Utama',
+        description: 'Aplikasi layar beranda saat tombol Home ditekan.',
+      },
+      {
+        role: 'android.app.role.DIALER',
+        label: 'Aplikasi Telepon Default',
+        description: 'Menangani panggilan masuk/keluar dan tautan nomor telepon.',
+      },
+      {
+        role: 'android.app.role.SMS',
+        label: 'Aplikasi Pesan SMS Default',
+        description: 'Menerima dan mengirim SMS OTP serta pesan teks seluler.',
+      },
+      {
+        role: 'android.app.role.ASSISTANT',
+        label: 'Asisten Suara / Tombol Daya',
+        description: 'Asisten digital saat menahan tombol daya atau gestur sudut.',
+      },
+    ];
+
+    const outList = await Promise.all(
+      roles.map(async (item) => {
+        let holder: string | null = null;
+        try {
+          const raw = await this.shell(
+            `cmd role get-role-holders ${item.role} 2>/dev/null`
+          );
+          const candidate = raw
+            .split(/[\r\n,\s]+/)
+            .map((s) => s.trim())
+            .find((s) => isValidPackageId(s));
+          if (candidate) holder = candidate;
+        } catch {
+          holder = null;
+        }
+
+        if (!holder && item.role === 'android.app.role.HOME') {
+          try {
+            const homeOut = await this.shell(
+              'cmd shortcut get-default-launcher 2>/dev/null || pm resolve-activity -c android.intent.category.HOME -a android.intent.action.MAIN 2>/dev/null | grep packageName'
+            );
+            const m = homeOut.match(/([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)/);
+            if (m && isValidPackageId(m[1])) holder = m[1];
+          } catch {
+            // ignore fallback failure
+          }
+        }
+
+        return {
+          role: item.role,
+          label: item.label,
+          description: item.description,
+          currentPackage: holder,
+        };
+      })
+    );
+
+    return outList;
+  }
+
+  public async setDefaultRoleHolder(
+    role: string,
+    packageId: string
+  ): Promise<string> {
+    if (!ALLOWED_ANDROID_ROLES.has(role)) {
+      throw new Error('Role aplikasi default tidak diizinkan.');
+    }
+    if (!isValidPackageId(packageId)) {
+      throw new Error('Format Package ID tujuan tidak valid.');
+    }
+
+    const out = await this.shell(
+      `cmd role add-role-holder ${role} ${packageId}`
+    );
+    if (role === 'android.app.role.BROWSER') {
+      try {
+        await this.shell(`pm set-default-browser ${packageId} 2>/dev/null || true`);
+      } catch {
+        // ignore legacy fallback error
+      }
+    }
+    return (
+      out || `Aplikasi default untuk ${role.split('.').pop()} diatur ke ${packageId}.`
+    );
+  }
+
+  public async getQuickDisplayAndDemoState(): Promise<QuickDisplayDemoState> {
+    const raw = await this.shell(
+      [
+        'echo "TO=$(settings get system screen_off_timeout)"',
+        'echo "BR=$(settings get system screen_brightness)"',
+        'echo "BM=$(settings get system screen_brightness_mode)"',
+        'echo "ROT=$(settings get system accelerometer_rotation)"',
+        'echo "DEMO=$(settings get global sysui_demo_allowed)"',
+      ].join('; ')
+    );
+
+    const readNum = (key: string): number | null => {
+      const m = raw.match(new RegExp(`^${key}=(-?\\d+)`, 'm'));
+      if (!m) return null;
+      const n = Number(m[1]);
+      return Number.isFinite(n) ? n : null;
+    };
+
+    const timeoutMs = readNum('TO');
+    const brightness = readNum('BR');
+    const brightnessMode = readNum('BM');
+    const autoRotate = readNum('ROT');
+    const demoAllowed = readNum('DEMO');
+
+    return {
+      screenOffTimeoutMs: timeoutMs,
+      brightness,
+      autoBrightness: brightnessMode === 1,
+      autoRotate: autoRotate === 1,
+      demoModeEnabled: demoAllowed === 1,
+    };
+  }
+
+  public async applyDemoStatusBarMode(enable: boolean): Promise<string> {
+    if (enable) {
+      await this.shell(
+        [
+          'settings put global sysui_demo_allowed 1',
+          'am broadcast -a com.android.systemui.demo -e command enter',
+          'am broadcast -a com.android.systemui.demo -e command clock -e hhmm 1200',
+          'am broadcast -a com.android.systemui.demo -e command battery -e level 100 -e plugged false',
+          'am broadcast -a com.android.systemui.demo -e command network -e wifi show -e level 4 -e mobile show -e datatype 5g -e level 4',
+          'am broadcast -a com.android.systemui.demo -e command notifications -e visible false',
+        ].join(' && ')
+      );
+      return 'Mode Demo Status Bar aktif (Jam 12:00 · Baterai 100% · Sinyal penuh).';
+    }
+
+    await this.shell(
+      'am broadcast -a com.android.systemui.demo -e command exit && settings put global sysui_demo_allowed 0'
+    );
+    return 'Mode Demo Status Bar dimatikan kembali ke normal.';
+  }
+
+  public async launchAppOrIntentOnDevice(payload: {
+    type: 'package' | 'url' | 'tel';
+    value: string;
+  }): Promise<string> {
+    const val = payload.value.trim();
+    if (!val) {
+      throw new Error('Target peluncuran tidak boleh kosong.');
+    }
+
+    if (payload.type === 'package') {
+      if (!isValidPackageId(val)) {
+        throw new Error('Package ID aplikasi tidak valid.');
+      }
+      const out = await this.shell(
+        `monkey -p ${val} -c android.intent.category.LAUNCHER 1`
+      );
+      return out || `Aplikasi ${val} dibuka di layar POCO M4 Pro.`;
+    }
+
+    if (payload.type === 'url') {
+      if (
+        !/^https?:\/\/[^\s"'`$;|&<>\\]+$/i.test(val) ||
+        val.length > 500
+      ) {
+        throw new Error(
+          'URL harus diawali http:// atau https:// dan tidak boleh mengandung spasi atau karakter shell.'
+        );
+      }
+      const out = await this.shell(
+        `am start -a android.intent.action.VIEW -d "${val}"`
+      );
+      return out || `Tautan ${val} dibuka di browser perangkat.`;
+    }
+
+    const cleanTel = val.replace(/\s+/g, '');
+    if (!/^[0-9+*#]{2,20}$/.test(cleanTel)) {
+      throw new Error('Format nomor telepon / kode dial tidak valid.');
+    }
+    const out = await this.shell(
+      `am start -a android.intent.action.DIAL -d "tel:${cleanTel}"`
+    );
+    return out || `Dialer dibuka dengan nomor ${cleanTel}.`;
+  }
+
+  public async scanIdleAndDozeWhitelist(): Promise<IdleDozeAuditData> {
+    const [wlRaw, stateRaw, alarmRaw] = await Promise.all([
+      this.shell('dumpsys deviceidle whitelist 2>/dev/null'),
+      this.shell('dumpsys deviceidle get deep 2>/dev/null'),
+      this.shell(
+        "dumpsys alarm 2>/dev/null | grep -E 'wakeups|Wakeups|u0a' | head -n 60"
+      ),
+    ]);
+
+    const whitelist: DozeWhitelistEntry[] = [];
+    const seen = new Set<string>();
+    wlRaw.split(/\r?\n/).forEach((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      const m = trimmed.match(/^(system-excidle|system|user):([^,\s]+)(?:,(\d+))?/i);
+      if (m) {
+        const type = m[1].toLowerCase() as DozeWhitelistEntry['type'];
+        const pkg = m[2].trim();
+        if (isValidPackageId(pkg) && !seen.has(pkg)) {
+          seen.add(pkg);
+          whitelist.push({
+            packageId: pkg,
+            type,
+            removable: type === 'user',
+          });
+        }
+        return;
+      }
+      const pkgFallback = trimmed.replace(/^[+-]/, '').split(',')[0].trim();
+      if (isValidPackageId(pkgFallback) && !seen.has(pkgFallback)) {
+        seen.add(pkgFallback);
+        whitelist.push({
+          packageId: pkgFallback,
+          type: 'user',
+          removable: true,
+        });
+      }
+    });
+
+    whitelist.sort((a, b) => Number(b.removable) - Number(a.removable) || a.packageId.localeCompare(b.packageId));
+
+    const wakeMap = new Map<string, number>();
+    alarmRaw.split(/\r?\n/).forEach((line) => {
+      const wakeMatch = line.match(/(\d+)\s+wakeups/i);
+      const pkgMatch = line.match(/u0a\d+:([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)/);
+      if (wakeMatch && pkgMatch && isValidPackageId(pkgMatch[1])) {
+        const pkg = pkgMatch[1];
+        const count = Number(wakeMatch[1]);
+        if (Number.isFinite(count) && count > 0) {
+          wakeMap.set(pkg, (wakeMap.get(pkg) ?? 0) + count);
+        }
+      }
+    });
+
+    const topWakeups = Array.from(wakeMap.entries())
+      .map(([packageId, wakeups]) => ({ packageId, wakeups }))
+      .sort((a, b) => b.wakeups - a.wakeups)
+      .slice(0, 12);
+
+    return {
+      deepDozeState: stateRaw.trim() || 'UNKNOWN',
+      whitelist,
+      topWakeups,
+    };
+  }
+
+  public async removeFromDozeWhitelist(packageId: string): Promise<string> {
+    if (!isValidPackageId(packageId)) {
+      throw new Error('Format Package ID tidak valid.');
+    }
+    const out = await this.shell(`dumpsys deviceidle whitelist -${packageId}`);
+    return (
+      out ||
+      `${packageId} dihapus dari pengecualian Doze (kini ikut hemat baterai saat layar mati).`
+    );
+  }
+
+  public async triggerDeepDozeNow(restore = false): Promise<string> {
+    if (restore) {
+      await this.shell(
+        'dumpsys deviceidle unforce 2>/dev/null; dumpsys battery reset 2>/dev/null'
+      );
+      return 'Status Deep Doze & simulasi baterai dikembalikan ke normal.';
+    }
+    const out = await this.shell(
+      'dumpsys deviceidle enable all 2>/dev/null; dumpsys deviceidle force-idle deep 2>/dev/null || dumpsys deviceidle force-idle'
+    );
+    const curState = await this.shell('dumpsys deviceidle get deep 2>/dev/null');
+    return (
+      out || `HP dipaksa masuk mode hemat tidur (${curState.trim() || 'IDLE'}).`
+    );
+  }
+
+  public async trimAllAppCaches(): Promise<{
+    output: string;
+    beforeFreeKb: number | null;
+    afterFreeKb: number | null;
+  }> {
+    const parseAvailKb = (dfOut: string): number | null => {
+      const lines = dfOut.trim().split(/\r?\n/);
+      const last = lines[lines.length - 1] || '';
+      const cols = last.trim().split(/\s+/);
+      if (cols.length >= 4) {
+        const kb = Number(cols[3]);
+        return Number.isFinite(kb) ? kb : null;
+      }
+      return null;
+    };
+
+    const beforeOut = await this.shell('df -k /data 2>/dev/null');
+    const beforeFreeKb = parseAvailKb(beforeOut);
+
+    const trimOut = await this.shell('pm trim-caches 999999999999999');
+
+    const afterOut = await this.shell('df -k /data 2>/dev/null');
+    const afterFreeKb = parseAvailKb(afterOut);
+
+    return {
+      output: trimOut || 'Pemangkasan cache sistem seluruh aplikasi selesai.',
+      beforeFreeKb,
+      afterFreeKb,
+    };
+  }
+
+  public async scanEmptyFoldersSdcard(): Promise<string[]> {
+    const out = await this.shell(
+      'find /sdcard -mindepth 2 -maxdepth 4 -type d -empty 2>/dev/null | head -n 60'
+    );
+    return out
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(
+        (p) =>
+          p.startsWith('/sdcard/') &&
+          p !== '/sdcard/Android/data' &&
+          p !== '/sdcard/Android/obb' &&
+          !p.includes('..') &&
+          !/["`$\r\n]/.test(p)
+      );
+  }
+
+  public async deleteEmptyFoldersSdcard(paths: string[]): Promise<number> {
+    const safePaths = paths.filter(
+      (p) =>
+        p.startsWith('/sdcard/') &&
+        p !== '/sdcard/' &&
+        p !== '/sdcard/Android/data' &&
+        !p.includes('..') &&
+        !/["`$\r\n]/.test(p)
+    );
+    let removed = 0;
+    for (const p of safePaths) {
+      await this.shell(`rmdir "${p}" 2>/dev/null || true`);
+      removed++;
+    }
+    return removed;
+  }
+
+  public async getHardwareDeepDiagnostics(): Promise<HardwareDeepInfo> {
+    const [propsRaw, memRaw, swapsRaw, uptimeRaw] = await Promise.all([
+      this.shell(
+        [
+          'echo "MIUI=$(getprop ro.miui.ui.version.name)"',
+          'echo "PATCH=$(getprop ro.build.version.security_patch)"',
+          'echo "BOARD=$(getprop ro.board.platform)"',
+          'echo "HW=$(getprop ro.boot.hardware)"',
+          'echo "LOCKED=$(getprop ro.boot.flash.locked)"',
+          'echo "VBOOT=$(getprop ro.boot.verifiedbootstate)"',
+          'echo "OP=$(getprop gsm.operator.alpha)"',
+          'echo "MOD=$(getprop ro.product.mod_device)"',
+          'echo "SDK=$(getprop ro.build.version.sdk)"',
+        ].join('; ')
+      ),
+      this.shell('grep -E "MemTotal|MemAvailable" /proc/meminfo 2>/dev/null'),
+      this.shell('cat /proc/swaps 2>/dev/null'),
+      this.shell('uptime -p 2>/dev/null || uptime'),
+    ]);
+
+    const readProp = (k: string): string => {
+      const m = propsRaw.match(new RegExp(`^${k}=(.*)$`, 'm'));
+      return m && m[1].trim() ? m[1].trim() : '-';
+    };
+
+    const memTotalMatch = memRaw.match(/MemTotal:\s+(\d+)/);
+    const ramTotalGb = memTotalMatch
+      ? Math.round((Number(memTotalMatch[1]) / (1024 * 1024)) * 10) / 10
+      : null;
+
+    let zramTotalMb = 0;
+    let zramUsedMb = 0;
+    swapsRaw.split(/\r?\n/).forEach((line) => {
+      const cols = line.trim().split(/\s+/);
+      if (cols.length >= 4 && cols[0].startsWith('/dev/')) {
+        const sizeKb = Number(cols[2]);
+        const usedKb = Number(cols[3]);
+        if (Number.isFinite(sizeKb)) zramTotalMb += Math.round(sizeKb / 1024);
+        if (Number.isFinite(usedKb)) zramUsedMb += Math.round(usedKb / 1024);
+      }
+    });
+
+    const lockedRaw = readProp('LOCKED');
+    const bootloaderStatus =
+      lockedRaw === '1'
+        ? 'Terkunci (Locked / Resmi)'
+        : lockedRaw === '0'
+        ? 'Terbuka (Unlocked)'
+        : `Status: ${lockedRaw}`;
+
+    return {
+      miuiVersion: readProp('MIUI'),
+      securityPatch: readProp('PATCH'),
+      boardPlatform: readProp('BOARD'),
+      hardwareName: readProp('HW'),
+      bootloaderStatus,
+      verifiedBoot: readProp('VBOOT'),
+      operatorName: readProp('OP'),
+      sdkLevel: readProp('SDK'),
+      ramTotalGb,
+      zramTotalMb,
+      zramUsedMb,
+      uptimeText: uptimeRaw.trim() || '-',
+    };
+  }
+
+  public async testDeviceVibration(durationMs = 350): Promise<string> {
+    const safeMs = Math.max(80, Math.min(1200, Math.round(durationMs)));
+    await this.shell(
+      `cmd vibrator_manager synced -d ${safeMs} oneshot ${safeMs} 2>/dev/null || cmd vibrator vibrate ${safeMs} poco_hw_test 2>/dev/null`
+    );
+    return `Sinyal getar (${safeMs} ms) dikirim ke motor haptic perangkat.`;
+  }
+
+  public async getFocusAndReadabilityState(): Promise<FocusReadabilityState> {
+    const raw = await this.shell(
+      [
+        'echo "HU=$(settings get global heads_up_notifications_enabled)"',
+        'echo "ZEN=$(settings get global zen_mode)"',
+        'echo "BM=$(settings get system screen_brightness_mode)"',
+        'echo "FS=$(settings get system font_scale)"',
+        'echo "NIGHT=$(cmd uimode night 2>/dev/null)"',
+      ].join('; ')
+    );
+
+    const readVal = (key: string): string => {
+      const m = raw.match(new RegExp(`^${key}=(.*)$`, 'm'));
+      return m ? m[1].trim() : '';
+    };
+
+    const huRaw = readVal('HU');
+    const zenRaw = Number(readVal('ZEN'));
+    const bmRaw = Number(readVal('BM'));
+    const fsRaw = Number(readVal('FS'));
+    const nightRaw = readVal('NIGHT').toLowerCase();
+
+    return {
+      headsUpEnabled: huRaw !== '0',
+      dndActive: Number.isFinite(zenRaw) && zenRaw > 0,
+      autoBrightness: bmRaw === 1,
+      fontScale: Number.isFinite(fsRaw) && fsRaw >= 0.5 && fsRaw <= 2.0 ? fsRaw : 1.0,
+      darkMode: nightRaw.includes('yes') ? 'yes' : nightRaw.includes('no') ? 'no' : 'auto',
+    };
+  }
+
+  public async setPerAppLocale(
+    packageId: string,
+    localeTag: string
+  ): Promise<string> {
+    if (!isValidPackageId(packageId)) {
+      throw new Error('Package ID aplikasi tidak valid.');
+    }
+    const cleanLocale = localeTag.trim();
+    if (!/^(default|[a-zA-Z]{2,3}(?:-[a-zA-Z0-9]{2,4})?)$/.test(cleanLocale)) {
+      throw new Error('Kode bahasa tidak valid (gunakan id-ID, en-US, atau default).');
+    }
+
+    const arg = cleanLocale === 'default' ? '""' : cleanLocale;
+    const out = await this.shell(
+      `cmd locale set-app-locales ${packageId} --locales ${arg}`
+    );
+    if (/unknown command|can't find service|exception/i.test(out)) {
+      throw new Error(
+        'Fitur bahasa per-aplikasi membutuhkan Android 13 / HyperOS pada perangkat.'
+      );
+    }
+    return (
+      out ||
+      (cleanLocale === 'default'
+        ? `Bahasa ${packageId} dikembalikan mengikuti sistem.`
+        : `Bahasa aplikasi ${packageId} diatur ke "${cleanLocale}".`)
+    );
+  }
+
+  public async getCustomRomReadiness(): Promise<CustomRomReadinessInfo> {
+    const raw = await this.shell(
+      [
+        'echo "DEV=$(getprop ro.product.device)"',
+        'echo "MOD=$(getprop ro.product.model)"',
+        'echo "MKT=$(getprop ro.product.marketname)"',
+        'echo "BRD=$(getprop ro.board.platform)"',
+        'echo "AND=$(getprop ro.build.version.release)"',
+        'echo "SDK=$(getprop ro.build.version.sdk)"',
+        'echo "MIUI=$(getprop ro.miui.ui.version.name)"',
+        'echo "LOCK=$(getprop ro.boot.flash.locked)"',
+        'echo "VBOOT=$(getprop ro.boot.verifiedbootstate)"',
+        'echo "SLOT=$(getprop ro.boot.slot_suffix)"',
+        'echo "DYN=$(getprop ro.boot.dynamic_partitions)"',
+        'echo "AB=$(getprop ro.build.ab_update)"',
+        'echo "ANTI=$(getprop ro.boot.anti)"',
+        'echo "TREBLE=$(getprop ro.treble.enabled)"',
+        'echo "VNDK=$(getprop ro.vndk.version)"',
+      ].join('; ')
+    );
+
+    const readVal = (key: string): string => {
+      const m = raw.match(new RegExp(`^${key}=(.*)$`, 'm'));
+      return m && m[1].trim() ? m[1].trim() : '-';
+    };
+
+    const codename = readVal('DEV').toLowerCase();
+    const lockRaw = readVal('LOCK');
+    const bootloaderUnlocked =
+      lockRaw === '0' ? true : lockRaw === '1' ? false : null;
+
+    let variantDetected: CustomRomReadinessInfo['variantDetected'] = 'other';
+    if (codename === 'fleur' || codename === 'miel') {
+      variantDetected = '4g_fleur';
+    } else if (codename === 'evergreen' || codename === 'opal') {
+      variantDetected = '5g_evergreen';
+    }
+
+    return {
+      codename: readVal('DEV'),
+      marketName: readVal('MKT') !== '-' ? readVal('MKT') : readVal('MOD'),
+      variantDetected,
+      boardPlatform: readVal('BRD'),
+      androidVersion: readVal('AND'),
+      sdkLevel: readVal('SDK'),
+      miuiVersion: readVal('MIUI'),
+      bootloaderUnlocked,
+      bootloaderLabel:
+        lockRaw === '0'
+          ? 'Terbuka (Unlocked / Siap Flash Recovery)'
+          : lockRaw === '1'
+          ? 'Terkunci (Locked / Wajib Mi Unlock dulu)'
+          : `Tidak Diketahui (${lockRaw})`,
+      verifiedBootState: readVal('VBOOT'),
+      activeSlot: readVal('SLOT') !== '-' ? readVal('SLOT') : 'Non-A/B',
+      dynamicPartitions: readVal('DYN') === 'true',
+      abUpdateSupport: readVal('AB') === 'true',
+      antiRollbackIndex: readVal('ANTI'),
+      trebleEnabled: readVal('TREBLE') === 'true',
+      vndkVersion: readVal('VNDK'),
+    };
+  }
+
+  public async getCurrentMonetSettings(): Promise<MonetThemeState> {
+    const raw = await this.shell(
+      [
+        'echo "MONET=$(settings get secure theme_customization_overlay_packages)"',
+        'echo "NIGHT=$(cmd uimode night 2>/dev/null)"',
+      ].join('; ')
+    );
+    const monetMatch = raw.match(/^MONET=(.*)$/m);
+    const nightMatch = raw.match(/^NIGHT=(.*)$/m);
+    const rawJson =
+      monetMatch && monetMatch[1].trim() && monetMatch[1].trim() !== 'null'
+        ? monetMatch[1].trim()
+        : '{}';
+    const nightLower = (nightMatch?.[1] ?? '').toLowerCase();
+
+    let seedHex: string | null = null;
+    let themeStyle: string | null = null;
+    try {
+      const parsed = JSON.parse(rawJson) as Record<string, string>;
+      const pal =
+        parsed['android.theme.customization.system_palette'] ||
+        parsed['android.theme.customization.accent_color'];
+      if (typeof pal === 'string' && /^[0-9a-fA-F]{6,8}$/.test(pal)) {
+        seedHex = `#${pal.slice(-6).toUpperCase()}`;
+      }
+      if (typeof parsed['android.theme.customization.theme_style'] === 'string') {
+        themeStyle = parsed['android.theme.customization.theme_style'];
+      }
+    } catch {
+      // Non-JSON or empty Monet setting
+    }
+
+    return {
+      seedHex,
+      themeStyle,
+      rawJson,
+      darkMode: nightLower.includes('yes')
+        ? 'yes'
+        : nightLower.includes('no')
+        ? 'no'
+        : 'auto',
+    };
+  }
+
+  public async applyMaterialYouTheme(
+    seedHex: string,
+    themeStyle: string
+  ): Promise<string> {
+    const cleanHex = seedHex.trim();
+    if (!/^#[0-9a-fA-F]{6}$/.test(cleanHex)) {
+      throw new Error('Kode warna hex aksen tidak valid (harus #RRGGBB).');
+    }
+    if (!ALLOWED_MONET_STYLES.has(themeStyle)) {
+      throw new Error('Gaya palet Material You tidak valid.');
+    }
+    const bareHex = cleanHex.slice(1).toUpperCase();
+    const payload = JSON.stringify({
+      'android.theme.customization.system_palette': bareHex,
+      'android.theme.customization.accent_color': bareHex,
+      'android.theme.customization.theme_style': themeStyle,
+      'android.theme.customization.color_source': 'preset',
+    });
+
+    await this.shell(
+      `settings put secure theme_customization_overlay_packages '${payload}'`
+    );
+    return `Tema aksen Material You (${cleanHex} · ${themeStyle}) berhasil diterapkan ke sistem.`;
+  }
+
+  public async resetMaterialYouTheme(): Promise<string> {
+    await this.shell(
+      'settings delete secure theme_customization_overlay_packages'
+    );
+    return 'Palet Material You dikembalikan ke warna otomatis mengikuti wallpaper.';
+  }
+
+  public async pushAndApplyWallpaper(
+    pngBytes: Uint8Array,
+    fileName: string
+  ): Promise<string> {
+    const cleanName = sanitizeLocalFilename(fileName).replace(/\.png$/i, '') + '.png';
+    const remoteDir = '/sdcard/Pictures/POCO_Themes';
+    const remotePath = `${remoteDir}/${cleanName}`;
+    await this.shell(`mkdir -p "${remoteDir}"`);
+    await this.pushFile(remotePath, pngBytes);
+    await this.shell(
+      `am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file://${remotePath}" >/dev/null 2>&1 || true`
+    );
+    await this.shell(
+      'am start -a android.intent.action.SET_WALLPAPER >/dev/null 2>&1 || true'
+    );
+    return `Wallpaper tersimpan di ${remotePath} dan pemilih wallpaper dibuka di layar HP.`;
+  }
+
+  public async pushMtzThemeFile(
+    mtzBytes: Uint8Array,
+    fileName: string
+  ): Promise<string> {
+    const cleanName = sanitizeLocalFilename(fileName).replace(/\.mtz$/i, '') + '.mtz';
+    const remoteDir = '/sdcard/MIUI/theme';
+    const remotePath = `${remoteDir}/${cleanName}`;
+    await this.shell(`mkdir -p "${remoteDir}"`);
+    await this.pushFile(remotePath, mtzBytes);
+    await this.shell(
+      'monkey -p com.android.thememanager -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true'
+    );
+    return `Paket tema dikirim ke ${remotePath} dan aplikasi Tema MIUI dibuka.`;
+  }
+
   public async rebootDevice(
     target: 'system' | 'recovery' | 'bootloader'
   ): Promise<void> {
@@ -2255,6 +3041,119 @@ export class WebAdbClient {
     this.interfaceNumber = -1;
   }
 }
+
+export interface DozeWhitelistEntry {
+  packageId: string;
+  type: 'user' | 'system' | 'system-excidle';
+  removable: boolean;
+}
+
+export interface IdleDozeAuditData {
+  deepDozeState: string;
+  whitelist: DozeWhitelistEntry[];
+  topWakeups: Array<{ packageId: string; wakeups: number }>;
+}
+
+export interface HardwareDeepInfo {
+  miuiVersion: string;
+  securityPatch: string;
+  boardPlatform: string;
+  hardwareName: string;
+  bootloaderStatus: string;
+  verifiedBoot: string;
+  operatorName: string;
+  sdkLevel: string;
+  ramTotalGb: number | null;
+  zramTotalMb: number;
+  zramUsedMb: number;
+  uptimeText: string;
+}
+
+export interface FocusReadabilityState {
+  headsUpEnabled: boolean;
+  dndActive: boolean;
+  autoBrightness: boolean;
+  fontScale: number;
+  darkMode: 'yes' | 'no' | 'auto';
+}
+
+export interface CustomRomReadinessInfo {
+  codename: string;
+  marketName: string;
+  variantDetected: '4g_fleur' | '5g_evergreen' | 'other';
+  boardPlatform: string;
+  androidVersion: string;
+  sdkLevel: string;
+  miuiVersion: string;
+  bootloaderUnlocked: boolean | null;
+  bootloaderLabel: string;
+  verifiedBootState: string;
+  activeSlot: string;
+  dynamicPartitions: boolean;
+  abUpdateSupport: boolean;
+  antiRollbackIndex: string;
+  trebleEnabled: boolean;
+  vndkVersion: string;
+}
+
+export interface MonetThemeState {
+  seedHex: string | null;
+  themeStyle: string | null;
+  rawJson: string;
+  darkMode: 'yes' | 'no' | 'auto';
+}
+
+const ALLOWED_MONET_STYLES = new Set<string>([
+  'TONAL_SPOT',
+  'VIBRANT',
+  'EXPRESSIVE',
+  'SPRITZ',
+  'RAINBOW',
+  'FRUIT_SALAD',
+]);
+
+export interface PackageInstallSourceInfo {
+  packageId: string;
+  installerPackage: string;
+  installerLabel: string;
+  sourceCategory: 'play_store' | 'getapps' | 'sideload' | 'other_store';
+}
+
+export interface DeviceUserProfile {
+  userId: number;
+  name: string;
+  flagsHex: string;
+  isDualAppProfile: boolean;
+  packages: string[];
+}
+
+export interface DefaultRoleInfo {
+  role:
+    | 'android.app.role.BROWSER'
+    | 'android.app.role.HOME'
+    | 'android.app.role.DIALER'
+    | 'android.app.role.SMS'
+    | 'android.app.role.ASSISTANT';
+  label: string;
+  description: string;
+  currentPackage: string | null;
+}
+
+export interface QuickDisplayDemoState {
+  screenOffTimeoutMs: number | null;
+  brightness: number | null;
+  autoBrightness: boolean;
+  autoRotate: boolean;
+  demoModeEnabled: boolean;
+}
+
+const ALLOWED_ANDROID_ROLES = new Set<string>([
+  'android.app.role.BROWSER',
+  'android.app.role.HOME',
+  'android.app.role.DIALER',
+  'android.app.role.SMS',
+  'android.app.role.ASSISTANT',
+]);
 
 export interface ForegroundActivityInfo {
   packageId: string | null;

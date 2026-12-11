@@ -27,6 +27,168 @@ export const UPDATE_CATEGORIES: Array<'Semua' | UpdateCategory> = [
 ];
 
 export const UPDATE_LOGS: UpdateLogItem[] = [
+  // === v2.4 ===
+  {
+    id: 'v2.4-custom-rom-assistant',
+    version: 'v2.4',
+    batchTitle: 'Asisten Custom ROM & Tema Generator Studio',
+    category: 'Kontrol & Utilitas',
+    title: 'Asisten Kesiapan Custom ROM & Generator Skrip Flash (4G fleur / 5G evergreen)',
+    description:
+      'Memeriksa kesiapan instalasi Custom ROM secara langsung via ADB (codename, status Unlock Bootloader, Verified Boot, slot A/B, Dynamic Partitions & Anti-Rollback) serta menghasilkan skrip instalasi Fastboot & ADB Sideload (.BAT / .SH) siap pakai.',
+    highlights: [
+      'Mendukung metode ADB Sideload (AOSP/PixelOS/LineageOS), TWRP/OrangeFox ZIP, dan Fastboot Xiaomi.eu',
+      'Tombol reboot cepat ke mode Fastboot/Bootloader & Recovery tanpa memodifikasi partisi berisiko langsung dari browser',
+    ],
+  },
+  {
+    id: 'v2.4-theme-generator-studio',
+    version: 'v2.4',
+    batchTitle: 'Asisten Custom ROM & Tema Generator Studio',
+    category: 'Optimasi & Layar',
+    title: 'Tema Generator Studio: Material You Monet, Wallpaper AMOLED & Paket .MTZ',
+    description:
+      'Mengkustomisasi palet warna sistem Material You (Monet) secara langsung lewat ADB, mendesain wallpaper AMOLED FHD+ 1080×2400 beresolusi penuh dengan pratinjau kanvas langsung, serta merakit arsip tema MIUI/HyperOS (.MTZ) siap impor.',
+    highlights: [
+      '6 preset warna aksen + pemilih hex kustom & 5 gaya kontras Monet langsung ke sistem Android/HyperOS',
+      'Generator paket tema .MTZ (description.xml, theme_values.xml, wallpaper & pratinjau) dengan opsi unduh ke PC atau kirim langsung ke /sdcard/MIUI/theme/',
+    ],
+  },
+
+  // === v2.3 ===
+  {
+    id: 'v2.3-idle-doze-guard',
+    version: 'v2.3',
+    batchTitle: 'Audit Doze Standby, Sapu Cache Global, Hardware Inspector, Mode Fokus & Locale',
+    category: 'Privasi & Iklan',
+    title: 'Audit Doze Whitelist & Penyedot Baterai Standby (Idle & Wakelock Guard)',
+    description:
+      'Memeriksa status Deep Doze sistem, daftar aplikasi yang bebas dari penghematan tidur, dan pemicu alarm wakeup terbanyak agar baterai HP tidak boros saat layar mati.',
+    highlights: [
+      'Hapus pengecualian Doze aplikasi pihak ketiga langsung via dumpsys deviceidle whitelist',
+      'Tombol paksa masuk mode tidur Deep Doze secara instan maupun kembalikan ke normal',
+    ],
+  },
+  {
+    id: 'v2.3-global-cache-empty-sweeper',
+    version: 'v2.3',
+    batchTitle: 'Audit Doze Standby, Sapu Cache Global, Hardware Inspector, Mode Fokus & Locale',
+    category: 'Backup & File',
+    title: 'Sapu Bersih Cache Global & Folder Kosong (/sdcard)',
+    description:
+      'Memangkas seluruh berkas cache sementara di HP dalam sekali klik memakai pm trim-caches sambil menghitung selisih ruang kosong /data sebelum & sesudah pembersihan.',
+    highlights: [
+      'Memindai folder yatim piatu kosong di /sdcard tanpa menyentuh direktori berisi data',
+      'Menghapus folder kosong secara aman dengan perintah rmdir tervalidasi',
+    ],
+  },
+  {
+    id: 'v2.3-hardware-deep-inspector',
+    version: 'v2.3',
+    batchTitle: 'Audit Doze Standby, Sapu Cache Global, Hardware Inspector, Mode Fokus & Locale',
+    category: 'Kontrol & Utilitas',
+    title: 'Inspektor Hardware Mendalam, Status Bootloader, zRAM & Tes Getar',
+    description:
+      'Membaca informasi sistem inti meliputi versi MIUI/HyperOS, Security Patch, chipset, status kunci Bootloader, Verified Boot, swap zRAM aktif, serta uptime perangkat.',
+    highlights: [
+      'Tombol Tes Motor Getar (350 ms) langsung lewat ADB untuk memeriksa fungsi haptic perangkat',
+      'Menampilkan status Locked/Unlocked bootloader serta rincian pemakaian zRAM',
+    ],
+  },
+  {
+    id: 'v2.3-game-focus-mode',
+    version: 'v2.3',
+    batchTitle: 'Audit Doze Standby, Sapu Cache Global, Hardware Inspector, Mode Fokus & Locale',
+    category: 'Optimasi & Layar',
+    title: 'Mode Fokus Game & Anti-Gangguan (DND, Heads-Up Off & Brightness Lock)',
+    description:
+      'Profil konsentrasi 1-klik untuk mematikan banner notifikasi mengambang (heads-up), mengaktifkan Mode Jangan Ganggu (DND), dan mengunci kecerahan manual saat bermain game.',
+    highlights: [
+      'Membaca status langsung banner heads-up, DND, serta mode sensor kecerahan otomatis',
+      'Dilengkapi tombol Kembalikan Normal dan tombol salin perintah ADB offline',
+    ],
+  },
+  {
+    id: 'v2.3-readability-and-locale',
+    version: 'v2.3',
+    batchTitle: 'Audit Doze Standby, Sapu Cache Global, Hardware Inspector, Mode Fokus & Locale',
+    category: 'Optimasi & Layar',
+    title: 'Penyetel Ukuran Font, Tema Gelap AMOLED & Bahasa Per-Aplikasi',
+    description:
+      'Mengatur skala font sistem (0.85x hingga 1.30x), memaksa Mode Gelap AMOLED di seluruh antarmuka, dan mengatur bahasa khusus untuk aplikasi tertentu (Android 13 / HyperOS).',
+    highlights: [
+      'Pintasan aplikasi populer untuk mengatur bahasa per-aplikasi seperti WhatsApp, Instagram, YouTube, TikTok & Shopee',
+      'Opsi Mode Gelap / Terang / Otomatis lewat cmd uimode night tanpa perlu restart',
+    ],
+  },
+
+  // === v2.2 ===
+  {
+    id: 'v2.2-install-source-guard',
+    version: 'v2.2',
+    batchTitle: 'Audit Sumber APK, Dual Apps Cleaner, Default Role, Demo Mode & Peluncur Intent',
+    category: 'UI & Keamanan',
+    title: 'Audit Sumber Instalasi & Sideload Asing (Package Installer Guard)',
+    description:
+      'Memindai asal sumber instalasi seluruh aplikasi pihak ketiga di POCO M4 Pro untuk membedakan aplikasi resmi Play Store, Xiaomi GetApps, dan sideload APK manual.',
+    highlights: [
+      'Filter cepat Semua, Sideload/Manual, GetApps, dan Google Play Store',
+      'Tombol langsung Audit Izin AppOps dan + Debloat pada aplikasi mencurigakan',
+    ],
+  },
+  {
+    id: 'v2.2-dual-apps-cleaner',
+    version: 'v2.2',
+    batchTitle: 'Audit Sumber APK, Dual Apps Cleaner, Default Role, Demo Mode & Peluncur Intent',
+    category: 'Optimasi & Layar',
+    title: 'Pembersih Sisa Dual Apps & Multi-User Tersembunyi (--user 999)',
+    description:
+      'Mendeteksi profil user tersembunyi di MIUI/HyperOS seperti user 999 (XSpace / Dual Apps) beserta daftar paket yang masih tersimpan di dalamnya.',
+    highlights: [
+      'Hapus paket tertentu di profil Dual Apps (--user 999) atau hapus seluruh profil sekunder',
+      'Melindungi profil User 0 utama agar tidak terhapus secara tidak sengaja',
+    ],
+  },
+  {
+    id: 'v2.2-default-role-manager',
+    version: 'v2.2',
+    batchTitle: 'Audit Sumber APK, Dual Apps Cleaner, Default Role, Demo Mode & Peluncur Intent',
+    category: 'Kontrol & Utilitas',
+    title: 'Manajer Aplikasi Default (Browser, Launcher, Telepon, SMS & Asisten)',
+    description:
+      'Memeriksa pemegang role aplikasi default aktif dan menggantinya langsung lewat ADB setelah menghapus browser atau aplikasi bawaan Xiaomi.',
+    highlights: [
+      'Pintasan cepat ke Chrome, Firefox, Brave, POCO Launcher, Nova, dan Google Phone/Messages',
+      'Menjalankan cmd role add-role-holder dengan validasi Package ID ketat',
+    ],
+  },
+  {
+    id: 'v2.2-quick-display-demo',
+    version: 'v2.2',
+    batchTitle: 'Audit Sumber APK, Dual Apps Cleaner, Default Role, Demo Mode & Peluncur Intent',
+    category: 'Optimasi & Layar',
+    title: 'Kontrol Layar Cepat, Timeout, Rotasi & Demo Mode Status Bar Bersih',
+    description:
+      'Mengatur Screen Timeout (15 detik–30 menit), kecerahan layar manual, kunci rotasi otomatis, dan Mode Demo Status Bar (jam 12:00, baterai 100%, sinyal penuh).',
+    highlights: [
+      'Status bar langsung bersih tanpa ikon notifikasi berantakan saat screenshot atau rekam layar',
+      'Pembacaan status layar & kecerahan perangkat secara langsung via settings get',
+    ],
+  },
+  {
+    id: 'v2.2-app-intent-launcher',
+    version: 'v2.2',
+    batchTitle: 'Audit Sumber APK, Dual Apps Cleaner, Default Role, Demo Mode & Peluncur Intent',
+    category: 'Kontrol & Utilitas',
+    title: 'Peluncur Aplikasi, Tautan Web & Dial Nomor dari PC',
+    description:
+      'Membuka aplikasi apa pun di layar HP, mengirim tautan https:// ke browser HP, atau membuka dialer kode cek IMEI (*#06#) langsung dari komputer.',
+    highlights: [
+      'Mendukung peluncuran package aplikasi, tautan web tervalidasi, dan kode dial',
+      'Sangat praktis dipadukan dengan Mini Screen Mirroring & Keyboard PC → HP',
+    ],
+  },
+
   // === v2.1 ===
   {
     id: 'v2.1-popup-detective',

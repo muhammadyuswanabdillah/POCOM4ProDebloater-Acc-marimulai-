@@ -25,7 +25,12 @@ import {
   MousePointerClick,
   Video,
   Download,
+  Sun,
+  RotateCw,
+  Sparkles,
+  ExternalLink,
 } from 'lucide-react';
+import { QuickDisplayDemoState } from '../utils/webAdb';
 import { useProcessNotification } from './ProcessNotificationContext';
 
 interface TerminalEntry {
@@ -41,6 +46,7 @@ interface RemoteControlAndTerminalPanelProps {
   screenshotUrl: string | null;
   recordedVideoUrl: string | null;
   displaySize: { physical: string | null; override: string | null } | null;
+  quickDisplayState: QuickDisplayDemoState | null;
   onConnectUsb: () => void;
   onRunCommands: (title: string, commands: string[]) => Promise<void> | void;
   onRunTerminalCommand: (cmd: string) => Promise<string | null>;
@@ -56,6 +62,12 @@ interface RemoteControlAndTerminalPanelProps {
     durationSec: number;
     bitrateMbps: number;
     resolution: 'native' | '720p';
+  }) => Promise<void> | void;
+  onRefreshQuickDisplayState: () => Promise<void> | void;
+  onToggleDemoMode: (enable: boolean) => Promise<void> | void;
+  onLaunchAppOrIntent: (payload: {
+    type: 'package' | 'url' | 'tel';
+    value: string;
   }) => Promise<void> | void;
 }
 
@@ -148,6 +160,7 @@ export const RemoteControlAndTerminalPanel: React.FC<
   screenshotUrl,
   recordedVideoUrl,
   displaySize,
+  quickDisplayState,
   onConnectUsb,
   onRunCommands,
   onRunTerminalCommand,
@@ -155,6 +168,9 @@ export const RemoteControlAndTerminalPanel: React.FC<
   onSendTouchTap,
   onSendTouchSwipe,
   onRecordScreenMp4,
+  onRefreshQuickDisplayState,
+  onToggleDemoMode,
+  onLaunchAppOrIntent,
 }) => {
   const { confirmAction, notifyQuickProcess } = useProcessNotification();
   const [textToSend, setTextToSend] = useState('');
@@ -166,12 +182,26 @@ export const RemoteControlAndTerminalPanel: React.FC<
   const [recDurationSec, setRecDurationSec] = useState<number>(15);
   const [recBitrateMbps, setRecBitrateMbps] = useState<number>(8);
   const [recResolution, setRecResolution] = useState<'native' | '720p'>('720p');
+  const [brightnessVal, setBrightnessVal] = useState<number>(128);
+  const [launchType, setLaunchType] = useState<'package' | 'url' | 'tel'>('package');
+  const [launchValue, setLaunchValue] = useState<string>('');
   const dragStartRef = React.useRef<{
     clientX: number;
     clientY: number;
     devX: number;
     devY: number;
   } | null>(null);
+
+  React.useEffect(() => {
+    if (
+      quickDisplayState?.brightness !== null &&
+      quickDisplayState?.brightness !== undefined
+    ) {
+      setBrightnessVal(
+        Math.max(10, Math.min(255, quickDisplayState.brightness))
+      );
+    }
+  }, [quickDisplayState?.brightness]);
 
   React.useEffect(() => {
     if (!isUsbConnected || !isLiveMirror) return;
@@ -741,6 +771,249 @@ export const RemoteControlAndTerminalPanel: React.FC<
               </button>
             ))}
           </div>
+        </div>
+      </div>
+
+      {/* 1B. Quick Display, Screen Timeout, Demo Status Bar & App/Intent Launcher */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {/* Quick Display & Clean Status Bar Demo Mode */}
+        <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-800/80">
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+              <Sun className="w-4 h-4 text-amber-400" />
+              <span>Kontrol Layar, Timeout &amp; Demo Status Bar</span>
+            </div>
+            <button
+              type="button"
+              disabled={!isUsbConnected || isExecuting}
+              onClick={() => onRefreshQuickDisplayState()}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 disabled:opacity-45 cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>Baca Status</span>
+            </button>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs text-slate-300">
+              <span>Batas Waktu Layar Mati (Screen Timeout)</span>
+              {quickDisplayState?.screenOffTimeoutMs !== null &&
+                quickDisplayState?.screenOffTimeoutMs !== undefined && (
+                  <span className="font-mono text-[11px] text-amber-300 tabular-nums">
+                    Aktif:{' '}
+                    {quickDisplayState.screenOffTimeoutMs >= 60000
+                      ? `${Math.round(quickDisplayState.screenOffTimeoutMs / 60000)} menit`
+                      : `${Math.round(quickDisplayState.screenOffTimeoutMs / 1000)} detik`}
+                  </span>
+                )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { label: '15d', ms: 15000 },
+                { label: '30d', ms: 30000 },
+                { label: '1m', ms: 60000 },
+                { label: '5m', ms: 300000 },
+                { label: '10m', ms: 600000 },
+                { label: '30m', ms: 1800000 },
+              ].map((t) => {
+                const active = quickDisplayState?.screenOffTimeoutMs === t.ms;
+                return (
+                  <button
+                    key={t.ms}
+                    type="button"
+                    disabled={!isUsbConnected || isExecuting}
+                    onClick={async () => {
+                      await onRunCommands(`Atur Screen Timeout ${t.label}`, [
+                        `settings put system screen_off_timeout ${t.ms}`,
+                      ]);
+                      onRefreshQuickDisplayState();
+                    }}
+                    className={`px-2.5 py-1 text-[11px] font-semibold rounded transition-colors cursor-pointer disabled:opacity-45 tabular-nums ${
+                      active
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'border border-slate-800 bg-[#0B0E15] text-slate-300 hover:border-amber-400/60'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs text-slate-300">
+              <span>Kecerahan Layar Manual (10–255)</span>
+              <span className="font-mono text-[11px] text-amber-300 tabular-nums">
+                {brightnessVal}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="range"
+                min={10}
+                max={255}
+                value={brightnessVal}
+                onChange={(e) => setBrightnessVal(Number(e.target.value))}
+                className="flex-1 accent-amber-400 cursor-pointer"
+              />
+              <button
+                type="button"
+                disabled={!isUsbConnected || isExecuting}
+                onClick={async () => {
+                  await onRunCommands(`Atur Kecerahan (${brightnessVal})`, [
+                    'settings put system screen_brightness_mode 0',
+                    `settings put system screen_brightness ${brightnessVal}`,
+                  ]);
+                  onRefreshQuickDisplayState();
+                }}
+                className="px-3 py-1.5 text-[11px] font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-45 cursor-pointer"
+              >
+                Terapkan
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-800/80">
+            <button
+              type="button"
+              disabled={!isUsbConnected || isExecuting}
+              onClick={async () => {
+                const nextRot = quickDisplayState?.autoRotate ? 0 : 1;
+                await onRunCommands(
+                  nextRot === 1 ? 'Aktifkan Rotasi Otomatis' : 'Kunci Rotasi Layar',
+                  [`settings put system accelerometer_rotation ${nextRot}`]
+                );
+                onRefreshQuickDisplayState();
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors disabled:opacity-45 cursor-pointer ${
+                quickDisplayState?.autoRotate
+                  ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-300'
+                  : 'border-slate-700 bg-[#0B0E15] text-slate-300 hover:border-amber-400/60'
+              }`}
+            >
+              <RotateCw className="w-3.5 h-3.5" />
+              <span>
+                Rotasi Otomatis: {quickDisplayState?.autoRotate ? 'Aktif' : 'Terkunci'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!isUsbConnected || isExecuting}
+              onClick={() =>
+                onToggleDemoMode(!(quickDisplayState?.demoModeEnabled ?? false))
+              }
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors disabled:opacity-45 cursor-pointer ${
+                quickDisplayState?.demoModeEnabled
+                  ? 'border-amber-400 bg-amber-400/15 text-amber-300'
+                  : 'border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-amber-400/60'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+              <span>
+                {quickDisplayState?.demoModeEnabled
+                  ? 'Matikan Demo Status Bar'
+                  : 'Status Bar Bersih (12:00 / 100%)'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* App, URL & Intent Launcher */}
+        <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
+          <div className="pb-2.5 border-b border-slate-800/80">
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+              <ExternalLink className="w-4 h-4 text-sky-400" />
+              <span>Peluncur Aplikasi, Tautan Web &amp; Dial dari PC</span>
+            </div>
+            <p className="text-xs text-slate-400 mt-1">
+              Buka aplikasi tertentu di layar HP, kirim tautan <code className="font-mono text-amber-300">https://</code> langsung ke browser HP, atau buka dialer telepon via ADB.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { id: 'package' as const, label: 'Buka Package Aplikasi' },
+              { id: 'url' as const, label: 'Buka URL / Tautan' },
+              { id: 'tel' as const, label: 'Buka Dial Nomor' },
+            ].map((modeOpt) => (
+              <button
+                key={modeOpt.id}
+                type="button"
+                onClick={() => setLaunchType(modeOpt.id)}
+                className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
+                  launchType === modeOpt.id
+                    ? 'bg-sky-400 text-slate-950'
+                    : 'bg-[#0B0E15] border border-slate-800 text-slate-300 hover:border-slate-600'
+                }`}
+              >
+                {modeOpt.label}
+              </button>
+            ))}
+          </div>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!launchValue.trim() || !isUsbConnected || isExecuting) return;
+              await onLaunchAppOrIntent({
+                type: launchType,
+                value: launchValue.trim(),
+              });
+            }}
+            className="space-y-3"
+          >
+            <input
+              type="text"
+              value={launchValue}
+              onChange={(e) => setLaunchValue(e.target.value)}
+              placeholder={
+                launchType === 'package'
+                  ? 'Contoh: com.android.settings atau com.whatsapp'
+                  : launchType === 'url'
+                  ? 'Contoh: https://miui.com atau https://speed.cloudflare.com'
+                  : 'Contoh: *#06# atau 08123456789'
+              }
+              className="w-full px-3 py-2 text-xs font-mono bg-[#0B0E15] border border-slate-800 rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400"
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-1.5">
+                {launchType === 'package' &&
+                  [
+                    { label: 'Play Store', val: 'com.android.vending' },
+                    { label: 'Setelan', val: 'com.android.settings' },
+                    { label: 'YouTube', val: 'com.google.android.youtube' },
+                  ].map((preset) => (
+                    <button
+                      key={preset.val}
+                      type="button"
+                      onClick={() => setLaunchValue(preset.val)}
+                      className="px-2 py-1 text-[11px] rounded border border-slate-800 bg-[#0B0E15] text-slate-300 hover:border-sky-400/60 cursor-pointer"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                {launchType === 'url' && (
+                  <button
+                    type="button"
+                    onClick={() => setLaunchValue('https://speed.cloudflare.com')}
+                    className="px-2 py-1 text-[11px] rounded border border-slate-800 bg-[#0B0E15] text-slate-300 hover:border-sky-400/60 cursor-pointer"
+                  >
+                    Speedtest Cloudflare
+                  </button>
+                )}
+              </div>
+              <button
+                type="submit"
+                disabled={!isUsbConnected || !launchValue.trim() || isExecuting}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-sky-400 text-slate-950 hover:bg-sky-300 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>Luncurkan di HP</span>
+              </button>
+            </div>
+          </form>
         </div>
       </div>
 

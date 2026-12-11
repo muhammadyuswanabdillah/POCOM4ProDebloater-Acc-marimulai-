@@ -19,6 +19,12 @@ import {
   RefreshCw,
   Compass,
   ShieldAlert,
+  Gamepad2,
+  BellOff,
+  Type,
+  Languages,
+  Sun,
+  Palette,
 } from 'lucide-react';
 import {
   COMMON_BACKGROUND_TARGETS,
@@ -37,9 +43,18 @@ import {
 import {
   AppOpEntry,
   BatteryDiagnosticsData,
+  CustomRomReadinessInfo,
+  DefaultRoleInfo,
+  DeviceUserProfile,
+  FocusReadabilityState,
   ForegroundActivityInfo,
+  HardwareDeepInfo,
+  IdleDozeAuditData,
   LargeSdcardFile,
   LogcatEntry,
+  MonetThemeState,
+  PackageInstallSourceInfo,
+  QuickDisplayDemoState,
   SpecialAccessEntry,
   ThermalFpsSnapshot,
 } from '../utils/webAdb';
@@ -56,6 +71,7 @@ import {
 import { RemoteControlAndTerminalPanel } from './RemoteControlAndTerminalPanel';
 import { LogcatViewerPanel } from './LogcatViewerPanel';
 import { SystemFixerAndHiddenPanel } from './SystemFixerAndHiddenPanel';
+import { CustomRomAndThemePanel } from './CustomRomAndThemePanel';
 import { useProcessNotification } from './ProcessNotificationContext';
 
 type OptimSubTab =
@@ -66,7 +82,8 @@ type OptimSubTab =
   | 'logcat'
   | 'cleaner'
   | 'remote'
-  | 'diagnostics';
+  | 'diagnostics'
+  | 'rom_theme';
 
 interface PerformanceTweaksProps {
   isUsbConnected: boolean;
@@ -86,6 +103,17 @@ interface PerformanceTweaksProps {
   junkItems: JunkFolderItem[] | null;
   largeFiles: LargeSdcardFile[] | null;
   specialAccessEntries: SpecialAccessEntry[] | null;
+  installSources: PackageInstallSourceInfo[] | null;
+  deviceUsers: DeviceUserProfile[] | null;
+  defaultRoles: DefaultRoleInfo[] | null;
+  quickDisplayState: QuickDisplayDemoState | null;
+  idleDozeData: IdleDozeAuditData | null;
+  hardwareInfo: HardwareDeepInfo | null;
+  emptyFolders: string[] | null;
+  lastCacheTrimResult: string | null;
+  focusReadabilityState: FocusReadabilityState | null;
+  romReadiness: CustomRomReadinessInfo | null;
+  monetState: MonetThemeState | null;
   wirelessAdbInfo: {
     port: number;
     wifiIp: string | null;
@@ -111,6 +139,30 @@ interface PerformanceTweaksProps {
   ) => Promise<boolean>;
   onScanSpecialAccess: () => Promise<void> | void;
   onRevokeSpecialAccess: (entry: SpecialAccessEntry) => Promise<void> | void;
+  onScanInstallSources: () => Promise<void> | void;
+  onScanDeviceUsers: () => Promise<void> | void;
+  onRemoveDualAppUserOrPackage: (
+    userId: number,
+    packageId?: string
+  ) => Promise<void> | void;
+  onScanDefaultRoles: () => Promise<void> | void;
+  onSetDefaultRole: (role: string, packageId: string) => Promise<void> | void;
+  onRefreshQuickDisplayState: () => Promise<void> | void;
+  onToggleDemoMode: (enable: boolean) => Promise<void> | void;
+  onLaunchAppOrIntent: (payload: {
+    type: 'package' | 'url' | 'tel';
+    value: string;
+  }) => Promise<void> | void;
+  onScanIdleDoze: () => Promise<void> | void;
+  onRemoveDozeWhitelist: (pkgId: string) => Promise<void> | void;
+  onTriggerDeepDoze: (restore?: boolean) => Promise<void> | void;
+  onScanHardwareInfo: () => Promise<void> | void;
+  onTestVibration: () => Promise<void> | void;
+  onTrimAllCaches: () => void;
+  onScanEmptyFolders: () => void;
+  onDeleteEmptyFolders: (paths: string[]) => void;
+  onRefreshFocusReadabilityState: () => Promise<void> | void;
+  onSetPerAppLocale: (pkgId: string, localeTag: string) => Promise<void> | void;
   onAddToQueue: (pkgId: string) => void;
   onCaptureScreenshot: () => void;
   onCaptureMirrorFrame: (silent?: boolean) => Promise<void> | void;
@@ -138,6 +190,12 @@ interface PerformanceTweaksProps {
     Array<{ filename: string; ok: boolean; message: string }>
   >;
   onRunTerminalCommand: (cmd: string) => Promise<string | null>;
+  onScanCustomRomReadiness: () => Promise<void> | void;
+  onRefreshMonetState: () => Promise<void> | void;
+  onApplyMonetTheme: (seedHex: string, themeStyle: string) => Promise<void> | void;
+  onResetMonetTheme: () => Promise<void> | void;
+  onPushWallpaper: (pngBytes: Uint8Array, fileName: string) => Promise<void> | void;
+  onPushMtzTheme: (mtzBytes: Uint8Array, fileName: string) => Promise<void> | void;
 }
 
 export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
@@ -158,6 +216,17 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   junkItems,
   largeFiles,
   specialAccessEntries,
+  installSources,
+  deviceUsers,
+  defaultRoles,
+  quickDisplayState,
+  idleDozeData,
+  hardwareInfo,
+  emptyFolders,
+  lastCacheTrimResult,
+  focusReadabilityState,
+  romReadiness,
+  monetState,
   wirelessAdbInfo,
   pingOutput,
   onConnectUsb,
@@ -175,6 +244,24 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   onToggleAppOp,
   onScanSpecialAccess,
   onRevokeSpecialAccess,
+  onScanInstallSources,
+  onScanDeviceUsers,
+  onRemoveDualAppUserOrPackage,
+  onScanDefaultRoles,
+  onSetDefaultRole,
+  onRefreshQuickDisplayState,
+  onToggleDemoMode,
+  onLaunchAppOrIntent,
+  onScanIdleDoze,
+  onRemoveDozeWhitelist,
+  onTriggerDeepDoze,
+  onScanHardwareInfo,
+  onTestVibration,
+  onTrimAllCaches,
+  onScanEmptyFolders,
+  onDeleteEmptyFolders,
+  onRefreshFocusReadabilityState,
+  onSetPerAppLocale,
   onAddToQueue,
   onCaptureScreenshot,
   onCaptureMirrorFrame,
@@ -191,10 +278,19 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   onDeleteLargeFile,
   onBatchInstallApks,
   onRunTerminalCommand,
+  onScanCustomRomReadiness,
+  onRefreshMonetState,
+  onApplyMonetTheme,
+  onResetMonetTheme,
+  onPushWallpaper,
+  onPushMtzTheme,
 }) => {
   const { notifyQuickProcess, confirmAction } = useProcessNotification();
   const [subTab, setSubTab] = useState<OptimSubTab>('tweaks');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [sourceFilter, setSourceFilter] = useState<
+    'all' | 'sideload' | 'getapps' | 'play_store'
+  >('all');
 
   // DPI state
   const [targetDpi, setTargetDpi] = useState<number>(392);
@@ -223,6 +319,8 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   const [inspectPkgInput, setInspectPkgInput] = useState('com.zhiliaoapp.musically');
   const [inspectedOps, setInspectedOps] = useState<AppOpEntry[] | null>(null);
   const [inspectedPkgActive, setInspectedPkgActive] = useState<string>('');
+  const [localePkgInput, setLocalePkgInput] = useState('com.whatsapp');
+  const [localeTagInput, setLocaleTagInput] = useState('id-ID');
 
   const availableTargetApps = useMemo(() => {
     const map = new Map<string, string>();
@@ -471,6 +569,18 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             >
               <Compass className="w-3.5 h-3.5 shrink-0" />
               <span>Menu Rahasia &amp; Wi-Fi ADB</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('rom_theme')}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                subTab === 'rom_theme'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              <Palette className="w-3.5 h-3.5 shrink-0" />
+              <span>Custom ROM &amp; Tema</span>
             </button>
           </div>
         </div>
@@ -800,6 +910,397 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                         <span>Salin Perintah</span>
                       </>
                     )}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Game Focus & Anti-Interruption Mode */}
+            <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-3 border-b border-slate-800/80">
+                <div>
+                  <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
+                    <span className="font-medium text-slate-300">
+                      Gaming &amp; Konsentrasi
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-emerald-400 font-medium">
+                      Bebas pop-up chat &amp; layar redup mendadak
+                    </span>
+                  </div>
+                  <h2 className="text-base font-semibold text-slate-100 flex items-center gap-2 mt-1">
+                    <Gamepad2 className="w-4 h-4 text-amber-400" />
+                    <span>
+                      Mode Fokus Game &amp; Anti-Gangguan (DND, Heads-Up Off &amp; Brightness Lock)
+                    </span>
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
+                    Matikan notifikasi mengambang (heads-up banner) yang menghalangi tombol layar, aktifkan Mode Jangan Ganggu (Prioritas), dan kunci kecerahan manual agar sensor cahaya tidak menurunkan layar tiba-tiba saat push rank.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={!isUsbConnected || isExecuting}
+                  onClick={() => onRefreshFocusReadabilityState()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap self-start"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Cek Status Aktif</span>
+                </button>
+              </div>
+
+              {focusReadabilityState && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                  <div className="p-3 rounded-lg border border-slate-800 bg-[#0B0E15]">
+                    <div className="text-[11px] text-slate-400">
+                      Notifikasi Mengambang (Heads-Up)
+                    </div>
+                    <div
+                      className={`font-semibold mt-0.5 ${
+                        focusReadabilityState.headsUpEnabled
+                          ? 'text-slate-200'
+                          : 'text-emerald-400'
+                      }`}
+                    >
+                      {focusReadabilityState.headsUpEnabled
+                        ? 'Aktif (Normal)'
+                        : 'Dimatikan (Bebas Gangguan)'}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-lg border border-slate-800 bg-[#0B0E15]">
+                    <div className="text-[11px] text-slate-400">
+                      Mode Jangan Ganggu (DND)
+                    </div>
+                    <div
+                      className={`font-semibold mt-0.5 ${
+                        focusReadabilityState.dndActive
+                          ? 'text-amber-300'
+                          : 'text-slate-200'
+                      }`}
+                    >
+                      {focusReadabilityState.dndActive
+                        ? 'Aktif (Prioritas/Senyap)'
+                        : 'Nonaktif'}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-lg border border-slate-800 bg-[#0B0E15]">
+                    <div className="text-[11px] text-slate-400">
+                      Kecerahan Otomatis
+                    </div>
+                    <div className="font-semibold text-slate-200 mt-0.5">
+                      {focusReadabilityState.autoBrightness
+                        ? 'Otomatis (Sensor Cahaya)'
+                        : 'Terkunci Manual'}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                {isUsbConnected && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={isExecuting}
+                      onClick={async () => {
+                        await onRunCommands('Aktifkan Mode Fokus Game', [
+                          'settings put global heads_up_notifications_enabled 0',
+                          'cmd notification set_dnd priority',
+                          'settings put system screen_brightness_mode 0',
+                        ]);
+                        onRefreshFocusReadabilityState();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                    >
+                      <BellOff className="w-3.5 h-3.5" />
+                      <span>Aktifkan Mode Fokus Game</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isExecuting}
+                      onClick={async () => {
+                        await onRunCommands('Kembalikan Mode Notifikasi Normal', [
+                          'settings put global heads_up_notifications_enabled 1',
+                          'cmd notification set_dnd off',
+                          'settings put system screen_brightness_mode 1',
+                        ]);
+                        onRefreshFocusReadabilityState();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Kembalikan Normal</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isExecuting}
+                      onClick={async () => {
+                        await onRunCommands('Matikan Banner Heads-Up Saja', [
+                          'settings put global heads_up_notifications_enabled 0',
+                        ]);
+                        onRefreshFocusReadabilityState();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-800 bg-[#0B0E15] text-slate-300 hover:border-amber-400/60 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                    >
+                      <span>Heads-Up Off</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isExecuting}
+                      onClick={async () => {
+                        await onRunCommands('Aktifkan Banner Heads-Up Kembali', [
+                          'settings put global heads_up_notifications_enabled 1',
+                        ]);
+                        onRefreshFocusReadabilityState();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-800 bg-[#0B0E15] text-slate-300 hover:border-slate-600 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                    >
+                      <span>Heads-Up On</span>
+                    </button>
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopyText(
+                      'focus-game-mode',
+                      [
+                        'adb shell settings put global heads_up_notifications_enabled 0',
+                        'adb shell cmd notification set_dnd priority',
+                        'adb shell settings put system screen_brightness_mode 0',
+                      ].join('\n')
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-slate-100 text-slate-950 hover:bg-white transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {copiedId === 'focus-game-mode' ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-700" />
+                      <span>Tersalin</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Salin Perintah</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Font Scale, Dark Mode & Per-App Locale */}
+            <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 pb-3 border-b border-slate-800/80">
+                <div>
+                  <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
+                    <span className="font-medium text-slate-300">
+                      Keterbacaan &amp; Bahasa
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-emerald-400 font-medium">
+                      Atur skala huruf, tema gelap &amp; bahasa per-aplikasi
+                    </span>
+                  </div>
+                  <h2 className="text-base font-semibold text-slate-100 flex items-center gap-2 mt-1">
+                    <Type className="w-4 h-4 text-amber-400" />
+                    <span>
+                      Penyetel Ukuran Font, Mode Gelap &amp; Bahasa Per-Aplikasi
+                    </span>
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
+                    Sesuaikan skala font sistem secara presisi, paksa Mode Gelap AMOLED di seluruh menu untuk hemat daya layar POCO M4 Pro, serta atur bahasa khusus per-aplikasi (Android 13 / HyperOS).
+                  </p>
+                </div>
+
+                {focusReadabilityState && (
+                  <div className="text-xs text-slate-300 tabular-nums shrink-0">
+                    Font:{' '}
+                    <span className="font-semibold text-amber-300">
+                      {focusReadabilityState.fontScale.toFixed(2)}x
+                    </span>{' '}
+                    · Tema:{' '}
+                    <span className="font-semibold text-slate-100">
+                      {focusReadabilityState.darkMode === 'yes'
+                        ? 'Gelap'
+                        : focusReadabilityState.darkMode === 'no'
+                        ? 'Terang'
+                        : 'Otomatis'}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {/* Font Scale Presets */}
+                <div className="p-3.5 rounded-lg border border-slate-800 bg-[#0B0E15] space-y-2.5">
+                  <div className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                    <Type className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Ukuran Font Sistem (font_scale)</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      { scale: '0.85', label: '0.85x Kecil' },
+                      { scale: '1.0', label: '1.00x Standar' },
+                      { scale: '1.15', label: '1.15x Besar' },
+                      { scale: '1.30', label: '1.30x Ekstra' },
+                    ].map((preset) => {
+                      const active =
+                        focusReadabilityState !== null &&
+                        Math.abs(
+                          focusReadabilityState.fontScale - Number(preset.scale)
+                        ) < 0.03;
+                      return (
+                        <button
+                          key={preset.scale}
+                          type="button"
+                          disabled={!isUsbConnected || isExecuting}
+                          onClick={async () => {
+                            await onRunCommands(
+                              `Atur Ukuran Font ${preset.label}`,
+                              [`settings put system font_scale ${preset.scale}`]
+                            );
+                            onRefreshFocusReadabilityState();
+                          }}
+                          className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer disabled:opacity-45 tabular-nums ${
+                            active
+                              ? 'border-amber-400 bg-amber-400 text-slate-950'
+                              : 'border-slate-700 bg-[#12161F] text-slate-200 hover:border-amber-400/70'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* System Dark Mode Controls */}
+                <div className="p-3.5 rounded-lg border border-slate-800 bg-[#0B0E15] space-y-2.5">
+                  <div className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                    <Moon className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Tema Gelap AMOLED Sistem (uimode night)</span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={!isUsbConnected || isExecuting}
+                      onClick={async () => {
+                        await onRunCommands('Aktifkan Mode Gelap Sistem', [
+                          'cmd uimode night yes',
+                        ]);
+                        onRefreshFocusReadabilityState();
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer disabled:opacity-45 ${
+                        focusReadabilityState?.darkMode === 'yes'
+                          ? 'border-amber-400 bg-amber-400 text-slate-950'
+                          : 'border-slate-700 bg-[#12161F] text-slate-200 hover:border-amber-400/70'
+                      }`}
+                    >
+                      <Moon className="w-3.5 h-3.5" />
+                      <span>Mode Gelap</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!isUsbConnected || isExecuting}
+                      onClick={async () => {
+                        await onRunCommands('Aktifkan Mode Terang Sistem', [
+                          'cmd uimode night no',
+                        ]);
+                        onRefreshFocusReadabilityState();
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer disabled:opacity-45 ${
+                        focusReadabilityState?.darkMode === 'no'
+                          ? 'border-amber-400 bg-amber-400 text-slate-950'
+                          : 'border-slate-700 bg-[#12161F] text-slate-200 hover:border-amber-400/70'
+                      }`}
+                    >
+                      <Sun className="w-3.5 h-3.5" />
+                      <span>Mode Terang</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!isUsbConnected || isExecuting}
+                      onClick={async () => {
+                        await onRunCommands('Atur Mode Gelap Otomatis', [
+                          'cmd uimode night auto',
+                        ]);
+                        onRefreshFocusReadabilityState();
+                      }}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer disabled:opacity-45 ${
+                        focusReadabilityState?.darkMode === 'auto'
+                          ? 'border-amber-400 bg-amber-400 text-slate-950'
+                          : 'border-slate-700 bg-[#12161F] text-slate-200 hover:border-amber-400/70'
+                      }`}
+                    >
+                      <span>Otomatis</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Per-App Language Override */}
+              <div className="p-3.5 rounded-lg border border-slate-800 bg-[#0B0E15] space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                    <Languages className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Bahasa Khusus Per-Aplikasi (Android 13 / HyperOS)</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { label: 'WhatsApp', pkg: 'com.whatsapp' },
+                      { label: 'Instagram', pkg: 'com.instagram.android' },
+                      { label: 'YouTube', pkg: 'com.google.android.youtube' },
+                      { label: 'TikTok', pkg: 'com.zhiliaoapp.musically' },
+                      { label: 'Shopee', pkg: 'com.shopee.id' },
+                    ].map((quick) => (
+                      <button
+                        key={quick.pkg}
+                        type="button"
+                        onClick={() => setLocalePkgInput(quick.pkg)}
+                        className="px-2 py-0.5 text-[11px] font-medium rounded border border-slate-700 bg-[#12161F] text-slate-300 hover:border-amber-400/70 cursor-pointer"
+                      >
+                        {quick.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={localePkgInput}
+                    onChange={(e) => setLocalePkgInput(e.target.value)}
+                    placeholder="Package ID aplikasi (misal: com.whatsapp)"
+                    className="flex-1 px-3 py-2 text-xs font-mono bg-[#0D1018] border border-slate-800 rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                  <select
+                    value={localeTagInput}
+                    onChange={(e) => setLocaleTagInput(e.target.value)}
+                    aria-label="Pilih Bahasa Aplikasi"
+                    className="px-3 py-2 text-xs font-medium bg-[#0D1018] border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  >
+                    <option value="id-ID">Bahasa Indonesia (id-ID)</option>
+                    <option value="en-US">English US (en-US)</option>
+                    <option value="ja-JP">Nihongo (ja-JP)</option>
+                    <option value="zh-CN">Mandarin (zh-CN)</option>
+                    <option value="default">Ikuti Bahasa Sistem (Default)</option>
+                  </select>
+                  <button
+                    type="button"
+                    disabled={
+                      !isUsbConnected ||
+                      isExecuting ||
+                      !isValidPackageId(localePkgInput)
+                    }
+                    onClick={() =>
+                      onSetPerAppLocale(localePkgInput.trim(), localeTagInput)
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                  >
+                    <Languages className="w-3.5 h-3.5" />
+                    <span>Terapkan Bahasa</span>
                   </button>
                 </div>
               </div>
@@ -1445,6 +1946,154 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Package Install Source & Sideload Guard */}
+            <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-800/80">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                    <span>
+                      Audit Sumber Instalasi &amp; Sideload Asing (Package Installer Guard)
+                    </span>
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5 max-w-2xl">
+                    Mendeteksi apakah setiap aplikasi pengguna dipasang resmi dari Google Play Store, Xiaomi GetApps, atau melalui sideload file .APK manual dari luar toko resmi.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={!isUsbConnected || isExecuting}
+                  onClick={() => onScanInstallSources()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap self-start sm:self-auto"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Pindai Sumber APK</span>
+                </button>
+              </div>
+
+              {!isUsbConnected ? (
+                <p className="text-xs text-slate-400">
+                  Hubungkan USB untuk memeriksa asal sumber penginstal setiap aplikasi di HP.
+                </p>
+              ) : installSources === null ? (
+                <p className="text-xs text-slate-400">
+                  Klik &ldquo;Pindai Sumber APK&rdquo; untuk mengaudit seluruh aplikasi pihak ketiga dan menemukan aplikasi sideload manual.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {[
+                      {
+                        id: 'all' as const,
+                        label: `Semua (${installSources.length})`,
+                      },
+                      {
+                        id: 'sideload' as const,
+                        label: `Sideload / Manual (${installSources.filter((i) => i.sourceCategory === 'sideload').length})`,
+                      },
+                      {
+                        id: 'getapps' as const,
+                        label: `GetApps (${installSources.filter((i) => i.sourceCategory === 'getapps').length})`,
+                      },
+                      {
+                        id: 'play_store' as const,
+                        label: `Play Store (${installSources.filter((i) => i.sourceCategory === 'play_store').length})`,
+                      },
+                    ].map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setSourceFilter(tab.id)}
+                        className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer tabular-nums ${
+                          sourceFilter === tab.id
+                            ? 'bg-amber-400 text-slate-950'
+                            : 'bg-[#0B0E15] border border-slate-800 text-slate-300 hover:border-slate-600'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {(() => {
+                    const filteredSources = installSources.filter((entry) =>
+                      sourceFilter === 'all'
+                        ? true
+                        : entry.sourceCategory === sourceFilter
+                    );
+                    if (filteredSources.length === 0) {
+                      return (
+                        <p className="text-xs text-slate-400 py-2">
+                          Tidak ada aplikasi pada kategori sumber instalasi ini.
+                        </p>
+                      );
+                    }
+                    return (
+                      <div className="divide-y divide-slate-800/70 rounded-lg border border-slate-800 bg-[#0B0E15] px-3.5 max-h-80 overflow-y-auto">
+                        {filteredSources.map((entry) => {
+                          const catTone =
+                            entry.sourceCategory === 'sideload'
+                              ? 'text-red-400'
+                              : entry.sourceCategory === 'getapps'
+                              ? 'text-amber-300'
+                              : entry.sourceCategory === 'play_store'
+                              ? 'text-emerald-400'
+                              : 'text-sky-400';
+                          const queued = selectedIds.includes(entry.packageId);
+
+                          return (
+                            <div
+                              key={entry.packageId}
+                              className="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-x-2 text-xs">
+                                  <span className={`font-semibold ${catTone}`}>
+                                    {entry.installerLabel}
+                                  </span>
+                                  <span aria-hidden="true" className="text-slate-600">·</span>
+                                  <span className="font-mono text-slate-100 truncate">
+                                    {entry.packageId}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] font-mono text-slate-500 truncate mt-0.5">
+                                  installer: {entry.installerPackage}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={isExecuting}
+                                  onClick={() => {
+                                    setInspectPkgInput(entry.packageId);
+                                    onInspectAppOps(entry.packageId).then((ops) => {
+                                      setInspectedPkgActive(entry.packageId);
+                                      setInspectedOps(ops);
+                                    });
+                                  }}
+                                  className="px-2.5 py-1 text-[11px] font-medium rounded border border-slate-700 bg-[#12161F] text-slate-200 hover:border-amber-400/70 cursor-pointer"
+                                >
+                                  Audit Izin
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={queued}
+                                  onClick={() => onAddToQueue(entry.packageId)}
+                                  className="px-2.5 py-1 text-[11px] font-semibold rounded border border-amber-400/40 bg-amber-400/10 text-amber-300 hover:bg-amber-400/20 disabled:opacity-45 cursor-pointer"
+                                >
+                                  {queued ? 'Di Antrean' : '+ Debloat'}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -1458,6 +2107,8 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             ramProcesses={ramProcesses}
             thermalFps={thermalFps}
             foregroundActivity={foregroundActivity}
+            idleDozeData={idleDozeData}
+            hardwareInfo={hardwareInfo}
             selectedIds={selectedIds}
             screenshotUrl={screenshotUrl}
             onConnectUsb={onConnectUsb}
@@ -1466,6 +2117,11 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             onScanRamProcesses={onScanRamProcesses}
             onSampleThermalFps={onSampleThermalFps}
             onDetectForeground={onDetectForeground}
+            onScanIdleDoze={onScanIdleDoze}
+            onRemoveDozeWhitelist={onRemoveDozeWhitelist}
+            onTriggerDeepDoze={onTriggerDeepDoze}
+            onScanHardwareInfo={onScanHardwareInfo}
+            onTestVibration={onTestVibration}
             onRunCommands={onRunCommands}
             onAddToQueue={onAddToQueue}
             onCaptureScreenshot={onCaptureScreenshot}
@@ -1492,11 +2148,16 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             isExecuting={isExecuting}
             junkItems={junkItems}
             largeFiles={largeFiles}
+            emptyFolders={emptyFolders}
+            lastCacheTrimResult={lastCacheTrimResult}
             onScanJunk={onScanJunk}
             onCleanJunkPaths={onCleanJunkPaths}
             onScanLargeFiles={onScanLargeFiles}
             onDownloadLargeFile={onDownloadLargeFile}
             onDeleteLargeFile={onDeleteLargeFile}
+            onTrimAllCaches={onTrimAllCaches}
+            onScanEmptyFolders={onScanEmptyFolders}
+            onDeleteEmptyFolders={onDeleteEmptyFolders}
             onBatchInstallApks={onBatchInstallApks}
           />
         )}
@@ -1509,6 +2170,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             screenshotUrl={screenshotUrl}
             recordedVideoUrl={recordedVideoUrl}
             displaySize={displaySize}
+            quickDisplayState={quickDisplayState}
             onConnectUsb={onConnectUsb}
             onRunCommands={onRunCommands}
             onRunTerminalCommand={onRunTerminalCommand}
@@ -1516,6 +2178,9 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             onSendTouchTap={onSendTouchTap}
             onSendTouchSwipe={onSendTouchSwipe}
             onRecordScreenMp4={onRecordScreenMp4}
+            onRefreshQuickDisplayState={onRefreshQuickDisplayState}
+            onToggleDemoMode={onToggleDemoMode}
+            onLaunchAppOrIntent={onLaunchAppOrIntent}
           />
         )}
 
@@ -1526,10 +2191,35 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             isExecuting={isExecuting}
             wirelessAdbInfo={wirelessAdbInfo}
             pingOutput={pingOutput}
+            deviceUsers={deviceUsers}
+            defaultRoles={defaultRoles}
+            userPackages={userPackages}
             onConnectUsb={onConnectUsb}
             onRunCommands={onRunCommands}
             onEnableWirelessAdb={onEnableWirelessAdb}
             onRunPingTest={onRunPingTest}
+            onScanDeviceUsers={onScanDeviceUsers}
+            onRemoveDualAppUserOrPackage={onRemoveDualAppUserOrPackage}
+            onScanDefaultRoles={onScanDefaultRoles}
+            onSetDefaultRole={onSetDefaultRole}
+          />
+        )}
+
+        {/* === SUB-TAB 9: CUSTOM ROM ASSISTANT & TEMA GENERATOR STUDIO === */}
+        {subTab === 'rom_theme' && (
+          <CustomRomAndThemePanel
+            isUsbConnected={isUsbConnected}
+            isExecuting={isExecuting}
+            romReadiness={romReadiness}
+            monetState={monetState}
+            onConnectUsb={onConnectUsb}
+            onScanCustomRomReadiness={onScanCustomRomReadiness}
+            onReboot={onReboot}
+            onRefreshMonetState={onRefreshMonetState}
+            onApplyMonetTheme={onApplyMonetTheme}
+            onResetMonetTheme={onResetMonetTheme}
+            onPushWallpaper={onPushWallpaper}
+            onPushMtzTheme={onPushMtzTheme}
           />
         )}
       </div>
