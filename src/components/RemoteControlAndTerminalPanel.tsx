@@ -29,6 +29,7 @@ import {
   RotateCw,
   Sparkles,
   ExternalLink,
+  Gauge,
 } from 'lucide-react';
 import { QuickDisplayDemoState } from '../utils/webAdb';
 import { useProcessNotification } from './ProcessNotificationContext';
@@ -69,6 +70,8 @@ interface RemoteControlAndTerminalPanelProps {
     type: 'package' | 'url' | 'tel';
     value: string;
   }) => Promise<void> | void;
+  isFloatingFpsOpen?: boolean;
+  onToggleFloatingFps?: () => void;
 }
 
 const VIRTUAL_KEYS: Array<{
@@ -158,6 +161,8 @@ export const RemoteControlAndTerminalPanel: React.FC<
   isUsbConnected,
   isExecuting,
   screenshotUrl,
+  isFloatingFpsOpen,
+  onToggleFloatingFps,
   recordedVideoUrl,
   displaySize,
   quickDisplayState,
@@ -427,6 +432,20 @@ export const RemoteControlAndTerminalPanel: React.FC<
                 </>
               )}
             </button>
+            {onToggleFloatingFps && (
+              <button
+                type="button"
+                onClick={onToggleFloatingFps}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                  isFloatingFpsOpen
+                    ? 'border-amber-400 bg-amber-400 text-slate-950'
+                    : 'border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70'
+                }`}
+              >
+                <Gauge className="w-3.5 h-3.5" />
+                <span>{isFloatingFpsOpen ? 'Tutup FPS HUD' : 'Floating FPS'}</span>
+              </button>
+            )}
           </div>
         </div>
 

@@ -25,6 +25,7 @@ import {
   ShieldCheck,
   Vibrate,
   Clock,
+  Monitor,
 } from 'lucide-react';
 import { COMMON_BACKGROUND_TARGETS, POCO_PACKAGES } from '../data/pocoPackages';
 import {
@@ -32,9 +33,12 @@ import {
   ForegroundActivityInfo,
   HardwareDeepInfo,
   IdleDozeAuditData,
+  SurfaceFlingerFloatingSample,
   ThermalFpsSnapshot,
 } from '../utils/webAdb';
 import { useProcessNotification } from './ProcessNotificationContext';
+import { FpsHistoryChartPanel } from './FpsHistoryChartPanel';
+import { CustomFpsTarget } from './FloatingFpsOverlay';
 
 export interface DeviceHealthMetrics {
   batteryLevel: number | null;
@@ -88,6 +92,17 @@ interface DeviceMonitorPanelProps {
   onAddToQueue: (pkgId: string) => void;
   onCaptureScreenshot: () => void;
   onReboot: (target: 'system' | 'recovery' | 'bootloader') => void;
+  isFloatingFpsOpen: boolean;
+  isFloatingFpsPolling: boolean;
+  targetFpsLimit: CustomFpsTarget;
+  floatingFpsSample: SurfaceFlingerFloatingSample | null;
+  floatingFpsHistory: SurfaceFlingerFloatingSample[];
+  onToggleFloatingFps: () => void;
+  onChangeTargetFpsLimit: (target: CustomFpsTarget) => void;
+  onStartLiveSurfaceFps: () => void;
+  onSampleSurfaceFpsOnce: () => void;
+  onResetFpsHistory: () => void;
+  onTogglePhoneRefreshOverlay: (enabled: boolean) => Promise<void> | void;
 }
 
 export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
@@ -117,6 +132,17 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
   onAddToQueue,
   onCaptureScreenshot,
   onReboot,
+  isFloatingFpsOpen,
+  isFloatingFpsPolling,
+  targetFpsLimit,
+  floatingFpsSample,
+  floatingFpsHistory,
+  onToggleFloatingFps,
+  onChangeTargetFpsLimit,
+  onStartLiveSurfaceFps,
+  onSampleSurfaceFpsOnce,
+  onResetFpsHistory,
+  onTogglePhoneRefreshOverlay,
 }) => {
   const { confirmAction, notifyQuickProcess } = useProcessNotification();
   const [isLiveThermal, setIsLiveThermal] = React.useState(false);
@@ -655,6 +681,55 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
             </div>
           </div>
 
+          {/* Floating SurfaceFlinger Gaming FPS Launcher */}
+          <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+            <div className="space-y-0.5 min-w-0">
+              <div className="text-xs font-semibold text-slate-100">
+                Floating FPS Counter (SurfaceFlinger Gaming HUD)
+              </div>
+              <div className="text-[11px] text-slate-400 leading-relaxed">
+                {floatingFpsSample
+                  ? `Layer: ${floatingFpsSample.layerKind} · FPS: ${floatingFpsSample.fps ?? '-'} · 1% Low: ${floatingFpsSample.onePercentLowFps ?? '-'} · ${floatingFpsSample.activePackage || 'Display'}`
+                  : 'Tempelkan counter FPS melayang di layar agar tetap terlihat saat berpindah tab atau menguji game.'}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={onToggleFloatingFps}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                  isFloatingFpsOpen
+                    ? 'border-amber-400 bg-amber-400 text-slate-950'
+                    : 'border-amber-400/50 bg-amber-400/10 text-amber-300 hover:bg-amber-400/20'
+                }`}
+              >
+                <Gauge className="w-3.5 h-3.5" />
+                <span>{isFloatingFpsOpen ? 'Tutup Floating HUD' : 'Buka Floating FPS'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={isExecuting}
+                onClick={() =>
+                  onTogglePhoneRefreshOverlay(
+                    !(floatingFpsSample?.refreshOverlayOnPhone ?? false)
+                  )
+                }
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer disabled:opacity-45 whitespace-nowrap ${
+                  floatingFpsSample?.refreshOverlayOnPhone
+                    ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                    : 'border-slate-700 bg-[#090B10] text-slate-200 hover:border-slate-500'
+                }`}
+              >
+                <Monitor className="w-3.5 h-3.5" />
+                <span>
+                  {floatingFpsSample?.refreshOverlayOnPhone
+                    ? 'Hz di Layar HP: Aktif'
+                    : 'Overlay Hz di HP'}
+                </span>
+              </button>
+            </div>
+          </div>
+
           {!thermalFps ? (
             <div className="py-5 text-center text-xs text-slate-400">
               Klik &ldquo;Ukur Sekali&rdquo; atau &ldquo;Live (2.2d)&rdquo; untuk membaca FPS dan sensor thermal POCO M4 Pro.
@@ -879,6 +954,20 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
           )}
         </div>
       </div>
+
+      {/* Interactive Recharts FPS History & Gaming Stability Analyzer */}
+      <FpsHistoryChartPanel
+        floatingFpsHistory={floatingFpsHistory}
+        thermalHistory={thermalHistory}
+        isFloatingFpsOpen={isFloatingFpsOpen}
+        isFloatingFpsPolling={isFloatingFpsPolling}
+        targetFpsLimit={targetFpsLimit}
+        onChangeTargetFpsLimit={onChangeTargetFpsLimit}
+        onStartLiveSurfaceFps={onStartLiveSurfaceFps}
+        onSampleSurfaceFpsOnce={onSampleSurfaceFpsOnce}
+        onResetFpsHistory={onResetFpsHistory}
+        isExecuting={isExecuting}
+      />
 
       {/* Live Process Audit: RAM & Battery Hogs */}
       <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">

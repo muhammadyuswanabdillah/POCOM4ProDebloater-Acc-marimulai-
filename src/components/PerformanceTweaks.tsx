@@ -26,6 +26,7 @@ import {
   Sun,
   Palette,
   Radio,
+  BadgeCheck,
 } from 'lucide-react';
 import {
   COMMON_BACKGROUND_TARGETS,
@@ -62,7 +63,9 @@ import {
   QuickDisplayDemoState,
   ShizukuStatusInfo,
   SpecialAccessEntry,
+  SurfaceFlingerFloatingSample,
   ThermalFpsSnapshot,
+  WarrantyImeiInfo,
 } from '../utils/webAdb';
 import { isValidPackageId } from '../utils/security';
 import {
@@ -79,6 +82,8 @@ import { LogcatViewerPanel } from './LogcatViewerPanel';
 import { SystemFixerAndHiddenPanel } from './SystemFixerAndHiddenPanel';
 import { CustomRomAndThemePanel } from './CustomRomAndThemePanel';
 import { UtilitiesAndConnectivityPanel } from './UtilitiesAndConnectivityPanel';
+import { WarrantyImeiPanel } from './WarrantyImeiPanel';
+import { CustomFpsTarget } from './FloatingFpsOverlay';
 import { useProcessNotification } from './ProcessNotificationContext';
 
 type OptimSubTab =
@@ -91,7 +96,8 @@ type OptimSubTab =
   | 'remote'
   | 'diagnostics'
   | 'rom_theme'
-  | 'utilities';
+  | 'utilities'
+  | 'warranty';
 
 interface PerformanceTweaksProps {
   model: DeviceModel;
@@ -227,6 +233,20 @@ interface PerformanceTweaksProps {
   onSetLockOwnerInfo: (text: string) => Promise<void> | void;
   onScanShizukuStatus: () => Promise<void> | void;
   onStartShizuku: () => Promise<void> | void;
+  warrantyInfo: WarrantyImeiInfo | null;
+  onScanWarrantyImei: () => Promise<void> | void;
+  onOpenDialerImei: () => Promise<void> | void;
+  isFloatingFpsOpen: boolean;
+  isFloatingFpsPolling: boolean;
+  targetFpsLimit: CustomFpsTarget;
+  floatingFpsSample: SurfaceFlingerFloatingSample | null;
+  floatingFpsHistory: SurfaceFlingerFloatingSample[];
+  onToggleFloatingFps: () => void;
+  onChangeTargetFpsLimit: (target: CustomFpsTarget) => void;
+  onStartLiveSurfaceFps: () => void;
+  onSampleSurfaceFpsOnce: () => void;
+  onResetFpsHistory: () => void;
+  onTogglePhoneRefreshOverlay: (enabled: boolean) => Promise<void> | void;
 }
 
 export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
@@ -330,6 +350,20 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   onSetLockOwnerInfo,
   onScanShizukuStatus,
   onStartShizuku,
+  warrantyInfo,
+  onScanWarrantyImei,
+  onOpenDialerImei,
+  isFloatingFpsOpen,
+  isFloatingFpsPolling,
+  targetFpsLimit,
+  floatingFpsSample,
+  floatingFpsHistory,
+  onToggleFloatingFps,
+  onChangeTargetFpsLimit,
+  onStartLiveSurfaceFps,
+  onSampleSurfaceFpsOnce,
+  onResetFpsHistory,
+  onTogglePhoneRefreshOverlay,
 }) => {
   const { notifyQuickProcess, confirmAction } = useProcessNotification();
   const [subTab, setSubTab] = useState<OptimSubTab>('tweaks');
@@ -640,6 +674,18 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
               <Radio className="w-3.5 h-3.5 shrink-0" />
               <span>Jaringan, Audio &amp; Utilitas</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('warranty')}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                subTab === 'warranty'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              <BadgeCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>Cek Garansi &amp; IMEI</span>
+            </button>
           </div>
         </div>
 
@@ -657,7 +703,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                   Profil 1-Klik &amp; Rollback ke Pengaturan Pabrik
                 </h2>
                 <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-                  Gabungkan pengaturan resolusi, 90Hz, animasi, Doze baterai, dan DNS AdGuard sekaligus dalam satu klik, atau kembalikan seluruh tweak ke setelan pabrik POCO M4 Pro kapan saja.
+                  Gabungkan penghentian layanan latar belakang berat, kunci 90Hz, optimasi governor CPU, pelindung batas suhu MediaTek (Thermal Throttle Guard), resolusi, Doze baterai, dan DNS AdGuard sekaligus dalam satu klik, atau kembalikan seluruh tweak ke setelan pabrik POCO M4 Pro kapan saja.
                 </p>
               </div>
 
@@ -2184,6 +2230,17 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             onAddToQueue={onAddToQueue}
             onCaptureScreenshot={onCaptureScreenshot}
             onReboot={onReboot}
+            isFloatingFpsOpen={isFloatingFpsOpen}
+            isFloatingFpsPolling={isFloatingFpsPolling}
+            targetFpsLimit={targetFpsLimit}
+            floatingFpsSample={floatingFpsSample}
+            floatingFpsHistory={floatingFpsHistory}
+            onToggleFloatingFps={onToggleFloatingFps}
+            onChangeTargetFpsLimit={onChangeTargetFpsLimit}
+            onStartLiveSurfaceFps={onStartLiveSurfaceFps}
+            onSampleSurfaceFpsOnce={onSampleSurfaceFpsOnce}
+            onResetFpsHistory={onResetFpsHistory}
+            onTogglePhoneRefreshOverlay={onTogglePhoneRefreshOverlay}
           />
         )}
 
@@ -2239,6 +2296,8 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             onRefreshQuickDisplayState={onRefreshQuickDisplayState}
             onToggleDemoMode={onToggleDemoMode}
             onLaunchAppOrIntent={onLaunchAppOrIntent}
+            isFloatingFpsOpen={isFloatingFpsOpen}
+            onToggleFloatingFps={onToggleFloatingFps}
           />
         )}
 
@@ -2304,6 +2363,18 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             onRunCommands={onRunCommands}
             onScanShizukuStatus={onScanShizukuStatus}
             onStartShizuku={onStartShizuku}
+          />
+        )}
+
+        {/* === SUB-TAB 11: CEK GARANSI RESMI & IMEI === */}
+        {subTab === 'warranty' && (
+          <WarrantyImeiPanel
+            isUsbConnected={isUsbConnected}
+            isExecuting={isExecuting}
+            warrantyInfo={warrantyInfo}
+            onConnectUsb={onConnectUsb}
+            onScanWarrantyImei={onScanWarrantyImei}
+            onOpenDialerImei={onOpenDialerImei}
           />
         )}
       </div>

@@ -27,6 +27,90 @@ export const UPDATE_CATEGORIES: Array<'Semua' | UpdateCategory> = [
 ];
 
 export const UPDATE_LOGS: UpdateLogItem[] = [
+  // === v2.11 ===
+  {
+    id: 'v2.11-thermal-throttle-guard',
+    version: 'v2.11',
+    batchTitle: 'Preset 1-Klik Thermal Throttle Guard (Helio G96 / Dimensity 810)',
+    category: 'Optimasi & Layar',
+    title: 'Preset Satu-Klik Thermal Throttle Guard untuk Kontrol Suhu SoC MediaTek',
+    description:
+      'Menambahkan skenario satu-klik baru bernama Thermal Throttle Guard di tab Optimasi untuk menjaga kestabilan suhu SoC MediaTek Helio G96 dan Dimensity 810 pada POCO M4 Pro agar terhindar dari panas berlebih dan thermal throttling mendadak selama sesi gaming panjang.',
+    highlights: [
+      'Menonaktifkan boost CPU paksa (Fixed Performance Off & Speed Mode 0), memulihkan governor schedutil, Android Thermal Service, sensor thermal_zone MediaTek, serta pengawal thermal Xiaomi Joyose',
+      'Membatasi layar ke 60Hz, mematikan RAM Extension UFS, Wi-Fi/BLE scan, dan proses latar belakang pemicu panas',
+    ],
+  },
+  // === v2.10 ===
+  {
+    id: 'v2.10-custom-target-fps-limit',
+    version: 'v2.10',
+    batchTitle: 'Target FPS Kustom (60Hz / 90Hz / 120Hz) pada Floating HUD',
+    category: 'Optimasi & Layar',
+    title: 'Pengaturan Batas Target FPS Kustom (60Hz / 90Hz / 120Hz / Auto)',
+    description:
+      'Menambahkan pemilih batas target FPS kustom (Auto, 60Hz, 90Hz, 120Hz) langsung di Floating SurfaceFlinger FPS HUD yang tersinkronisasi otomatis dengan grafik Recharts, persentase pencapaian target, anggaran frame time (16.7ms / 11.1ms / 8.3ms), dan skor stabilitas sesi.',
+    highlights: [
+      'Menghitung otomatis persentase pencapaian target, selisih FPS terhadap target, dan persentase frame stabil (>=88% dari target terpilih)',
+      'Menyesuaikan garis referensi, skala grafik sparkline, serta anggaran frame time Recharts secara real-time',
+    ],
+  },
+  // === v2.9 ===
+  {
+    id: 'v2.9-extreme-gaming-optimization',
+    version: 'v2.9',
+    batchTitle: 'Preset 1-Klik Extreme Gaming Optimization POCO M4 Pro',
+    category: 'Optimasi & Layar',
+    title: 'Preset Satu-Klik Extreme Gaming Optimization & Pemulihan Lengkap',
+    description:
+      'Menambahkan skenario satu-klik baru bernama Extreme Gaming Optimization di tab Optimasi untuk otomatis menghentikan layanan latar belakang berat, membekukan app ter-cache, mengunci refresh rate 90Hz konsisten, dan mengaktifkan mode performa CPU/GPU (Fixed Performance Mode, MIUI Speed Mode & governor scaling) khusus POCO M4 Pro.',
+    highlights: [
+      'Menutup & membatasi aplikasi latar belakang berat (sosmed, marketplace, analitik MIUI & Joyose) sekaligus mengaktifkan cached_apps_freezer',
+      'Mengunci refresh rate 90Hz, mengaktifkan Fixed Performance Mode + Speed Mode, serta mendukung pemulihan total 1-klik lewat Rollback Pabrik',
+    ],
+  },
+  // === v2.8 ===
+  {
+    id: 'v2.8-recharts-fps-stability-chart',
+    version: 'v2.8',
+    batchTitle: 'Grafik Histori FPS Interaktif (Recharts Gaming Analyzer)',
+    category: 'Optimasi & Layar',
+    title: 'Grafik Recharts Interaktif untuk Analisis Stabilitas FPS, Frame Time & Thermal',
+    description:
+      'Menambahkan grafik histori FPS interaktif berbasis Recharts di panel Monitor Kesehatan dengan 3 mode tampilan (FPS & 1% Low, Frame Time & Jank, Korelasi FPS vs Suhu SoC), filter rentang sampel, slider zoom Brush, garis referensi 60/90 FPS, dan ringkasan persentase stabilitas gaming.',
+    highlights: [
+      'Menghitung otomatis persentase Stabilitas FPS, rata-rata FPS, 1% Low terendah, Frame Time rata-rata (ms), total Jank, dan puncak suhu SoC',
+      'Mendukung zoom rentang waktu interaktif (Brush), tooltip detail tiap sampel, serta ekspor CSV langsung dari grafik',
+    ],
+  },
+  // === v2.7 ===
+  {
+    id: 'v2.7-floating-surfaceflinger-fps',
+    version: 'v2.7',
+    batchTitle: 'Floating FPS Counter Real-Time (SurfaceFlinger Gaming)',
+    category: 'Optimasi & Layar',
+    title: 'Floating FPS Counter Real-Time & 1% Low via SurfaceFlinger ADB',
+    description:
+      'Menghadirkan HUD FPS melayang yang dapat digeser bebas di seluruh tab aplikasi dengan pembacaan frame SurfaceView/Window SurfaceFlinger langsung dari POCO M4 Pro, lengkap dengan metrik 1% Low FPS, Frame Time (ms), jank detector, ekspor laporan CSV, dan sakelar overlay refresh rate di layar HP.',
+    highlights: [
+      'Membaca layer game SurfaceView aktif secara otomatis via dumpsys SurfaceFlinger --list & --latency untuk akurasi FPS gaming & 1% Low',
+      'Dilengkapi mode ringkas/detail, grafik batang 24 sampel real-time, rekam statistik sesi (Min/Avg/Maks), dan tombol Overlay Hz langsung di HP',
+    ],
+  },
+  // === v2.6 ===
+  {
+    id: 'v2.6-warranty-imei-checker',
+    version: 'v2.6',
+    batchTitle: 'Cek Garansi Resmi & Validator IMEI POCO M4 Pro',
+    category: 'Kontrol & Utilitas',
+    title: 'Panel Cek Status Garansi Resmi, Audit SKU & Lookup IMEI Online',
+    description:
+      'Memeriksa IMEI 1/2 dan Serial Number perangkat langsung via WebUSB ADB (beserta tombol pintas *#06# ke HP), mengaudit SKU Indonesia (_id_global / garansi resmi 15 bulan) dan status kunci bootloader, serta memvalidasi checksum GSMA Luhn sebelum membuka portal verifikasi resmi Xiaomi Global dan Kemenperin RI.',
+    highlights: [
+      'Membaca IMEI1/IMEI2, Serial Number, SKU wilayah Indonesia, dan status bootloader Unlock/Locked langsung via ADB',
+      'Dilengkapi validator 15 digit GSMA Luhn (TAC/SNR), tombol salin aman, dan tautan langsung ke portal verifikasi resmi Xiaomi, Kemenperin & IMEI.info',
+    ],
+  },
   // === v2.5 ===
   {
     id: 'v2.5-network-signal-guard',

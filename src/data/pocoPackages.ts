@@ -1139,7 +1139,13 @@ export const PERMISSION_RULES: PermissionRule[] = [
 ];
 
 export interface OneClickScenario {
-  id: 'gaming-tournament' | 'extreme-battery' | 'daily-balanced' | 'factory-rollback';
+  id:
+    | 'extreme-gaming-optimization'
+    | 'thermal-throttle-guard'
+    | 'gaming-tournament'
+    | 'extreme-battery'
+    | 'daily-balanced'
+    | 'factory-rollback';
   title: string;
   badge: string;
   summary: string;
@@ -1150,6 +1156,70 @@ export interface OneClickScenario {
 }
 
 export const ONE_CLICK_SCENARIOS: OneClickScenario[] = [
+  {
+    id: 'extreme-gaming-optimization',
+    title: 'Extreme Gaming Optimization',
+    badge: 'Gaming Ekstrem · POCO M4 Pro',
+    summary:
+      'Preset satu-klik agresif khusus POCO M4 Pro: menghentikan layanan latar belakang berat, membekukan aplikasi ter-cache, mengunci refresh rate tinggi 90Hz, serta mengaktifkan Fixed Performance Mode & Speed Mode untuk respons governor CPU/GPU maksimal.',
+    impact: 'Minim gangguan background, clock CPU agresif & 90Hz konsisten',
+    tone: 'amber',
+    highlights: [
+      'Matikan paksa & batasi layanan latar belakang berat (sosmed, marketplace, analitik MIUI & Joyose) + aktifkan App Freezer',
+      'Kunci Refresh Rate Tinggi 90Hz (user/min/peak) + Skala Animasi 0.5x + Matikan Wi-Fi/BLE Scan',
+      'Optimalkan Governor & Performa CPU/GPU (Fixed Performance Mode, MIUI Speed Mode, nonaktifkan RAM Extension & Trim Cache)',
+    ],
+    commands: [
+      'am kill-all',
+      'for p in com.zhiliaoapp.musically com.ss.android.ugc.trill com.instagram.android com.facebook.katana com.shopee.id com.tokopedia.tkpd com.miui.analytics com.miui.daemon com.xiaomi.joyose; do am force-stop "$p" 2>/dev/null; cmd appops set "$p" RUN_ANY_IN_BACKGROUND ignore 2>/dev/null; am set-standby-bucket "$p" restricted 2>/dev/null; done; true',
+      'settings put global cached_apps_freezer enabled',
+      'settings put global wifi_scan_always_enabled 0',
+      'settings put global ble_scan_always_enabled 0',
+      'settings put system user_refresh_rate 90',
+      'settings put system min_refresh_rate 90',
+      'settings put system peak_refresh_rate 90',
+      'settings put global window_animation_scale 0.5',
+      'settings put global transition_animation_scale 0.5',
+      'settings put global animator_duration_scale 0.5',
+      'cmd power set-fixed-performance-mode-enabled true',
+      'settings put system speed_mode 1',
+      'settings put global persist.sys.miui.extm.enable 0',
+      'for g in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do echo performance > "$g" 2>/dev/null || true; done',
+      'pm trim-caches 999G',
+    ],
+  },
+  {
+    id: 'thermal-throttle-guard',
+    title: 'Thermal Throttle Guard',
+    badge: 'Pelindung Suhu · Helio G96 / D810',
+    summary:
+      'Menjaga batas suhu aman SoC MediaTek Helio G96 / Dimensity 810 saat gaming panjang: menonaktifkan boost CPU paksa, mengaktifkan penuh Android Thermal Service & pengawal thermal Joyose, membatasi GPU layar di 60Hz, serta menghentikan layanan latar belakang pemicu panas.',
+    impact: 'Suhu SoC MediaTek lebih adem & minim thermal throttling mendadak',
+    tone: 'sky',
+    highlights: [
+      'Nonaktifkan boost CPU paksa (Fixed Performance Off & Speed Mode 0) + pulihkan governor schedutil & sensor thermal_zone MediaTek',
+      'Aktifkan penuh Android Thermal Service (thermalservice reset) & pengawal thermal Xiaomi Joyose',
+      'Kunci layar ke 60Hz agar GPU Mali tidak overheat, matikan RAM Extension UFS & bersihkan background pemicu panas',
+    ],
+    commands: [
+      'cmd power set-fixed-performance-mode-enabled false',
+      'settings put system speed_mode 0',
+      'cmd thermalservice reset',
+      'settings put system user_refresh_rate 60',
+      'settings put system peak_refresh_rate 60',
+      'settings delete system min_refresh_rate',
+      'settings put global persist.sys.miui.extm.enable 0',
+      'settings put global cached_apps_freezer enabled',
+      'settings put global wifi_scan_always_enabled 0',
+      'settings put global ble_scan_always_enabled 0',
+      'am kill-all',
+      'for p in com.zhiliaoapp.musically com.ss.android.ugc.trill com.instagram.android com.facebook.katana com.shopee.id com.tokopedia.tkpd com.miui.analytics com.miui.daemon; do am force-stop "$p" 2>/dev/null; cmd appops set "$p" RUN_ANY_IN_BACKGROUND ignore 2>/dev/null; done; true',
+      'pm enable com.xiaomi.joyose 2>/dev/null || true',
+      'am set-standby-bucket com.xiaomi.joyose active 2>/dev/null; cmd appops set com.xiaomi.joyose RUN_ANY_IN_BACKGROUND allow 2>/dev/null; true',
+      'for g in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do echo schedutil > "$g" 2>/dev/null || true; done',
+      'for z in /sys/class/thermal/thermal_zone*; do t=$(cat "$z/type" 2>/dev/null); case "$t" in *cpu*|*soc*|*mtkts*|*ap*) echo enabled > "$z/mode" 2>/dev/null || true;; esac; done',
+    ],
+  },
   {
     id: 'gaming-tournament',
     title: 'Mode Gaming Turnamen',
@@ -1235,13 +1305,13 @@ export const ONE_CLICK_SCENARIOS: OneClickScenario[] = [
     title: 'Rollback Semua Tweak ke Pengaturan Pabrik',
     badge: 'Pemulihan Total',
     summary:
-      'Mengembalikan resolusi layar, DPI, animasi sistem, refresh rate, Doze, scan Wi-Fi/BLE, Stay Awake, dan Private DNS ke setelan awal pabrik MIUI/HyperOS.',
+      'Mengembalikan resolusi layar, DPI, animasi sistem, refresh rate, governor/Fixed Performance Mode, layanan thermal, izin latar belakang aplikasi, Doze, scan Wi-Fi/BLE, Stay Awake, dan Private DNS ke setelan awal pabrik MIUI/HyperOS.',
     impact: '100% aman untuk mengembalikan kondisi standar',
     tone: 'danger',
     highlights: [
-      'Reset ukuran layar FHD+ & DPI bawaan pabrik',
-      'Kembalikan animasi 1.0x, Refresh Rate & Doze standar',
-      'Reset Private DNS ke otomatis (opportunistic) & Stay Awake off',
+      'Reset ukuran layar FHD+, DPI bawaan & Refresh Rate standar',
+      'Matikan Fixed Performance Mode, Speed Mode & pulihkan governor schedutil + thermal service',
+      'Kembalikan animasi 1.0x, Doze standar, izin background & Private DNS otomatis',
     ],
     commands: [
       'wm size reset',
@@ -1249,6 +1319,11 @@ export const ONE_CLICK_SCENARIOS: OneClickScenario[] = [
       'settings delete system min_refresh_rate',
       'settings delete system peak_refresh_rate',
       'settings put system user_refresh_rate 90',
+      'cmd power set-fixed-performance-mode-enabled false',
+      'settings put system speed_mode 0',
+      'cmd thermalservice reset',
+      'for g in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do echo schedutil > "$g" 2>/dev/null || true; done',
+      'for p in com.zhiliaoapp.musically com.ss.android.ugc.trill com.instagram.android com.facebook.katana com.shopee.id com.tokopedia.tkpd com.miui.analytics com.miui.daemon com.xiaomi.joyose; do cmd appops set "$p" RUN_ANY_IN_BACKGROUND allow 2>/dev/null; am set-standby-bucket "$p" active 2>/dev/null; done; true',
       'settings put global window_animation_scale 1.0',
       'settings put global transition_animation_scale 1.0',
       'settings put global animator_duration_scale 1.0',

@@ -2021,6 +2021,274 @@ export class WebAdbClient {
     };
   }
 
+  public async getSurfaceFlingerGamingFps(): Promise<SurfaceFlingerFloatingSample> {
+    const [focusRaw, layerListRaw, battRaw, thermalRaw, freqRaw, hzRaw] =
+      await Promise.all([
+        this.shell(
+          'dumpsys window windows 2>/dev/null | grep -E "mCurrentFocus|mFocusedApp" | head -n 4'
+        ),
+        this.shell('dumpsys SurfaceFlinger --list 2>/dev/null | head -n 140'),
+        this.shell('dumpsys battery | grep temperature | head -n 2'),
+        this.shell(
+          'for z in /sys/class/thermal/thermal_zone*; do t=$(cat "$z/type" 2>/dev/null); v=$(cat "$z/temp" 2>/dev/null); [ -n "$t" ] && [ -n "$v" ] && echo "$t|$v"; done | head -n 24'
+        ),
+        this.shell(
+          'echo "L=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null)"; echo "B=$(cat /sys/devices/system/cpu/cpu6/cpufreq/scaling_cur_freq 2>/dev/null)"'
+        ),
+        this.shell(
+          'echo "PEAK=$(settings get system peak_refresh_rate)"; echo "USER=$(settings get system user_refresh_rate)"; echo "SHOWHZ=$(settings get system show_refresh_rate)"; dumpsys display 2>/dev/null | grep -E "mRefreshRate|renderFrameRate" | head -n 3'
+        ),
+      ]);
+
+    // Extract active foreground package
+    let activePackage: string | null = null;
+    const focusMatches = [
+      ...focusRaw.matchAll(
+        /([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\/([a-zA-Z0-9_.$]+)/g
+      ),
+    ];
+    for (const m of focusMatches) {
+      const pkg = m[1];
+      if (pkg && !pkg.includes('NotificationShade')) {
+        activePackage = pkg;
+        break;
+      }
+    }
+
+    // Pick best SurfaceFlinger layer (prioritizing SurfaceView of active game/app)
+    const candidateLayers = layerListRaw
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(
+        (l) =>
+          l.length > 0 &&
+          l.length < 180 &&
+          !/^(Wallpaper|NavigationBar|StatusBar|ScreenDecor|NotificationShade|InputMethod|PointerLocation)/i.test(
+            l
+          )
+      );
+
+    let chosenLayer: string | null = null;
+    let layerKind: SurfaceFlingerFloatingSample['layerKind'] = 'Display VSync';
+
+    if (activePackage) {
+      const svActive = candidateLayers.find(
+        (l) => l.includes(activePackage!) && /SurfaceView/i.test(l)
+      );
+      const winActive = candidateLayers.find(
+        (l) =>
+          l.includes(activePackage!) &&
+          !/Splash Screen|SnapshotStartingWindow/i.test(l)
+      );
+      if (svActive) {
+        chosenLayer = svActive;
+        layerKind = 'SurfaceView (Game Engine)';
+      } else if (winActive) {
+        chosenLayer = winActive;
+        layerKind = 'Window Surface';
+      }
+    }
+
+    if (!chosenLayer) {
+      const anyGameSv = candidateLayers.find(
+        (l) =>
+          /SurfaceView/i.test(l) &&
+          !/com\.android\.systemui|launcher|Wallpaper/i.test(l)
+      );
+      if (anyGameSv) {
+        chosenLayer = anyGameSv;
+        layerKind = 'SurfaceView (Game Engine)';
+      }
+    }
+
+    const parseLatency = (rawText: string) => {
+      const lines = rawText
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      if (lines.length < 4) return null;
+
+      const refreshPeriodNs = Number(lines[0]);
+      const presentTimestamps: number[] = [];
+      let missedVsyncCount = 0;
+
+      for (let i = 1; i < lines.length; i++) {
+        const cols = lines[i].split(/\s+/);
+        if (cols.length < 3) continue;
+        const desired = Number(cols[0]);
+        const actual = Number(cols[1]);
+        if (
+          Number.isFinite(actual) &&
+          actual > 0 &&
+          actual < 9223372036854775000
+        ) {
+          presentTimestamps.push(actual);
+          if (
+            Number.isFinite(refreshPeriodNs) &&
+            refreshPeriodNs > 0 &&
+            Number.isFinite(desired) &&
+            actual - desired > refreshPeriodNs * 1.5
+          ) {
+            missedVsyncCount++;
+          }
+        }
+      }
+
+      if (presentTimestamps.length < 3) return null;
+
+      const frameDeltasMs: number[] = [];
+      for (let i = 1; i < presentTimestamps.length; i++) {
+        const dtMs = (presentTimestamps[i] - presentTimestamps[i - 1]) / 1_000_000;
+        if (dtMs > 2 && dtMs < 1000) {
+          frameDeltasMs.push(dtMs);
+        }
+      }
+
+      if (frameDeltasMs.length < 2) return null;
+
+      const spanNs =
+        presentTimestamps[presentTimestamps.length - 1] - presentTimestamps[0];
+      if (spanNs <= 40_000_000) return null;
+
+      const rawFps = ((presentTimestamps.length - 1) * 1_000_000_000) / spanNs;
+      if (!Number.isFinite(rawFps) || rawFps <= 0 || rawFps > 160) return null;
+
+      const avgDtMs =
+        frameDeltasMs.reduce((sum, v) => sum + v, 0) / frameDeltasMs.length;
+      const sortedDesc = [...frameDeltasMs].sort((a, b) => b - a);
+      const p99Idx = Math.max(
+        0,
+        Math.min(sortedDesc.length - 1, Math.floor(sortedDesc.length * 0.01))
+      );
+      const p99DtMs = sortedDesc[p99Idx] || avgDtMs;
+      const worstFrameTimeMs = Math.round(sortedDesc[0] * 10) / 10;
+      const onePercentLowFps = Math.min(
+        Math.round((1000 / Math.max(1, p99DtMs)) * 10) / 10,
+        Math.round(rawFps * 10) / 10
+      );
+
+      let frameDeltaJank = 0;
+      const refreshMs =
+        Number.isFinite(refreshPeriodNs) && refreshPeriodNs > 0
+          ? refreshPeriodNs / 1_000_000
+          : 16.67;
+      for (const dt of frameDeltasMs) {
+        if (dt > refreshMs * 1.65) frameDeltaJank++;
+      }
+
+      return {
+        fps: Math.round(rawFps * 10) / 10,
+        onePercentLowFps,
+        frameTimeMs: Math.round(avgDtMs * 10) / 10,
+        worstFrameTimeMs,
+        jankFramesCount: Math.max(missedVsyncCount, frameDeltaJank),
+        sampleFrameCount: presentTimestamps.length,
+        refreshPeriodNs,
+      };
+    };
+
+    let parsed = null;
+    if (chosenLayer && /^[a-zA-Z0-9._/\[\]#@:\-\s()]+$/.test(chosenLayer)) {
+      const safeLayer = chosenLayer.replace(/'/g, "'\\''");
+      const layerLatencyRaw = await this.shell(
+        `dumpsys SurfaceFlinger --latency '${safeLayer}' 2>/dev/null | head -n 128`
+      );
+      parsed = parseLatency(layerLatencyRaw);
+    }
+
+    if (!parsed) {
+      const fallbackRaw = await this.shell(
+        'dumpsys SurfaceFlinger --latency 2>/dev/null | head -n 128'
+      );
+      parsed = parseLatency(fallbackRaw);
+      if (parsed) {
+        layerKind = 'Display VSync';
+      }
+    }
+
+    const battMatch = battRaw.match(/temperature:\s*(\d+)/i);
+    const batteryTempC = battMatch ? Number(battMatch[1]) / 10 : null;
+
+    let socTempC: number | null = null;
+    thermalRaw.split(/\r?\n/).forEach((line) => {
+      const [rawName, rawVal] = line.split('|');
+      if (!rawName || !rawVal) return;
+      const num = Number(rawVal.trim());
+      if (!Number.isFinite(num) || num <= 0) return;
+      const tempC = num > 1000 ? num / 1000 : num > 200 ? num / 10 : num;
+      if (tempC < 10 || tempC > 115) return;
+      if (
+        socTempC === null &&
+        /(cpu|soc|ap|tsens|mtktscpu|gpu|big|little)/i.test(rawName)
+      ) {
+        socTempC = Math.round(tempC * 10) / 10;
+      }
+    });
+
+    const lMatch = freqRaw.match(/^L=(\d+)/m);
+    const bMatch = freqRaw.match(/^B=(\d+)/m);
+    const cpuLittleMhz = lMatch ? Math.round(Number(lMatch[1]) / 1000) : null;
+    const cpuBigMhz = bMatch ? Math.round(Number(bMatch[1]) / 1000) : null;
+
+    let targetRefreshHz: number | null = null;
+    const hzPeak = hzRaw.match(/PEAK=([\d.]+)/);
+    const hzUser = hzRaw.match(/USER=([\d.]+)/);
+    const hzDisp = hzRaw.match(
+      /(?:mRefreshRate|renderFrameRate)[=:\s]+([\d.]+)/i
+    );
+    const rawHz =
+      (hzUser && Number(hzUser[1]) > 10 ? Number(hzUser[1]) : null) ??
+      (hzPeak && Number(hzPeak[1]) > 10 ? Number(hzPeak[1]) : null) ??
+      (hzDisp && Number(hzDisp[1]) > 10 ? Number(hzDisp[1]) : null);
+    if (rawHz && Number.isFinite(rawHz)) {
+      targetRefreshHz = Math.round(rawHz);
+    } else if (parsed && parsed.refreshPeriodNs > 0) {
+      targetRefreshHz = Math.round(1_000_000_000 / parsed.refreshPeriodNs);
+    }
+
+    const showHzMatch = hzRaw.match(/SHOWHZ=(\d)/);
+    const refreshOverlayOnPhone = showHzMatch?.[1] === '1';
+
+    return {
+      fps: parsed?.fps ?? null,
+      onePercentLowFps: parsed?.onePercentLowFps ?? null,
+      frameTimeMs: parsed?.frameTimeMs ?? null,
+      worstFrameTimeMs: parsed?.worstFrameTimeMs ?? null,
+      jankFramesCount: parsed?.jankFramesCount ?? 0,
+      sampleFrameCount: parsed?.sampleFrameCount ?? 0,
+      targetRefreshHz,
+      activePackage,
+      activeLayer: chosenLayer,
+      layerKind,
+      batteryTempC,
+      socTempC,
+      cpuLittleMhz,
+      cpuBigMhz,
+      refreshOverlayOnPhone,
+      capturedAtMs: Date.now(),
+      timestamp: new Date().toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }),
+    };
+  }
+
+  public async setPhoneRefreshRateOverlay(enabled: boolean): Promise<string> {
+    const val = enabled ? 1 : 0;
+    const [settingsOut, sfOut] = await Promise.all([
+      this.shell(`settings put system show_refresh_rate ${val}`),
+      this.shell(`service call SurfaceFlinger 1034 i32 ${val} 2>/dev/null || true`),
+    ]);
+    const sfBlocked = /permission|error|failed/i.test(sfOut);
+    if (enabled) {
+      return sfBlocked
+        ? `Overlay refresh rate sistem diaktifkan via settings (show_refresh_rate=1).${settingsOut ? ` (${settingsOut})` : ''}`
+        : 'Overlay SurfaceFlinger & refresh rate sistem diaktifkan langsung di layar HP.';
+    }
+    return 'Overlay SurfaceFlinger & refresh rate di layar HP berhasil dimatikan.';
+  }
+
   public async scanLargeFiles(minSizeMb = 50): Promise<LargeSdcardFile[]> {
     const safeMin = Math.max(5, Math.min(2048, Math.round(minSizeMb)));
     const out = await this.shell(
@@ -2533,8 +2801,9 @@ export class WebAdbClient {
     if (!/^[0-9+*#]{2,20}$/.test(cleanTel)) {
       throw new Error('Format nomor telepon / kode dial tidak valid.');
     }
+    const encodedTel = cleanTel.replace(/#/g, '%23');
     const out = await this.shell(
-      `am start -a android.intent.action.DIAL -d "tel:${cleanTel}"`
+      `am start -a android.intent.action.DIAL -d "tel:${encodedTel}"`
     );
     return out || `Dialer dibuka dengan nomor ${cleanTel}.`;
   }
@@ -3531,6 +3800,115 @@ export class WebAdbClient {
     return `Perintah mulai Shizuku dikirim (${out.slice(0, 120) || 'selesai'}). Buka aplikasi Shizuku di HP untuk memastikan status aktif.`;
   }
 
+  public async getWarrantyImeiInfo(): Promise<WarrantyImeiInfo> {
+    const raw = await this.shell(
+      [
+        'echo "===SUB1==="; service call iphonesubinfo 1 s16 com.android.shell 2>&1 || true',
+        'echo "===SUB3_0==="; service call iphonesubinfo 3 i32 0 s16 com.android.shell 2>&1 || true',
+        'echo "===SUB3_1==="; service call iphonesubinfo 3 i32 1 s16 com.android.shell 2>&1 || true',
+        'echo "===SUB4_0==="; service call iphonesubinfo 4 i32 0 s16 com.android.shell 2>&1 || true',
+        'echo "===SUB4_1==="; service call iphonesubinfo 4 i32 1 s16 com.android.shell 2>&1 || true',
+        'echo "===PROPS==="',
+        'getprop ro.ril.oem.imei1 2>/dev/null; getprop ro.ril.oem.imei2 2>/dev/null; getprop ro.ril.miui.imei0 2>/dev/null; getprop ro.ril.miui.imei1 2>/dev/null; getprop persist.radio.imei1 2>/dev/null; getprop persist.radio.imei2 2>/dev/null; getprop persist.vendor.radio.imei 2>/dev/null',
+        'echo "===META==="',
+        'echo "SER=$(getprop ro.serialno)"',
+        'echo "BSER=$(getprop ro.boot.serialno)"',
+        'echo "MOD=$(getprop ro.product.model)"',
+        'echo "MKT=$(getprop ro.product.marketname)"',
+        'echo "DEV=$(getprop ro.product.device)"',
+        'echo "MDEV=$(getprop ro.product.mod_device)"',
+        'echo "REG=$(getprop ro.miui.region)"',
+        'echo "HWC=$(getprop ro.boot.hwc)"',
+        'echo "LOCK=$(getprop ro.boot.flash.locked)"',
+        'echo "VBOOT=$(getprop ro.boot.verifiedbootstate)"',
+        'echo "BDATE=$(getprop ro.build.date.utc)"',
+      ].join('; ')
+    );
+
+    const section = (name: string): string => {
+      const re = new RegExp(`===${name}===([\\s\\S]*?)(?====[A-Z0-9_]+===|$)`);
+      return (raw.match(re)?.[1] ?? '').trim();
+    };
+
+    const foundImeis: string[] = [];
+    const pushIfValid = (candidate: string | null) => {
+      if (!candidate) return;
+      const digits = candidate.replace(/\D/g, '');
+      if (digits.length === 15 && verifyImeiLuhn(digits) && !foundImeis.includes(digits)) {
+        foundImeis.push(digits);
+      }
+    };
+
+    ['SUB1', 'SUB3_0', 'SUB3_1', 'SUB4_0', 'SUB4_1'].forEach((sec) => {
+      const text = section(sec);
+      pushIfValid(decodeIphonesubinfoParcel(text));
+    });
+
+    const propsRaw = section('PROPS');
+    const directMatches = propsRaw.match(/\b\d{15}\b/g) ?? [];
+    directMatches.forEach((m) => pushIfValid(m));
+
+    const metaRaw = section('META');
+    const readMeta = (key: string): string => {
+      const m = metaRaw.match(new RegExp(`^${key}=(.*)$`, 'm'));
+      return m && m[1].trim() ? m[1].trim() : '-';
+    };
+
+    const ser = readMeta('SER');
+    const bser = readMeta('BSER');
+    const serialNumber = ser !== '-' ? ser : bser;
+    const modelCode = readMeta('MOD');
+    const marketName = readMeta('MKT') !== '-' ? readMeta('MKT') : modelCode;
+    const codename = readMeta('DEV');
+    const modDevice = readMeta('MDEV');
+    const miuiRegion = readMeta('REG');
+    const hwCountry = readMeta('HWC');
+    const lockRaw = readMeta('LOCK');
+    const verifiedBootState = readMeta('VBOOT');
+    const buildUtc = Number(readMeta('BDATE'));
+    const buildDateText =
+      Number.isFinite(buildUtc) && buildUtc > 1000000000
+        ? new Date(buildUtc * 1000).toLocaleDateString('id-ID', {
+            day: '2-digit',
+            month: 'short',
+            year: 'numeric',
+          })
+        : '-';
+
+    const isOfficialIndonesiaSku =
+      modDevice.toLowerCase().includes('_id') ||
+      miuiRegion.toUpperCase() === 'ID' ||
+      hwCountry.toUpperCase() === 'ID';
+
+    const bootloaderUnlocked =
+      lockRaw === '0' ? true : lockRaw === '1' ? false : null;
+
+    const readMethodNote =
+      foundImeis.length > 0
+        ? `Berhasil membaca ${foundImeis.length} nomor IMEI langsung melalui WebUSB ADB (terverifikasi checksum GSMA Luhn).`
+        : 'Pembacaan IMEI otomatis via shell ADB dibatasi izin READ_PRIVILEGED_PHONE_STATE pada ROM ini. Gunakan tombol Buka *#06# di Layar HP lalu masukkan 15 digit IMEI secara manual di bawah.';
+
+    return {
+      imei1: foundImeis[0] ?? null,
+      imei2: foundImeis[1] ?? null,
+      serialNumber,
+      modelCode,
+      marketName,
+      codename,
+      modDevice,
+      miuiRegion,
+      hwCountry,
+      isOfficialIndonesiaSku,
+      warrantyDurationLabel: isOfficialIndonesiaSku
+        ? '15 Bulan (Garansi Resmi Xiaomi Indonesia)'
+        : '12 Bulan (Garansi Regional Non-Indonesia)',
+      bootloaderUnlocked,
+      verifiedBootState,
+      buildDateText,
+      readMethodNote,
+    };
+  }
+
   public async rebootDevice(
     target: 'system' | 'recovery' | 'bootloader'
   ): Promise<void> {
@@ -3715,6 +4093,68 @@ export interface ShizukuStatusInfo {
   nativeBinaryPath: string | null;
 }
 
+export interface WarrantyImeiInfo {
+  imei1: string | null;
+  imei2: string | null;
+  serialNumber: string;
+  modelCode: string;
+  marketName: string;
+  codename: string;
+  modDevice: string;
+  miuiRegion: string;
+  hwCountry: string;
+  isOfficialIndonesiaSku: boolean;
+  warrantyDurationLabel: string;
+  bootloaderUnlocked: boolean | null;
+  verifiedBootState: string;
+  buildDateText: string;
+  readMethodNote: string;
+}
+
+export function verifyImeiLuhn(imeiInput: string): boolean {
+  const digits = imeiInput.replace(/\D/g, '');
+  if (!/^\d{15}$/.test(digits)) return false;
+  let sum = 0;
+  for (let i = 0; i < 15; i++) {
+    let val = Number(digits[i]);
+    if (i % 2 === 1) {
+      val *= 2;
+      if (val > 9) val -= 9;
+    }
+    sum += val;
+  }
+  return sum % 10 === 0;
+}
+
+function decodeIphonesubinfoParcel(raw: string): string | null {
+  if (!raw || /SecurityException|Permission Denial|error/i.test(raw)) {
+    return null;
+  }
+  const words: string[] = [];
+  raw.split('\n').forEach((line) => {
+    const lineMatch = line.match(/0x[0-9a-fA-F]+:\s+([0-9a-fA-F\s]+)/);
+    if (!lineMatch) return;
+    const hexPart = lineMatch[1].trim().split(/\s+/);
+    hexPart.forEach((token) => {
+      if (/^[0-9a-fA-F]{8}$/.test(token)) {
+        words.push(token);
+      }
+    });
+  });
+
+  if (words.length < 3) return null;
+  let decoded = '';
+  for (let i = 2; i < words.length; i++) {
+    const w = words[i];
+    const low = parseInt(w.slice(4, 8), 16);
+    const high = parseInt(w.slice(0, 4), 16);
+    if (low >= 0x30 && low <= 0x39) decoded += String.fromCharCode(low);
+    if (high >= 0x30 && high <= 0x39) decoded += String.fromCharCode(high);
+  }
+  const match = decoded.match(/\d{15}/);
+  return match && verifyImeiLuhn(match[0]) ? match[0] : null;
+}
+
 export interface PackageInstallSourceInfo {
   packageId: string;
   installerPackage: string;
@@ -3775,6 +4215,26 @@ export interface ThermalFpsSnapshot {
   cpuLittleMhz: number | null;
   cpuBigMhz: number | null;
   thermalZones: Array<{ name: string; tempC: number }>;
+  timestamp: string;
+}
+
+export interface SurfaceFlingerFloatingSample {
+  fps: number | null;
+  onePercentLowFps: number | null;
+  frameTimeMs: number | null;
+  worstFrameTimeMs: number | null;
+  jankFramesCount: number;
+  sampleFrameCount: number;
+  targetRefreshHz: number | null;
+  activePackage: string | null;
+  activeLayer: string | null;
+  layerKind: 'SurfaceView (Game Engine)' | 'Window Surface' | 'Display VSync';
+  batteryTempC: number | null;
+  socTempC: number | null;
+  cpuLittleMhz: number | null;
+  cpuBigMhz: number | null;
+  refreshOverlayOnPhone: boolean;
+  capturedAtMs: number;
   timestamp: string;
 }
 

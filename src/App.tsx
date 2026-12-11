@@ -11,6 +11,10 @@ import { UpdateLogView } from './components/UpdateLogView';
 import { SecurityPanel } from './components/SecurityPanel';
 import { AppLockScreen } from './components/AppLockScreen';
 import { OfflineIndicator } from './components/PWAInstallButton';
+import {
+  CustomFpsTarget,
+  FloatingFpsOverlay,
+} from './components/FloatingFpsOverlay';
 import { APP_SNAPSHOTS_STORAGE_KEY } from './components/AppDiffTracker';
 import {
   UsbConnectionModalState,
@@ -77,7 +81,9 @@ import {
   QuickDisplayDemoState,
   ShizukuStatusInfo,
   SpecialAccessEntry,
+  SurfaceFlingerFloatingSample,
   ThermalFpsSnapshot,
+  WarrantyImeiInfo,
   WebAdbClient,
   isWebUsbSupported,
 } from './utils/webAdb';
@@ -285,6 +291,19 @@ function AppContent() {
     useState<NavAndLockScreenState | null>(null);
   const [shizukuStatus, setShizukuStatus] =
     useState<ShizukuStatusInfo | null>(null);
+  const [warrantyInfo, setWarrantyInfo] = useState<WarrantyImeiInfo | null>(
+    null
+  );
+  const [isFloatingFpsOpen, setIsFloatingFpsOpen] = useState(false);
+  const [isFloatingFpsPolling, setIsFloatingFpsPolling] = useState(false);
+  const [floatingFpsIntervalMs, setFloatingFpsIntervalMs] = useState(1500);
+  const [targetFpsLimit, setTargetFpsLimit] = useState<CustomFpsTarget>('auto');
+  const [floatingFpsSample, setFloatingFpsSample] =
+    useState<SurfaceFlingerFloatingSample | null>(null);
+  const [floatingFpsHistory, setFloatingFpsHistory] = useState<
+    SurfaceFlingerFloatingSample[]
+  >([]);
+  const fpsPollingInFlightRef = useRef(false);
   const [recordedVideoUrl, setRecordedVideoUrl] = useState<string | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [securityConfig, setSecurityConfig] = useState<SecurityLockConfig>(() =>
@@ -567,6 +586,12 @@ function AppContent() {
     setAudioBluetoothState(null);
     setNavLockState(null);
     setShizukuStatus(null);
+    setWarrantyInfo(null);
+    setIsFloatingFpsPolling(false);
+    setIsFloatingFpsOpen(false);
+    setFloatingFpsSample(null);
+    setFloatingFpsHistory([]);
+    fpsPollingInFlightRef.current = false;
     setScreenshotUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return null;
@@ -2936,6 +2961,115 @@ function AppContent() {
     [finishProcess, startProcess]
   );
 
+  const handleSampleFloatingFps = useCallback(
+    async (silent = false) => {
+      const client = adbRef.current;
+      if (!client || !client.isConnected() || fpsPollingInFlightRef.current) {
+        return;
+      }
+      fpsPollingInFlightRef.current = true;
+      const nId = silent
+        ? null
+        : startProcess(
+            'Ukur SurfaceFlinger Gaming FPS',
+            'Membaca layer SurfaceView & latency frame POCO M4 Pro...'
+          );
+      try {
+        const sample = await client.getSurfaceFlingerGamingFps();
+        setFloatingFpsSample(sample);
+        setFloatingFpsHistory((prev) => [...prev, sample].slice(-90));
+        if (nId) {
+          const msg = `FPS: ${sample.fps ?? '-'} (1% Low: ${sample.onePercentLowFps ?? '-'}) · ${sample.layerKind}`;
+          appendLog('dumpsys SurfaceFlinger --latency', msg, 'info');
+          finishProcess(nId, 'success', msg);
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Gagal membaca frame SurfaceFlinger.';
+        if (nId) {
+          appendLog('SurfaceFlinger FPS', msg, 'error');
+          finishProcess(nId, 'error', msg);
+        }
+      } finally {
+        fpsPollingInFlightRef.current = false;
+      }
+    },
+    [finishProcess, startProcess]
+  );
+
+  useEffect(() => {
+    if (!isUsbConnected || !isFloatingFpsOpen || !isFloatingFpsPolling) return;
+    handleSampleFloatingFps(true);
+    const timer = window.setInterval(() => {
+      if (!isExecuting && !fpsPollingInFlightRef.current) {
+        handleSampleFloatingFps(true);
+      }
+    }, floatingFpsIntervalMs);
+    return () => window.clearInterval(timer);
+  }, [
+    isUsbConnected,
+    isFloatingFpsOpen,
+    isFloatingFpsPolling,
+    floatingFpsIntervalMs,
+    isExecuting,
+    handleSampleFloatingFps,
+  ]);
+
+  const handleToggleFloatingFps = useCallback(() => {
+    setIsFloatingFpsOpen((prev) => {
+      const next = !prev;
+      if (next && isUsbConnected) {
+        setIsFloatingFpsPolling(true);
+      } else if (!next) {
+        setIsFloatingFpsPolling(false);
+      }
+      return next;
+    });
+  }, [isUsbConnected]);
+
+  const handleTogglePhoneRefreshOverlay = async (enabled: boolean) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: enabled
+        ? 'Aktifkan Overlay Refresh Rate di Layar HP?'
+        : 'Matikan Overlay Refresh Rate di Layar HP?',
+      message: enabled
+        ? 'Android akan menampilkan indikator Hz/SurfaceFlinger langsung di pojok layar POCO M4 Pro melalui ADB (show_refresh_rate & SurfaceFlinger 1034).'
+        : 'Indikator refresh rate sistem pada layar POCO M4 Pro akan disembunyikan kembali.',
+      confirmLabel: enabled ? 'Aktifkan di HP' : 'Matikan di HP',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Atur Overlay SurfaceFlinger HP',
+      enabled
+        ? 'Mengaktifkan overlay Hz di layar perangkat...'
+        : 'Mematikan overlay Hz di layar perangkat...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(60);
+      const out = await client.setPhoneRefreshRateOverlay(enabled);
+      setFloatingFpsSample((prev) =>
+        prev ? { ...prev, refreshOverlayOnPhone: enabled } : prev
+      );
+      appendLog(`SurfaceFlinger overlay=${enabled ? 1 : 0}`, out, 'ok');
+      finishProcess(nId, 'success', out);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal mengatur overlay layar HP.';
+      appendLog('SurfaceFlinger overlay', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
   const handleDetectForeground = useCallback(
     async (silent = false) => {
       const client = adbRef.current;
@@ -4342,6 +4476,39 @@ function AppContent() {
     }
   };
 
+  const handleScanWarrantyImei = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const nId = startProcess(
+      'Baca Identitas IMEI & Garansi',
+      'Membaca IMEI slot 1/2, Serial Number, SKU Indonesia & status bootloader...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(60);
+      const info = await client.getWarrantyImeiInfo();
+      setWarrantyInfo(info);
+      const summary = `S/N: ${info.serialNumber} · SKU: ${
+        info.isOfficialIndonesiaSku ? 'Resmi Indonesia (ID)' : info.modDevice
+      } · IMEI1: ${info.imei1 || 'Gunakan *#06#'}`;
+      appendLog('audit warranty & imei', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal membaca informasi IMEI dan garansi.';
+      appendLog('audit warranty & imei', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleOpenDialerImei = async () => {
+    await handleLaunchAppOrIntent({ type: 'tel', value: '*#06#' });
+  };
+
   const handleToggleAdStep = (stepId: string) => {
     setCompletedAdSteps((prev) =>
       prev.includes(stepId)
@@ -4607,6 +4774,28 @@ function AppContent() {
                     onSetLockOwnerInfo={handleSetLockOwnerInfo}
                     onScanShizukuStatus={handleScanShizukuStatus}
                     onStartShizuku={handleStartShizuku}
+                    warrantyInfo={warrantyInfo}
+                    onScanWarrantyImei={handleScanWarrantyImei}
+                    onOpenDialerImei={handleOpenDialerImei}
+                    isFloatingFpsOpen={isFloatingFpsOpen}
+                    isFloatingFpsPolling={isFloatingFpsPolling}
+                    targetFpsLimit={targetFpsLimit}
+                    floatingFpsSample={floatingFpsSample}
+                    floatingFpsHistory={floatingFpsHistory}
+                    onToggleFloatingFps={handleToggleFloatingFps}
+                    onChangeTargetFpsLimit={setTargetFpsLimit}
+                    onStartLiveSurfaceFps={() => {
+                      setIsFloatingFpsOpen(true);
+                      if (isUsbConnected) {
+                        setIsFloatingFpsPolling(true);
+                      }
+                    }}
+                    onSampleSurfaceFpsOnce={() => handleSampleFloatingFps(false)}
+                    onResetFpsHistory={() => {
+                      setFloatingFpsHistory([]);
+                      setFloatingFpsSample(null);
+                    }}
+                    onTogglePhoneRefreshOverlay={handleTogglePhoneRefreshOverlay}
                   />
                 )}
 
@@ -4652,6 +4841,30 @@ function AppContent() {
           </div>
         </div>
       </main>
+
+      <FloatingFpsOverlay
+        isOpen={isFloatingFpsOpen}
+        isUsbConnected={isUsbConnected}
+        isExecuting={isExecuting}
+        isPolling={isFloatingFpsPolling}
+        intervalMs={floatingFpsIntervalMs}
+        targetFpsLimit={targetFpsLimit}
+        sample={floatingFpsSample}
+        history={floatingFpsHistory}
+        onClose={() => {
+          setIsFloatingFpsOpen(false);
+          setIsFloatingFpsPolling(false);
+        }}
+        onTogglePolling={() => setIsFloatingFpsPolling((prev) => !prev)}
+        onChangeIntervalMs={setFloatingFpsIntervalMs}
+        onChangeTargetFpsLimit={setTargetFpsLimit}
+        onSampleOnce={() => handleSampleFloatingFps(false)}
+        onResetSession={() => {
+          setFloatingFpsHistory([]);
+          setFloatingFpsSample(null);
+        }}
+        onTogglePhoneOverlay={handleTogglePhoneRefreshOverlay}
+      />
 
       <OfflineIndicator />
 
