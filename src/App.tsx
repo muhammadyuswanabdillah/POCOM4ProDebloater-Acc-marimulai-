@@ -249,6 +249,9 @@ function AppContent() {
   } | null>(null);
   const [pingOutput, setPingOutput] = useState<string | null>(null);
   const [thermalFps, setThermalFps] = useState<ThermalFpsSnapshot | null>(null);
+  const [thermalHistory, setThermalHistory] = useState<ThermalFpsSnapshot[]>(
+    []
+  );
   const [foregroundActivity, setForegroundActivity] =
     useState<ForegroundActivityInfo | null>(null);
   const [largeFiles, setLargeFiles] = useState<LargeSdcardFile[] | null>(null);
@@ -567,6 +570,7 @@ function AppContent() {
     setWirelessAdbInfo(null);
     setPingOutput(null);
     setThermalFps(null);
+    setThermalHistory([]);
     setForegroundActivity(null);
     setLargeFiles(null);
     setSpecialAccessEntries(null);
@@ -2940,6 +2944,15 @@ function AppContent() {
         if (!silent) await waitBriefUiBeat(70);
         const snap = await client.getThermalAndFpsTelemetry();
         setThermalFps(snap);
+        setThermalHistory((prev) => {
+          if (
+            prev.length > 0 &&
+            prev[prev.length - 1].timestamp === snap.timestamp
+          ) {
+            return [...prev.slice(0, -1), snap];
+          }
+          return [...prev, snap].slice(-90);
+        });
         if (nId) {
           const msg = `FPS: ${snap.estimatedFps ?? '-'} · Suhu SoC: ${snap.socTempC ?? '-'}°C · Baterai: ${snap.batteryTempC ?? '-'}°C`;
           appendLog('SurfaceFlinger & thermal_zone', msg, 'info');
@@ -2960,6 +2973,16 @@ function AppContent() {
     },
     [finishProcess, startProcess]
   );
+
+  const handleSilentThermalVibrateAlert = useCallback(async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    try {
+      await client.testDeviceVibration(280);
+    } catch {
+      // Ignore silent haptic pulse errors during live polling
+    }
+  }, []);
 
   const handleSampleFloatingFps = useCallback(
     async (silent = false) => {
@@ -4106,6 +4129,42 @@ function AppContent() {
     }
   };
 
+  const handleSetSystemNightMode = async (mode: 'yes' | 'no' | 'auto') => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const label =
+      mode === 'yes'
+        ? 'Mode Gelap (Dark AMOLED)'
+        : mode === 'no'
+        ? 'Mode Terang (Light)'
+        : 'Otomatis Sistem';
+    const confirmed = await confirmAction({
+      title: `Ubah ke ${label}?`,
+      message: `Tampilan sistem Android/MIUI akan langsung dialihkan ke ${label} melalui ADB.`,
+      details: `cmd uimode night ${mode}`,
+      confirmLabel: 'Terapkan Mode',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess('Atur Mode Gelap/Terang', `Mengaktifkan ${label}...`);
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      const out = await client.setSystemNightMode(mode);
+      const updated = await client.getCurrentMonetSettings();
+      setMonetState(updated);
+      appendLog(`cmd uimode night ${mode}`, out, 'ok');
+      finishProcess(nId, 'success', out);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mengubah mode tampilan sistem.';
+      appendLog(`cmd uimode night ${mode}`, msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
   const handlePushWallpaper = async (pngBytes: Uint8Array, fileName: string) => {
     const client = adbRef.current;
     if (!client || !client.isConnected()) return;
@@ -4676,6 +4735,7 @@ function AppContent() {
                     batteryDiagnostics={batteryDiagnostics}
                     ramProcesses={ramProcesses}
                     thermalFps={thermalFps}
+                    thermalHistory={thermalHistory}
                     foregroundActivity={foregroundActivity}
                     logcatEntries={logcatEntries}
                     selectedIds={selectedIds}
@@ -4713,6 +4773,8 @@ function AppContent() {
                     onScanBatteryDiagnostics={handleScanBatteryDiagnostics}
                     onScanRamProcesses={handleScanRamProcesses}
                     onSampleThermalFps={handleSampleThermalFps}
+                    onResetThermalHistory={() => setThermalHistory([])}
+                    onTriggerPhoneVibration={handleSilentThermalVibrateAlert}
                     onDetectForeground={handleDetectForeground}
                     onFetchLogcat={handleFetchLogcat}
                     onClearLogcat={handleClearLogcat}
@@ -4758,6 +4820,7 @@ function AppContent() {
                     onRefreshMonetState={handleRefreshMonetState}
                     onApplyMonetTheme={handleApplyMonetTheme}
                     onResetMonetTheme={handleResetMonetTheme}
+                    onSetSystemNightMode={handleSetSystemNightMode}
                     onPushWallpaper={handlePushWallpaper}
                     onPushMtzTheme={handlePushMtzTheme}
                     networkSignalInfo={networkSignalInfo}

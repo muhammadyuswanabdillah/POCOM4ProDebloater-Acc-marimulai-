@@ -27,6 +27,90 @@ export const UPDATE_CATEGORIES: Array<'Semua' | UpdateCategory> = [
 ];
 
 export const UPDATE_LOGS: UpdateLogItem[] = [
+  // === v2.17 ===
+  {
+    id: 'v2.17-custom-icon-and-wallpaper-upload',
+    version: 'v2.17',
+    batchTitle: 'Upload Ikon Menu Custom & Wallpaper Lengkap di Tema Generator',
+    category: 'Optimasi & Layar',
+    title: 'Upload Ikon Menu Custom & Gambar Wallpaper (Homescreen / Lockscreen)',
+    description:
+      'Menambahkan dukungan upload gambar wallpaper penuh (Homescreen dan Lockscreen terpisah) dengan mode Foto Asli 100% atau Blend AMOLED, serta pengunggah ikon menu kustom (satuan maupun banyak file sekaligus) yang otomatis diproses ke 192×192 PNG dan dibundel ke dalam paket tema .MTZ.',
+    highlights: [
+      'Menyediakan 10 slot ikon menu MIUI/HyperOS siap unggah (Telepon, Pesan, Browser, Kamera, Setelan, Galeri, File Saya, Tema, Keamanan, Musik) plus penambahan slot paket aplikasi kustom serta pilihan bentuk Squircle, Rounded, Lingkaran, atau Asli',
+      'Menambahkan tab pratinjau Homescreen langsung di mockup ponsel agar pengguna dapat melihat susunan ikon kustom di atas gambar wallpaper yang diunggah sebelum memasang via USB atau mengekspor .MTZ',
+    ],
+  },
+  // === v2.16 ===
+  {
+    id: 'v2.16-tema-generator-pro',
+    version: 'v2.16',
+    batchTitle: 'Peningkatan Tema Generator Studio Pro (HyperOS / MIUI)',
+    category: 'Optimasi & Layar',
+    title: 'Tema Generator Studio Pro: Preset 1-Klik, Ekstrak Foto, Pratinjau Control Center & .MTZ',
+    description:
+      'Meningkatkan Tema Generator Studio dengan 6 paket tema AMOLED siap pakai, generator harmoni acak, penyimpanan preset kustom lokal, ekstraksi palet warna otomatis dari foto pengguna, sakelar Dark/Light Mode via ADB, pratinjau interaktif Lockscreen & Control Center, serta arsip .MTZ yang kini menyertakan SystemUI dan Launcher XML.',
+    highlights: [
+      'Menambah 2 pola AMOLED baru (Cyber Hexagon Matrix & Horizon Prism), pemilihan warna dasar Pure OLED/Obsidian/Slate/Plum, slider intensitas glow, posisi monogram fleksibel, dan bingkai Edge AMOLED',
+      'Menampilkan pratinjau ponsel ganda (Lockscreen & Control Center HyperOS) secara langsung serta inspeksi kode XML di dalam paket .MTZ sebelum ekspor',
+    ],
+  },
+  // === v2.15 ===
+  {
+    id: 'v2.15-thermal-red-pulse-glow',
+    version: 'v2.15',
+    batchTitle: 'Indikator Denyut Merah (Pulse Glow) Suhu Tinggi',
+    category: 'UI & Keamanan',
+    title: 'Animasi Denyut Merah Otomatis pada Kartu Suhu SoC',
+    description:
+      'Menambahkan efek animasi denyut cahaya merah (pulse glow) pada kartu indikator suhu SoC dan banner peringatan di panel Performance Tweaks saat suhu melewati ambang batas kustom yang dipilih pengguna.',
+    highlights: [
+      'Mengubah bingkai dan cahaya kartu indikator suhu menjadi denyut merah berdenyut halus tiap 1,6 detik ketika ambang batas terlampaui',
+      'Menghormati pengaturan prefers-reduced-motion sistem agar animasi otomatis dinonaktifkan bagi pengguna yang sensitif terhadap gerakan',
+    ],
+  },
+  // === v2.14 ===
+  {
+    id: 'v2.14-custom-thermal-alert-threshold',
+    version: 'v2.14',
+    batchTitle: 'Ambang Batas Peringatan Suhu SoC Kustom',
+    category: 'Optimasi & Layar',
+    title: 'Pengaturan Ambang Batas Suhu Kustom Pemicu Peringatan Getar & Suara',
+    description:
+      'Menambahkan pengaturan ambang batas suhu kustom (36°C hingga 50°C per 0,5°C serta tombol cepat 38°C, 40°C, 42°C, 44°C, 45°C, dan 47°C) di panel Performance Tweaks agar pengguna dapat menentukan sendiri suhu pemicu alarm suara maupun getaran POCO M4 Pro.',
+    highlights: [
+      'Menyimpan preferensi batas suhu kustom secara otomatis dan menyinkronkannya ke sensor pemicu real-time, banner peringatan, serta garis referensi Recharts',
+      'Menyesuaikan label posisi garis peringatan secara otomatis agar tetap terbaca jelas terhadap batas throttle 45°C',
+    ],
+  },
+  // === v2.13 ===
+  {
+    id: 'v2.13-soc-thermal-42c-alert',
+    version: 'v2.13',
+    batchTitle: 'Peringatan Suara & Getar Otomatis Batas Suhu SoC 42°C',
+    category: 'Optimasi & Layar',
+    title: 'Alarm Suara & Getar Otomatis Saat Suhu SoC Melewati 42°C',
+    description:
+      'Menambahkan sistem peringatan dini otomatis di panel Grafik Histori Suhu SoC yang akan membunyikan nada Web Audio serta memicu getaran perangkat maupun motor haptic POCO M4 Pro via ADB ketika suhu SoC melewati batas 42,0°C selama pemantauan real-time.',
+    highlights: [
+      'Menyediakan pilihan mode peringatan fleksibel (Suara + Getar, Suara Saja, Getar Saja, atau Nonaktif) beserta tombol Tes Peringatan instan dan jeda anti-spam 12 detik',
+      'Menampilkan garis referensi batas peringatan 42°C pada grafik Recharts serta banner peringatan suhu tinggi agar preset Thermal Throttle Guard dapat segera diaktifkan',
+    ],
+  },
+  // === v2.12 ===
+  {
+    id: 'v2.12-soc-thermal-history-chart',
+    version: 'v2.12',
+    batchTitle: 'Grafik Histori Suhu SoC MediaTek Real-Time (Recharts)',
+    category: 'Optimasi & Layar',
+    title: 'Grafik Histori Pemantauan Suhu SoC Helio G96 / Dimensity 810 di Performance Tweaks',
+    description:
+      'Menambahkan grafik histori suhu SoC MediaTek Helio G96 (4G) dan Dimensity 810 (5G) secara real-time menggunakan Recharts langsung di panel Optimasi & Tweak Performa tepat di bawah profil preset gaming & Thermal Throttle Guard.',
+    highlights: [
+      'Menyajikan mode grafik ganda: Suhu SoC vs Baterai (°C) dengan ambang batas throttle 45°C serta perbandingan Suhu SoC terhadap Clock CPU Big/Little (MHz)',
+      'Mendukung pemantauan live tiap 2 detik via sensor kernel /sys/class/thermal/thermal_zone*, filter rentang sampel, zoom Brush, sinkronisasi lintas tab, serta ekspor CSV',
+    ],
+  },
   // === v2.11 ===
   {
     id: 'v2.11-thermal-throttle-guard',

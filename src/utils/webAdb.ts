@@ -3239,6 +3239,23 @@ export class WebAdbClient {
     return 'Palet Material You dikembalikan ke warna otomatis mengikuti wallpaper.';
   }
 
+  public async setSystemNightMode(
+    mode: 'yes' | 'no' | 'auto'
+  ): Promise<string> {
+    const allowed = new Set(['yes', 'no', 'auto']);
+    if (!allowed.has(mode)) {
+      throw new Error('Mode tampilan Dark/Light tidak valid.');
+    }
+    await this.shell(`cmd uimode night ${mode}`);
+    const label =
+      mode === 'yes'
+        ? 'Mode Gelap (Dark AMOLED)'
+        : mode === 'no'
+        ? 'Mode Terang (Light)'
+        : 'Otomatis Sistem';
+    return `Mode tampilan perangkat diatur ke: ${label}.`;
+  }
+
   public async pushAndApplyWallpaper(
     pngBytes: Uint8Array,
     fileName: string

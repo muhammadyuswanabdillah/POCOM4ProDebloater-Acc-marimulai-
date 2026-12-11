@@ -1,5 +1,6 @@
 // Pure TypeScript uncompressed (STORE) ZIP & MIUI .MTZ archive builder
 // Generates standard .mtz bundles locally in the browser without external dependencies.
+import { deriveMaterialTones, IconMaskShape, sanitizeHex } from './themeStudio';
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -122,64 +123,210 @@ function escapeXml(raw: string): string {
     .replace(/'/g, '&apos;');
 }
 
+export interface MtzCustomIconEntry {
+  packageFile: string;
+  pngBytes: Uint8Array;
+  label: string;
+}
+
 export interface MtzThemeMeta {
   title: string;
   author: string;
   accentHex: string;
+  secondaryHex?: string;
   surfaceHex: string;
+  uiVersion?: '14' | '15';
+  iconShape?: IconMaskShape;
   wallpaperPng: Uint8Array;
+  lockscreenWallpaperPng?: Uint8Array;
   previewPng: Uint8Array;
+  lockscreenPreviewPng?: Uint8Array;
+  iconPreviewPng?: Uint8Array;
+  customIcons?: MtzCustomIconEntry[];
 }
 
-export function buildMtzThemePackage(meta: MtzThemeMeta): Uint8Array {
-  const encoder = new TextEncoder();
+export function buildMtzXmlPreviews(
+  meta: Omit<
+    MtzThemeMeta,
+    | 'wallpaperPng'
+    | 'lockscreenWallpaperPng'
+    | 'previewPng'
+    | 'lockscreenPreviewPng'
+    | 'iconPreviewPng'
+    | 'customIcons'
+  > & { customIconCount?: number }
+): {
+  descriptionXml: string;
+  frameworkValuesXml: string;
+  systemUiValuesXml: string;
+  launcherValuesXml: string;
+  iconsTransformXml: string;
+} {
   const safeTitle = escapeXml(meta.title.trim() || 'POCO AMOLED Theme');
   const safeAuthor = escapeXml(meta.author.trim() || 'POCO M4 Pro Studio');
-  const safeAccent = /^#[0-9a-fA-F]{6}$/.test(meta.accentHex)
-    ? meta.accentHex.toUpperCase()
-    : '#F59E0B';
-  const safeSurface = /^#[0-9a-fA-F]{6}$/.test(meta.surfaceHex)
-    ? meta.surfaceHex.toUpperCase()
-    : '#090B10';
+  const safeAccent = sanitizeHex(meta.accentHex, '#F59E0B');
+  const safeSecondary = sanitizeHex(meta.secondaryHex ?? '#0EA5E9', '#0EA5E9');
+  const safeSurface = sanitizeHex(meta.surfaceHex, '#05070B');
+  const uiVersion = meta.uiVersion === '15' ? '15' : '14';
+  const tones = deriveMaterialTones(safeAccent, safeSecondary, safeSurface);
+  const iconShape = meta.iconShape ?? 'squircle';
+  const radiusDp =
+    iconShape === 'circle'
+      ? '50%'
+      : iconShape === 'squircle'
+      ? '24'
+      : iconShape === 'rounded'
+      ? '16'
+      : '0';
 
   const descriptionXml = `<?xml version="1.0" encoding="utf-8"?>
 <MIUI-Theme>
   <title>${safeTitle}</title>
   <designer>${safeAuthor}</designer>
   <author>${safeAuthor}</author>
-  <version>1.0</version>
-  <uiVersion>14</uiVersion>
-  <description>Paket tema AMOLED kustom dibuat dari POCO M4 Pro Tema Studio.</description>
+  <version>2.1</version>
+  <uiVersion>${uiVersion}</uiVersion>
+  <description>Paket tema AMOLED Material You (${safeAccent}) dibuat dari POCO M4 Pro Tema Studio${
+    meta.customIconCount && meta.customIconCount > 0
+      ? ` dengan ${meta.customIconCount} ikon menu kustom`
+      : ''
+  }.</description>
 </MIUI-Theme>
 `;
 
-  const themeValuesXml = `<?xml version="1.0" encoding="utf-8"?>
+  const frameworkValuesXml = `<?xml version="1.0" encoding="utf-8"?>
 <MIUI_Theme_Values>
-  <color name="accent_device_default_dark">${safeAccent}</color>
-  <color name="accent_device_default_light">${safeAccent}</color>
-  <color name="background_device_default_dark">${safeSurface}</color>
-  <color name="system_accent1_500">${safeAccent}</color>
+  <color name="accent_device_default_dark">${tones.accent500}</color>
+  <color name="accent_device_default_light">${tones.accent700}</color>
+  <color name="background_device_default_dark">${tones.surfaceBase}</color>
+  <color name="background_floating_device_default_dark">${tones.surfaceElevated}</color>
+  <color name="system_accent1_200">${tones.accent200}</color>
+  <color name="system_accent1_500">${tones.accent500}</color>
+  <color name="system_accent1_700">${tones.accent700}</color>
+  <color name="system_accent2_500">${tones.secondary500}</color>
 </MIUI_Theme_Values>
 `;
 
+  const systemUiValuesXml = `<?xml version="1.0" encoding="utf-8"?>
+<MIUI_Theme_Values>
+  <color name="qs_tile_active_bg_color">${tones.accent500}</color>
+  <color name="qs_tile_active_icon_color">${tones.onAccent}</color>
+  <color name="qs_panel_background_color">${tones.surfaceBase}</color>
+  <color name="brightness_bar_progress_color">${tones.accent200}</color>
+  <color name="notification_panel_header_accent">${tones.secondary500}</color>
+</MIUI_Theme_Values>
+`;
+
+  const launcherValuesXml = `<?xml version="1.0" encoding="utf-8"?>
+<MIUI_Theme_Values>
+  <color name="folder_background_color_dark">${tones.surfaceElevated}</color>
+  <color name="hotseat_accent_indicator">${tones.accent500}</color>
+</MIUI_Theme_Values>
+`;
+
+  const iconsTransformXml = `<?xml version="1.0" encoding="utf-8"?>
+<IconTransform>
+  <shape>${iconShape}</shape>
+  <corner_radius>${radiusDp}</corner_radius>
+  <scale>0.92</scale>
+  <custom_icons_count>${meta.customIconCount ?? 0}</custom_icons_count>
+</IconTransform>
+`;
+
+  return {
+    descriptionXml,
+    frameworkValuesXml,
+    systemUiValuesXml,
+    launcherValuesXml,
+    iconsTransformXml,
+  };
+}
+
+export function buildMtzThemePackage(meta: MtzThemeMeta): Uint8Array {
+  const encoder = new TextEncoder();
+  const safeAccent = sanitizeHex(meta.accentHex, '#F59E0B');
+  const safeSecondary = sanitizeHex(meta.secondaryHex ?? '#0EA5E9', '#0EA5E9');
+  const customIcons = meta.customIcons ?? [];
+  const {
+    descriptionXml,
+    frameworkValuesXml,
+    systemUiValuesXml,
+    launcherValuesXml,
+    iconsTransformXml,
+  } = buildMtzXmlPreviews({
+    ...meta,
+    customIconCount: customIcons.length,
+  });
+
+  const iconManifestLines =
+    customIcons.length > 0
+      ? customIcons
+          .map((ic) => `  - icons/res/drawable-xxhdpi/${ic.packageFile} (${ic.label})`)
+          .join('\n')
+      : '  (Belum ada ikon menu kustom yang diunggah)';
+
   const readmeTxt = `Paket Tema MIUI / HyperOS (.mtz)
-Judul   : ${meta.title}
-Desainer: ${meta.author}
-Aksen   : ${safeAccent}
+Judul    : ${meta.title}
+Desainer : ${meta.author}
+Target UI: ${meta.uiVersion === '15' ? 'HyperOS (uiVersion 15)' : 'MIUI 14 (uiVersion 14)'}
+Aksen    : ${safeAccent} / Sekunder ${safeSecondary}
+
+Isi Paket:
+- description.xml
+- framework-res/theme_values.xml (Palet Material You Monet)
+- com.android.systemui/theme_values.xml (Control Center & Brightness)
+- com.miui.home/theme_values.xml (Launcher Dark Surface)
+- wallpaper/default_wallpaper.png (1080x2400 Homescreen)
+- wallpaper/default_lock_wallpaper.png (1080x2400 Lockscreen${
+    meta.lockscreenWallpaperPng ? ' Kustom' : ''
+  })
+- Ikon Menu Kustom (${customIcons.length} ikon 192x192 PNG):
+${iconManifestLines}
 
 Cara pakai:
 1. Salin file .mtz ini ke /sdcard/MIUI/theme/
 2. Buka aplikasi Tema (MIUI Themes) -> Profil -> Tema -> Impor.
-Catatan: Jika memakai MIUI/HyperOS standar terkunci tanpa akun Theme Designer, gunakan fitur "Material You / Monet + Pasang Wallpaper via USB" di aplikasi untuk penerapan langsung tanpa root.
+Catatan: Jika memakai MIUI/HyperOS resmi terkunci tanpa akun Theme Designer, gunakan tombol "Terapkan Monet + Wallpaper via USB" untuk penerapan langsung tanpa root.
 `;
 
-  return buildZipArchive([
+  const entries: ZipEntryInput[] = [
     { name: 'description.xml', data: encoder.encode(descriptionXml) },
-    { name: 'framework-res/theme_values.xml', data: encoder.encode(themeValuesXml) },
+    { name: 'framework-res/theme_values.xml', data: encoder.encode(frameworkValuesXml) },
+    { name: 'com.android.systemui/theme_values.xml', data: encoder.encode(systemUiValuesXml) },
+    { name: 'com.miui.home/theme_values.xml', data: encoder.encode(launcherValuesXml) },
     { name: 'wallpaper/default_wallpaper.png', data: meta.wallpaperPng },
-    { name: 'wallpaper/default_lock_wallpaper.png', data: meta.wallpaperPng },
+    {
+      name: 'wallpaper/default_lock_wallpaper.png',
+      data: meta.lockscreenWallpaperPng ?? meta.wallpaperPng,
+    },
     { name: 'preview/preview_launcher_0.png', data: meta.previewPng },
-    { name: 'preview/preview_lockscreen_0.png', data: meta.previewPng },
+    {
+      name: 'preview/preview_lockscreen_0.png',
+      data: meta.lockscreenPreviewPng ?? meta.previewPng,
+    },
     { name: 'README_INSTALASI.txt', data: encoder.encode(readmeTxt) },
-  ]);
+  ];
+
+  if (customIcons.length > 0) {
+    entries.push({
+      name: 'icons/transform_config.xml',
+      data: encoder.encode(iconsTransformXml),
+    });
+    for (const ic of customIcons) {
+      const safeFileName = ic.packageFile.replace(/[^a-zA-Z0-9._-]/g, '_');
+      entries.push({
+        name: `icons/res/drawable-xxhdpi/${safeFileName}`,
+        data: ic.pngBytes,
+      });
+    }
+    if (meta.iconPreviewPng) {
+      entries.push({
+        name: 'preview/preview_icons_0.png',
+        data: meta.iconPreviewPng,
+      });
+    }
+  }
+
+  return buildZipArchive(entries);
 }
+

@@ -72,6 +72,7 @@ interface DeviceMonitorPanelProps {
   batteryDiagnostics: BatteryDiagnosticsData | null;
   ramProcesses: RamProcessItem[] | null;
   thermalFps: ThermalFpsSnapshot | null;
+  thermalHistory?: ThermalFpsSnapshot[];
   foregroundActivity: ForegroundActivityInfo | null;
   idleDozeData: IdleDozeAuditData | null;
   hardwareInfo: HardwareDeepInfo | null;
@@ -112,6 +113,7 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
   batteryDiagnostics,
   ramProcesses,
   thermalFps,
+  thermalHistory: sharedThermalHistory,
   foregroundActivity,
   idleDozeData,
   hardwareInfo,
@@ -147,13 +149,13 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
   const { confirmAction, notifyQuickProcess } = useProcessNotification();
   const [isLiveThermal, setIsLiveThermal] = React.useState(false);
   const [isWatchingPopup, setIsWatchingPopup] = React.useState(false);
-  const [thermalHistory, setThermalHistory] = React.useState<
+  const [localThermalHistory, setLocalThermalHistory] = React.useState<
     ThermalFpsSnapshot[]
   >([]);
 
   React.useEffect(() => {
-    if (!thermalFps) return;
-    setThermalHistory((prev) => {
+    if (!thermalFps || sharedThermalHistory !== undefined) return;
+    setLocalThermalHistory((prev) => {
       if (
         prev.length > 0 &&
         prev[prev.length - 1].timestamp === thermalFps.timestamp
@@ -162,7 +164,9 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
       }
       return [...prev, thermalFps].slice(-14);
     });
-  }, [thermalFps]);
+  }, [thermalFps, sharedThermalHistory]);
+
+  const thermalHistory = sharedThermalHistory ?? localThermalHistory;
 
   React.useEffect(() => {
     if (!isUsbConnected || !isLiveThermal) return;

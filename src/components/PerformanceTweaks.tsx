@@ -83,6 +83,7 @@ import { SystemFixerAndHiddenPanel } from './SystemFixerAndHiddenPanel';
 import { CustomRomAndThemePanel } from './CustomRomAndThemePanel';
 import { UtilitiesAndConnectivityPanel } from './UtilitiesAndConnectivityPanel';
 import { WarrantyImeiPanel } from './WarrantyImeiPanel';
+import { SocThermalHistoryPanel } from './SocThermalHistoryPanel';
 import { CustomFpsTarget } from './FloatingFpsOverlay';
 import { useProcessNotification } from './ProcessNotificationContext';
 
@@ -110,6 +111,7 @@ interface PerformanceTweaksProps {
   batteryDiagnostics: BatteryDiagnosticsData | null;
   ramProcesses: RamProcessItem[] | null;
   thermalFps: ThermalFpsSnapshot | null;
+  thermalHistory: ThermalFpsSnapshot[];
   foregroundActivity: ForegroundActivityInfo | null;
   logcatEntries: LogcatEntry[] | null;
   selectedIds: string[];
@@ -143,6 +145,8 @@ interface PerformanceTweaksProps {
   onScanBatteryDiagnostics: () => void;
   onScanRamProcesses: () => void;
   onSampleThermalFps: (silent?: boolean) => Promise<void> | void;
+  onResetThermalHistory: () => void;
+  onTriggerPhoneVibration?: () => Promise<void> | void;
   onDetectForeground: (silent?: boolean) => Promise<void> | void;
   onFetchLogcat: (silent?: boolean) => Promise<void> | void;
   onClearLogcat: () => Promise<void> | void;
@@ -209,6 +213,7 @@ interface PerformanceTweaksProps {
   onRefreshMonetState: () => Promise<void> | void;
   onApplyMonetTheme: (seedHex: string, themeStyle: string) => Promise<void> | void;
   onResetMonetTheme: () => Promise<void> | void;
+  onSetSystemNightMode: (mode: 'yes' | 'no' | 'auto') => Promise<void> | void;
   onPushWallpaper: (pngBytes: Uint8Array, fileName: string) => Promise<void> | void;
   onPushMtzTheme: (mtzBytes: Uint8Array, fileName: string) => Promise<void> | void;
   networkSignalInfo: NetworkSignalUsageInfo | null;
@@ -260,6 +265,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   batteryDiagnostics,
   ramProcesses,
   thermalFps,
+  thermalHistory,
   foregroundActivity,
   logcatEntries,
   selectedIds,
@@ -289,6 +295,8 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   onScanBatteryDiagnostics,
   onScanRamProcesses,
   onSampleThermalFps,
+  onResetThermalHistory,
+  onTriggerPhoneVibration,
   onDetectForeground,
   onFetchLogcat,
   onClearLogcat,
@@ -334,6 +342,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   onRefreshMonetState,
   onApplyMonetTheme,
   onResetMonetTheme,
+  onSetSystemNightMode,
   onPushWallpaper,
   onPushMtzTheme,
   networkSignalInfo,
@@ -806,6 +815,21 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                 })}
               </div>
             </div>
+
+            {/* Real-time MediaTek SoC Temperature History Recharts Panel */}
+            <SocThermalHistoryPanel
+              model={model}
+              isUsbConnected={isUsbConnected}
+              isExecuting={isExecuting}
+              thermalFps={thermalFps}
+              thermalHistory={thermalHistory}
+              floatingFpsHistory={floatingFpsHistory}
+              isFloatingFpsPolling={isFloatingFpsPolling}
+              onConnectUsb={onConnectUsb}
+              onSampleThermal={onSampleThermalFps}
+              onResetThermalHistory={onResetThermalHistory}
+              onTriggerPhoneVibration={onTriggerPhoneVibration}
+            />
 
             {/* Interactive Display DPI Tuner */}
             <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
@@ -2210,6 +2234,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             batteryDiagnostics={batteryDiagnostics}
             ramProcesses={ramProcesses}
             thermalFps={thermalFps}
+            thermalHistory={thermalHistory}
             foregroundActivity={foregroundActivity}
             idleDozeData={idleDozeData}
             hardwareInfo={hardwareInfo}
@@ -2335,6 +2360,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             onRefreshMonetState={onRefreshMonetState}
             onApplyMonetTheme={onApplyMonetTheme}
             onResetMonetTheme={onResetMonetTheme}
+            onSetSystemNightMode={onSetSystemNightMode}
             onPushWallpaper={onPushWallpaper}
             onPushMtzTheme={onPushMtzTheme}
           />

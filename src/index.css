@@ -47,6 +47,19 @@
   background: #353d54;
 }
 
+@keyframes thermalPulseGlow {
+  0%, 100% {
+    box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.45), 0 0 14px rgba(239, 68, 68, 0.22);
+  }
+  50% {
+    box-shadow: 0 0 0 1px rgba(248, 113, 113, 0.9), 0 0 26px rgba(239, 68, 68, 0.52);
+  }
+}
+
+.thermal-alert-pulse {
+  animation: thermalPulseGlow 1.6s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
