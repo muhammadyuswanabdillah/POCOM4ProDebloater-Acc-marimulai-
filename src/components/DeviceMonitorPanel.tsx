@@ -16,9 +16,19 @@ import {
   Flame,
   Battery,
   Zap,
+  Gauge,
+  Pause,
+  Play,
+  ShieldAlert,
+  BellOff,
+  Crosshair,
 } from 'lucide-react';
 import { COMMON_BACKGROUND_TARGETS, POCO_PACKAGES } from '../data/pocoPackages';
-import { BatteryDiagnosticsData } from '../utils/webAdb';
+import {
+  BatteryDiagnosticsData,
+  ForegroundActivityInfo,
+  ThermalFpsSnapshot,
+} from '../utils/webAdb';
 import { useProcessNotification } from './ProcessNotificationContext';
 
 export interface DeviceHealthMetrics {
@@ -52,12 +62,16 @@ interface DeviceMonitorPanelProps {
   metrics: DeviceHealthMetrics | null;
   batteryDiagnostics: BatteryDiagnosticsData | null;
   ramProcesses: RamProcessItem[] | null;
+  thermalFps: ThermalFpsSnapshot | null;
+  foregroundActivity: ForegroundActivityInfo | null;
   selectedIds: string[];
   screenshotUrl: string | null;
   onConnectUsb: () => void;
   onRefreshMetrics: () => void;
   onScanBatteryDiagnostics: () => void;
   onScanRamProcesses: () => void;
+  onSampleThermalFps: (silent?: boolean) => Promise<void> | void;
+  onDetectForeground: (silent?: boolean) => Promise<void> | void;
   onRunCommands: (title: string, commands: string[]) => Promise<void> | void;
   onAddToQueue: (pkgId: string) => void;
   onCaptureScreenshot: () => void;
@@ -70,18 +84,92 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
   metrics,
   batteryDiagnostics,
   ramProcesses,
+  thermalFps,
+  foregroundActivity,
   selectedIds,
   screenshotUrl,
   onConnectUsb,
   onRefreshMetrics,
   onScanBatteryDiagnostics,
   onScanRamProcesses,
+  onSampleThermalFps,
+  onDetectForeground,
   onRunCommands,
   onAddToQueue,
   onCaptureScreenshot,
   onReboot,
 }) => {
   const { confirmAction, notifyQuickProcess } = useProcessNotification();
+  const [isLiveThermal, setIsLiveThermal] = React.useState(false);
+  const [isWatchingPopup, setIsWatchingPopup] = React.useState(false);
+  const [thermalHistory, setThermalHistory] = React.useState<
+    ThermalFpsSnapshot[]
+  >([]);
+
+  React.useEffect(() => {
+    if (!thermalFps) return;
+    setThermalHistory((prev) => {
+      if (
+        prev.length > 0 &&
+        prev[prev.length - 1].timestamp === thermalFps.timestamp
+      ) {
+        return prev;
+      }
+      return [...prev, thermalFps].slice(-14);
+    });
+  }, [thermalFps]);
+
+  React.useEffect(() => {
+    if (!isUsbConnected || !isLiveThermal) return;
+    const timer = window.setInterval(() => {
+      if (!isExecuting) {
+        onSampleThermalFps(true);
+      }
+    }, 2200);
+    return () => window.clearInterval(timer);
+  }, [isUsbConnected, isLiveThermal, isExecuting, onSampleThermalFps]);
+
+  React.useEffect(() => {
+    if (!isUsbConnected || !isWatchingPopup) return;
+    const timer = window.setInterval(() => {
+      if (!isExecuting) {
+        onDetectForeground(true);
+      }
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [isUsbConnected, isWatchingPopup, isExecuting, onDetectForeground]);
+
+  const handleToggleLiveThermal = async () => {
+    if (isLiveThermal) {
+      setIsLiveThermal(false);
+      return;
+    }
+    const confirmed = await confirmAction({
+      title: 'Aktifkan Live Monitor FPS & Suhu?',
+      message:
+        'Sensor FPS SurfaceFlinger, suhu SoC/baterai, dan frekuensi CPU POCO M4 Pro akan dipantau otomatis tiap 2,2 detik.',
+      confirmLabel: 'Mulai Pantau Live',
+    });
+    if (!confirmed) return;
+    setIsLiveThermal(true);
+    onSampleThermalFps(false);
+  };
+
+  const handleTogglePopupWatch = async () => {
+    if (isWatchingPopup) {
+      setIsWatchingPopup(false);
+      return;
+    }
+    const confirmed = await confirmAction({
+      title: 'Aktifkan Pelacak Pop-up Layar Otomatis?',
+      message:
+        'Aplikasi akan memeriksa window aktif di layar HP tiap 2 detik agar saat muncul iklan pop-up, paket biang keroknya langsung tertangkap.',
+      confirmLabel: 'Mulai Lacak Pop-up',
+    });
+    if (!confirmed) return;
+    setIsWatchingPopup(true);
+    onDetectForeground(false);
+  };
   const selectedSet = React.useMemo(() => new Set(selectedIds), [selectedIds]);
   const nameLookup = React.useMemo(() => {
     const map = new Map<string, string>();
@@ -496,6 +584,279 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
             <p className="text-xs text-slate-400 leading-relaxed">
               Klik &ldquo;Ambil Screenshot&rdquo; untuk menangkap tampilan layar POCO M4 Pro saat ini secara instan dan mengunduhnya sebagai gambar PNG ke komputer Anda.
             </p>
+          )}
+        </div>
+      </div>
+
+      {/* Live FPS & Thermal Game Monitor + Foreground Ad-Popup Detective */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {/* Live FPS & Thermal Monitor */}
+        <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-800/80">
+            <div>
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+                <Gauge className="w-4 h-4 text-amber-400" />
+                <span>Monitor FPS &amp; Suhu Thermal Game</span>
+              </div>
+              <p className="text-xs text-slate-400 mt-1">
+                Pantau estimasi FPS layar, jank frame, suhu SoC/baterai, dan clock CPU saat menguji mode 90Hz atau 720p Gaming.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={isExecuting}
+                onClick={() => onSampleThermalFps(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Ukur Sekali</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleLiveThermal}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                  isLiveThermal
+                    ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                    : 'border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500'
+                }`}
+              >
+                {isLiveThermal ? (
+                  <>
+                    <Pause className="w-3.5 h-3.5" />
+                    <span>Hentikan Live</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Live (2.2d)</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {!thermalFps ? (
+            <div className="py-5 text-center text-xs text-slate-400">
+              Klik &ldquo;Ukur Sekali&rdquo; atau &ldquo;Live (2.2d)&rdquo; untuk membaca FPS dan sensor thermal POCO M4 Pro.
+            </div>
+          ) : (
+            <div className="space-y-3.5">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800">
+                  <div className="text-[11px] text-slate-400">Estimasi FPS &amp; Target</div>
+                  <div className="text-lg font-display font-bold text-amber-400 tabular-nums mt-0.5">
+                    {thermalFps.estimatedFps !== null
+                      ? `${thermalFps.estimatedFps} FPS`
+                      : `${thermalFps.targetRefreshHz ?? '-'} Hz`}
+                  </div>
+                  <div className="text-[11px] text-slate-400 tabular-nums">
+                    Target: {thermalFps.targetRefreshHz ?? '-'} Hz · Jank: {thermalFps.jankFramesCount}
+                  </div>
+                </div>
+                <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800">
+                  <div className="text-[11px] text-slate-400">Suhu SoC &amp; Baterai</div>
+                  <div
+                    className={`text-lg font-display font-bold tabular-nums mt-0.5 ${
+                      (thermalFps.socTempC ?? thermalFps.batteryTempC ?? 0) >= 44
+                        ? 'text-red-400'
+                        : 'text-emerald-400'
+                    }`}
+                  >
+                    {thermalFps.socTempC !== null
+                      ? `${thermalFps.socTempC.toFixed(1)} °C`
+                      : thermalFps.batteryTempC !== null
+                      ? `${thermalFps.batteryTempC.toFixed(1)} °C`
+                      : '-'}
+                  </div>
+                  <div className="text-[11px] text-slate-400 tabular-nums">
+                    Baterai: {thermalFps.batteryTempC !== null ? `${thermalFps.batteryTempC.toFixed(1)} °C` : '-'} · {thermalFps.timestamp}
+                  </div>
+                </div>
+              </div>
+
+              {(thermalFps.cpuLittleMhz !== null || thermalFps.cpuBigMhz !== null) && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-300 font-mono tabular-nums">
+                  <span>CPU Little: {thermalFps.cpuLittleMhz ?? '-'} MHz</span>
+                  <span aria-hidden="true">·</span>
+                  <span>CPU Big: {thermalFps.cpuBigMhz ?? '-'} MHz</span>
+                </div>
+              )}
+
+              {thermalHistory.length > 1 && (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] text-slate-400">
+                    Grafik Riwayat FPS ({thermalHistory.length} sampel)
+                  </div>
+                  <div className="h-14 flex items-end gap-1 p-2 rounded-lg bg-[#07090D] border border-slate-800">
+                    {thermalHistory.map((item, idx) => {
+                      const val = item.estimatedFps ?? item.targetRefreshHz ?? 60;
+                      const pct = Math.max(12, Math.min(100, Math.round((val / 90) * 100)));
+                      return (
+                        <div
+                          key={`${item.timestamp}-${idx}`}
+                          title={`${item.timestamp}: ${val} FPS / SoC ${item.socTempC ?? '-'}°C`}
+                          className="flex-1 bg-amber-400/80 rounded-sm"
+                          style={{ height: `${pct}%` }}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Foreground & Ad-Popup Detective */}
+        <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-800/80">
+            <div>
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+                <Crosshair className="w-4 h-4 text-sky-400" />
+                <span>Detektif Pop-up Iklan &amp; Aplikasi Aktif</span>
+              </div>
+              <p className="text-xs text-slate-400 mt-1">
+                Tangkap package ID aplikasi yang sedang tampil di layar—ampuh melacak pop-up iklan misterius dan langsung menindaknya.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={isExecuting}
+                onClick={() => onDetectForeground(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-sky-400 text-slate-950 hover:bg-sky-300 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                <Crosshair className="w-3.5 h-3.5" />
+                <span>Deteksi Layar</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleTogglePopupWatch}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                  isWatchingPopup
+                    ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                    : 'border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500'
+                }`}
+              >
+                {isWatchingPopup ? (
+                  <>
+                    <Pause className="w-3.5 h-3.5" />
+                    <span>Hentikan Lacak</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-3.5 h-3.5 text-sky-400" />
+                    <span>Lacak Pop-up</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {!foregroundActivity ? (
+            <div className="py-5 text-center text-xs text-slate-400">
+              Buka aplikasi atau tunggu pop-up muncul di layar HP, lalu klik &ldquo;Deteksi Layar&rdquo; atau aktifkan &ldquo;Lacak Pop-up&rdquo;.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="p-3.5 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                  <span>Terdeteksi pada {foregroundActivity.timestamp}</span>
+                  {foregroundActivity.overlayMode && (
+                    <span className="font-mono text-amber-300">
+                      Overlay: {foregroundActivity.overlayMode}
+                    </span>
+                  )}
+                </div>
+                <div className="text-sm font-semibold text-slate-100 break-all">
+                  {foregroundActivity.packageId
+                    ? nameLookup.get(foregroundActivity.packageId) ??
+                      foregroundActivity.packageId
+                    : 'Tidak terbaca (layar terkunci/mati)'}
+                </div>
+                {foregroundActivity.activityName && (
+                  <div className="text-[11px] font-mono text-sky-300 break-all">
+                    {foregroundActivity.activityName}
+                  </div>
+                )}
+              </div>
+
+              {foregroundActivity.packageId && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isExecuting}
+                    onClick={() =>
+                      onRunCommands(
+                        `Force Stop ${foregroundActivity.packageId}`,
+                        [`am force-stop ${foregroundActivity.packageId}`]
+                      )
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 cursor-pointer disabled:opacity-50"
+                  >
+                    <Square className="w-3 h-3 text-red-400" />
+                    <span>Force Stop</span>
+                  </button>
+                  {!CRITICAL_IDS.has(foregroundActivity.packageId) && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isExecuting}
+                        onClick={() =>
+                          onRunCommands(
+                            `Cabut Izin Overlay ${foregroundActivity.packageId}`,
+                            [
+                              `cmd appops set ${foregroundActivity.packageId} SYSTEM_ALERT_WINDOW ignore`,
+                              `am force-stop ${foregroundActivity.packageId}`,
+                            ]
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 cursor-pointer disabled:opacity-50"
+                      >
+                        <ShieldAlert className="w-3 h-3 text-amber-400" />
+                        <span>Cabut Overlay</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isExecuting}
+                        onClick={() =>
+                          onRunCommands(
+                            `Blokir Notifikasi ${foregroundActivity.packageId}`,
+                            [
+                              `cmd appops set ${foregroundActivity.packageId} POST_NOTIFICATION ignore`,
+                            ]
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 cursor-pointer disabled:opacity-50"
+                      >
+                        <BellOff className="w-3 h-3 text-sky-400" />
+                        <span>Blokir Notif</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={selectedSet.has(foregroundActivity.packageId)}
+                        onClick={() =>
+                          handleAddQueueWithConfirm(
+                            foregroundActivity.packageId!,
+                            nameLookup.get(foregroundActivity.packageId!) ??
+                              foregroundActivity.packageId!
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-md bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-45 cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>
+                          {selectedSet.has(foregroundActivity.packageId)
+                            ? 'Di Antrean'
+                            : '+ Debloat'}
+                        </span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>

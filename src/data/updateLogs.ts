@@ -27,6 +27,73 @@ export const UPDATE_CATEGORIES: Array<'Semua' | UpdateCategory> = [
 ];
 
 export const UPDATE_LOGS: UpdateLogItem[] = [
+  // === v2.1 ===
+  {
+    id: 'v2.1-popup-detective',
+    version: 'v2.1',
+    batchTitle: 'Detektif Pop-up, Monitor FPS/Thermal, File Jumbo, Audit Izin Spesial & Rekam MP4',
+    category: 'Privasi & Iklan',
+    title: 'Detektif Pop-up Iklan & Pelacak Aplikasi Aktif (Foreground Detective)',
+    description:
+      'Melacak secara langsung aplikasi apa yang sedang tampil di layar POCO M4 Pro beserta status izin overlay (tampil di atas aplikasi lain) untuk membongkar pelaku pop-up iklan misterius.',
+    highlights: [
+      'Mode Lacak Pop-up berkala tiap 2 detik untuk menangkap aplikasi nakal yang muncul mendadak',
+      'Tombol 1-klik Force Stop, Cabut Overlay (SYSTEM_ALERT_WINDOW), Blokir Notif, dan + Debloat',
+    ],
+  },
+  {
+    id: 'v2.1-fps-thermal-monitor',
+    version: 'v2.1',
+    batchTitle: 'Detektif Pop-up, Monitor FPS/Thermal, File Jumbo, Audit Izin Spesial & Rekam MP4',
+    category: 'Optimasi & Layar',
+    title: 'Monitor FPS Game, Jank Frame & Suhu Thermal Real-Time',
+    description:
+      'Membaca estimasi FPS dan frame jank dari SurfaceFlinger bersamaan dengan suhu SoC, suhu baterai, target refresh rate layar, serta frekuensi clock CPU Little/Big secara langsung.',
+    highlights: [
+      'Mode pantau Live tiap 2,2 detik lengkap dengan grafik batang riwayat 14 sampel FPS terakhir',
+      'Menampilkan hingga 8 zona sensor suhu thermal_zone perangkat untuk deteksi throttling',
+    ],
+  },
+  {
+    id: 'v2.1-large-file-hunter',
+    version: 'v2.1',
+    batchTitle: 'Detektif Pop-up, Monitor FPS/Thermal, File Jumbo, Audit Izin Spesial & Rekam MP4',
+    category: 'Backup & File',
+    title: 'Pemburu File Jumbo & Pemakan Memori Internal (/sdcard)',
+    description:
+      'Memindai seluruh penyimpanan internal /sdcard untuk menemukan 45 file berukuran terbesar melewati ambang >20, >50, >100, atau >250 MB secara instan.',
+    highlights: [
+      'Menampilkan folder asal dan ukuran tiap file dengan opsi Unduh ke PC sebelum menghapus',
+      'Penghapusan file permanen langsung via USB ADB dilengkapi dialog konfirmasi keamanan',
+    ],
+  },
+  {
+    id: 'v2.1-special-access-audit',
+    version: 'v2.1',
+    batchTitle: 'Detektif Pop-up, Monitor FPS/Thermal, File Jumbo, Audit Izin Spesial & Rekam MP4',
+    category: 'UI & Keamanan',
+    title: 'Audit Izin Spesial: Aksesibilitas, Pembaca Notifikasi & Device Admin',
+    description:
+      'Mengaudit seluruh aplikasi yang memegang akses sensitif tingkat tinggi (Accessibility Services, Notification Listeners, dan Active Device Admin) langsung di tab Pembersih Izin.',
+    highlights: [
+      'Mendeteksi layanan yang membaca isi layar, menyadap OTP notifikasi, atau mengunci uninstall',
+      'Tombol 1-klik Cabut Izin aman langsung melalui cmd notification, settings secure, dan dpm',
+    ],
+  },
+  {
+    id: 'v2.1-usb-screen-recorder',
+    version: 'v2.1',
+    batchTitle: 'Detektif Pop-up, Monitor FPS/Thermal, File Jumbo, Audit Izin Spesial & Rekam MP4',
+    category: 'Kontrol & Utilitas',
+    title: 'Perekam Layar USB Tanpa Aplikasi Tambahan (.MP4)',
+    description:
+      'Merekam aktivitas layar POCO M4 Pro langsung menggunakan perintah native screenrecord ADB dengan pilihan durasi, bitrate, dan resolusi lalu memutarnya di browser.',
+    highlights: [
+      'Pilihan durasi 10–60 detik, bitrate 4/8/12 Mbps, dan resolusi 720p atau asli FHD+',
+      'Pratinjau pemutar video HTML5 langsung di browser beserta unduh otomatis file .MP4 ke PC',
+    ],
+  },
+
   // === v2.0 ===
   {
     id: 'v2.0-hidden-settings',

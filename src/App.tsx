@@ -59,7 +59,11 @@ import {
   AdbDeviceInfo,
   AppOpEntry,
   BatteryDiagnosticsData,
+  ForegroundActivityInfo,
+  LargeSdcardFile,
   LogcatEntry,
+  SpecialAccessEntry,
+  ThermalFpsSnapshot,
   WebAdbClient,
   isWebUsbSupported,
 } from './utils/webAdb';
@@ -224,6 +228,14 @@ function AppContent() {
     message: string;
   } | null>(null);
   const [pingOutput, setPingOutput] = useState<string | null>(null);
+  const [thermalFps, setThermalFps] = useState<ThermalFpsSnapshot | null>(null);
+  const [foregroundActivity, setForegroundActivity] =
+    useState<ForegroundActivityInfo | null>(null);
+  const [largeFiles, setLargeFiles] = useState<LargeSdcardFile[] | null>(null);
+  const [specialAccessEntries, setSpecialAccessEntries] = useState<
+    SpecialAccessEntry[] | null
+  >(null);
+  const [recordedVideoUrl, setRecordedVideoUrl] = useState<string | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [securityConfig, setSecurityConfig] = useState<SecurityLockConfig>(() =>
     loadSecurityLockConfig()
@@ -485,7 +497,15 @@ function AppContent() {
     setQuickFolderSizes(null);
     setWirelessAdbInfo(null);
     setPingOutput(null);
+    setThermalFps(null);
+    setForegroundActivity(null);
+    setLargeFiles(null);
+    setSpecialAccessEntries(null);
     setScreenshotUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    setRecordedVideoUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return null;
     });
@@ -2813,6 +2833,335 @@ function AppContent() {
     }
   };
 
+  const handleSampleThermalFps = useCallback(
+    async (silent = false) => {
+      const client = adbRef.current;
+      if (!client || !client.isConnected()) return;
+
+      const nId = silent
+        ? null
+        : startProcess(
+            'Ukur FPS & Suhu Thermal',
+            'Membaca SurfaceFlinger, sensor thermal & clock CPU...'
+          );
+      if (!silent) setIsExecuting(true);
+      try {
+        if (!silent) await waitBriefUiBeat(70);
+        const snap = await client.getThermalAndFpsTelemetry();
+        setThermalFps(snap);
+        if (nId) {
+          const msg = `FPS: ${snap.estimatedFps ?? '-'} · Suhu SoC: ${snap.socTempC ?? '-'}°C · Baterai: ${snap.batteryTempC ?? '-'}°C`;
+          appendLog('SurfaceFlinger & thermal_zone', msg, 'info');
+          finishProcess(nId, 'success', msg);
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Gagal membaca telemetri FPS & suhu.';
+        if (nId) {
+          appendLog('thermal/fps telemetry', msg, 'error');
+          finishProcess(nId, 'error', msg);
+        }
+      } finally {
+        if (!silent) setIsExecuting(false);
+      }
+    },
+    [finishProcess, startProcess]
+  );
+
+  const handleDetectForeground = useCallback(
+    async (silent = false) => {
+      const client = adbRef.current;
+      if (!client || !client.isConnected()) return;
+
+      const nId = silent
+        ? null
+        : startProcess(
+            'Detektif Aplikasi Aktif & Pop-up',
+            'Memeriksa jendela aktif & izin overlay layar...'
+          );
+      if (!silent) setIsExecuting(true);
+      try {
+        if (!silent) await waitBriefUiBeat(70);
+        const info = await client.detectForegroundActivity();
+        setForegroundActivity(info);
+        if (nId) {
+          const msg = info.packageId
+            ? `Jendela aktif: ${info.packageId} (Overlay: ${info.overlayMode ?? '-'})`
+            : 'Tidak ditemukan paket aplikasi foreground saat ini.';
+          appendLog('dumpsys window mCurrentFocus', msg, 'info');
+          finishProcess(nId, 'success', msg);
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Gagal mendeteksi aplikasi foreground.';
+        if (nId) {
+          appendLog('detect foreground', msg, 'error');
+          finishProcess(nId, 'error', msg);
+        }
+      } finally {
+        if (!silent) setIsExecuting(false);
+      }
+    },
+    [finishProcess, startProcess]
+  );
+
+  const handleScanLargeFiles = async (minSizeMb: number) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: `Pindai File Jumbo (>${minSizeMb} MB)?`,
+      message: `Aplikasi akan memindai seluruh memori internal (/sdcard) untuk menemukan file berukuran lebih dari ${minSizeMb} MB.`,
+      confirmLabel: 'Mulai Pindai',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      `Pemburu File Jumbo (>${minSizeMb} MB)`,
+      'Mencari file berukuran besar di /sdcard...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      progressProcess(nId, `Menjalankan find /sdcard -size +${minSizeMb}M...`, 55);
+      const found = await client.scanLargeFiles(minSizeMb);
+      setLargeFiles(found);
+      const totalBytes = found.reduce((sum, f) => sum + f.sizeBytes, 0);
+      const summary = `Ditemukan ${found.length} file jumbo (${formatBytes(totalBytes)}).`;
+      appendLog(`find /sdcard -size +${minSizeMb}M`, summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal memindai file jumbo.';
+      appendLog('scan large files', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleDownloadLargeFile = async (file: LargeSdcardFile) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Unduh File Jumbo ke Komputer?',
+      message: `File "${file.name}" (${formatBytes(file.sizeBytes)}) akan disalin dari HP ke komputer melalui USB ADB.`,
+      details: file.path,
+      confirmLabel: 'Unduh ke PC',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      `Unduh ${file.name}`,
+      `Menyiapkan transfer ${formatBytes(file.sizeBytes)} dari HP...`
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      const bytes = await client.pullFile(file.path, (received) => {
+        const pct =
+          file.sizeBytes > 0
+            ? Math.min(95, Math.round((received / file.sizeBytes) * 95))
+            : 50;
+        progressProcess(
+          nId,
+          `Mengunduh ${file.name}: ${formatBytes(received)}...`,
+          pct
+        );
+      });
+      const safeName = sanitizeLocalFilename(file.name);
+      downloadBinaryFile(safeName, bytes, 'application/octet-stream');
+      const summary = `File ${safeName} (${formatBytes(bytes.length)}) berhasil diunduh ke PC.`;
+      appendLog(`adb pull "${file.path}"`, summary, 'ok');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mengunduh file jumbo.';
+      appendLog(`adb pull "${file.path}"`, msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleDeleteLargeFile = async (file: LargeSdcardFile) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    if (
+      !file.path.startsWith('/sdcard/') ||
+      file.path.includes('..') ||
+      /["`$\r\n]/.test(file.path)
+    ) {
+      return;
+    }
+
+    const confirmed = await confirmAction({
+      title: 'Hapus Permanen File Jumbo?',
+      message: `File "${file.name}" (${formatBytes(file.sizeBytes)}) akan dihapus permanen dari memori HP dan tidak masuk ke keranjang sampah.`,
+      details: file.path,
+      confirmLabel: 'Hapus Permanen',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      `Hapus File: ${file.name}`,
+      'Menghapus file dari penyimpanan internal POCO M4 Pro...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      progressProcess(nId, `Menjalankan rm -f "${file.path}"...`, 60);
+      await client.shell(`rm -f "${file.path}"`);
+      setLargeFiles((prev) =>
+        prev ? prev.filter((item) => item.path !== file.path) : prev
+      );
+      await refreshHealthMetrics(client);
+      const summary = `File ${file.name} (${formatBytes(file.sizeBytes)}) berhasil dihapus.`;
+      appendLog(`rm -f "${file.path}"`, summary, 'ok');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal menghapus file jumbo.';
+      appendLog(`rm -f "${file.path}"`, msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleScanSpecialAccess = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const confirmed = await confirmAction({
+      title: 'Audit Izin Spesial Perangkat?',
+      message:
+        'Aplikasi akan memeriksa layanan Aksesibilitas, Pembaca Notifikasi, dan Device Admin yang aktif di POCO M4 Pro.',
+      confirmLabel: 'Audit Sekarang',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      'Audit Izin Spesial Android',
+      'Membaca Accessibility Services, Notification Listeners & Device Admin...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      progressProcess(nId, 'Memeriksa pengaturan secure & device_policy...', 60);
+      const entries = await client.getSpecialAccessAudits();
+      setSpecialAccessEntries(entries);
+      const summary = `Terdeteksi ${entries.length} entri izin spesial aktif.`;
+      appendLog('audit accessibility/notification/admin', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mengaudit izin spesial.';
+      appendLog('audit special access', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleRevokeSpecialAccess = async (entry: SpecialAccessEntry) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const kindLabel =
+      entry.kind === 'accessibility'
+        ? 'Layanan Aksesibilitas'
+        : entry.kind === 'notification'
+        ? 'Pembaca Notifikasi'
+        : 'Device Admin';
+    const confirmed = await confirmAction({
+      title: `Cabut ${kindLabel}?`,
+      message: `Akses "${kindLabel}" untuk komponen ${entry.component} akan dinonaktifkan melalui ADB.`,
+      details: `Paket: ${entry.packageId}\nKomponen: ${entry.component}`,
+      confirmLabel: 'Cabut Izin',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      `Cabut ${kindLabel}`,
+      `Mencabut izin ${entry.packageId}...`
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      progressProcess(nId, `Memperbarui kebijakan ${kindLabel}...`, 55);
+      const out = await client.revokeSpecialAccess(entry);
+      const updated = await client.getSpecialAccessAudits();
+      setSpecialAccessEntries(updated);
+      appendLog(`revoke ${entry.kind} ${entry.component}`, out, 'ok');
+      finishProcess(nId, 'success', out);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mencabut izin spesial.';
+      appendLog(`revoke ${entry.component}`, msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleRecordScreenMp4 = async (options: {
+    durationSec: number;
+    bitrateMbps: number;
+    resolution: 'native' | '720p';
+  }) => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const resLabel = options.resolution === '720p' ? '720p (720×1600)' : 'Resolusi Asli';
+    const confirmed = await confirmAction({
+      title: `Rekam Layar HP (${options.durationSec} Detik)?`,
+      message:
+        'Pastikan layar POCO M4 Pro dalam keadaan menyala & tidak terkunci selama proses perekaman berlangsung. File video .MP4 akan otomatis diunduh ke komputer setelah selesai.',
+      details: `Durasi: ${options.durationSec} detik\nBitrate: ${options.bitrateMbps} Mbps\nResolusi: ${resLabel}`,
+      confirmLabel: 'Mulai Rekam Layar',
+    });
+    if (!confirmed) return;
+
+    const nId = startProcess(
+      `Rekam Layar USB (${options.durationSec}d)`,
+      `Menyiapkan screenrecord ${options.bitrateMbps} Mbps (${resLabel})...`
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat();
+      const mp4Bytes = await client.recordDeviceScreenMp4(options, (msg) => {
+        setBackupProgressText(msg);
+        progressProcess(nId, msg, msg.includes('Mengunduh') ? 75 : 35);
+      });
+      const blob = new Blob([mp4Bytes.slice().buffer], { type: 'video/mp4' });
+      const nextUrl = URL.createObjectURL(blob);
+      setRecordedVideoUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return nextUrl;
+      });
+      const filename = `poco-m4-pro-screenrecord-${Date.now()}.mp4`;
+      downloadBinaryFile(filename, mp4Bytes, 'video/mp4');
+      const summary = `Rekaman layar ${filename} (${formatBytes(mp4Bytes.length)}) selesai dan diunduh ke PC.`;
+      appendLog(
+        `screenrecord --time-limit ${options.durationSec} --bit-rate ${options.bitrateMbps}M`,
+        summary,
+        'ok'
+      );
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal merekam layar perangkat.';
+      appendLog('screenrecord', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setBackupProgressText(null);
+      setIsExecuting(false);
+    }
+  };
+
   const handleToggleAdStep = (stepId: string) => {
     setCompletedAdSteps((prev) =>
       prev.includes(stepId)
@@ -2976,10 +3325,15 @@ function AppContent() {
                     healthMetrics={healthMetrics}
                     batteryDiagnostics={batteryDiagnostics}
                     ramProcesses={ramProcesses}
+                    thermalFps={thermalFps}
+                    foregroundActivity={foregroundActivity}
                     logcatEntries={logcatEntries}
                     selectedIds={selectedIds}
                     screenshotUrl={screenshotUrl}
+                    recordedVideoUrl={recordedVideoUrl}
                     junkItems={junkItems}
+                    largeFiles={largeFiles}
+                    specialAccessEntries={specialAccessEntries}
                     wirelessAdbInfo={wirelessAdbInfo}
                     pingOutput={pingOutput}
                     onConnectUsb={handleToggleUsb}
@@ -2997,20 +3351,28 @@ function AppContent() {
                     onRefreshMetrics={handleRefreshMetrics}
                     onScanBatteryDiagnostics={handleScanBatteryDiagnostics}
                     onScanRamProcesses={handleScanRamProcesses}
+                    onSampleThermalFps={handleSampleThermalFps}
+                    onDetectForeground={handleDetectForeground}
                     onFetchLogcat={handleFetchLogcat}
                     onClearLogcat={handleClearLogcat}
                     onInspectAppOps={handleInspectAppOps}
                     onToggleAppOp={handleToggleAppOp}
+                    onScanSpecialAccess={handleScanSpecialAccess}
+                    onRevokeSpecialAccess={handleRevokeSpecialAccess}
                     onAddToQueue={handleAddCustomPackage}
                     onCaptureScreenshot={handleCaptureScreenshot}
                     onCaptureMirrorFrame={handleCaptureMirrorFrame}
                     onSendTouchTap={handleSendTouchTap}
                     onSendTouchSwipe={handleSendTouchSwipe}
+                    onRecordScreenMp4={handleRecordScreenMp4}
                     onEnableWirelessAdb={handleEnableWirelessAdb}
                     onRunPingTest={handleRunPingTest}
                     onReboot={handleReboot}
                     onScanJunk={handleScanJunk}
                     onCleanJunkPaths={handleCleanJunkPaths}
+                    onScanLargeFiles={handleScanLargeFiles}
+                    onDownloadLargeFile={handleDownloadLargeFile}
+                    onDeleteLargeFile={handleDeleteLargeFile}
                     onBatchInstallApks={handleBatchInstallApks}
                     onRunTerminalCommand={handleRunTerminalCommand}
                   />

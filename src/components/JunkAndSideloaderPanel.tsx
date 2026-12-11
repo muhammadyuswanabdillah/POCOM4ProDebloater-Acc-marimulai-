@@ -8,9 +8,11 @@ import {
   CheckCircle2,
   AlertCircle,
   Sparkles,
+  HardDrive,
 } from 'lucide-react';
 import { CLEAN_REPLACEMENT_APPS } from '../data/pocoPackages';
 import { formatBytes } from '../utils/apkBackupDb';
+import { LargeSdcardFile } from '../utils/webAdb';
 import {
   downloadTextFile,
   generateJunkCleanScript,
@@ -29,8 +31,12 @@ interface JunkAndSideloaderPanelProps {
   isUsbConnected: boolean;
   isExecuting: boolean;
   junkItems: JunkFolderItem[] | null;
+  largeFiles: LargeSdcardFile[] | null;
   onScanJunk: () => void;
   onCleanJunkPaths: (paths: string[]) => void;
+  onScanLargeFiles: (minSizeMb: number) => void;
+  onDownloadLargeFile: (file: LargeSdcardFile) => void;
+  onDeleteLargeFile: (file: LargeSdcardFile) => void;
   onBatchInstallApks: (files: FileList) => Promise<
     Array<{ filename: string; ok: boolean; message: string }>
   >;
@@ -40,12 +46,17 @@ export const JunkAndSideloaderPanel: React.FC<JunkAndSideloaderPanelProps> = ({
   isUsbConnected,
   isExecuting,
   junkItems,
+  largeFiles,
   onScanJunk,
   onCleanJunkPaths,
+  onScanLargeFiles,
+  onDownloadLargeFile,
+  onDeleteLargeFile,
   onBatchInstallApks,
 }) => {
   const { notifyQuickProcess, confirmAction } = useProcessNotification();
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
+  const [minLargeMb, setMinLargeMb] = useState<number>(50);
   const apkInputRef = useRef<HTMLInputElement | null>(null);
   const [installResults, setInstallResults] = useState<
     Array<{ filename: string; ok: boolean; message: string }>
@@ -211,6 +222,119 @@ export const JunkAndSideloaderPanel: React.FC<JunkAndSideloaderPanelProps> = ({
                 </label>
               );
             })}
+          </div>
+        )}
+      </div>
+
+      {/* Section 1B: Large File Hunter */}
+      <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-3 border-b border-slate-800/80">
+          <div>
+            <h2 className="text-base font-semibold text-slate-100 flex items-center gap-2">
+              <HardDrive className="w-4 h-4 text-sky-400" />
+              <span>Pemburu File Jumbo &amp; Pemakan Memori (/sdcard)</span>
+            </h2>
+            <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
+              Temukan video besar, arsip WhatsApp/Telegram, atau file APK lawas di penyimpanan internal POCO M4 Pro yang diam-diam memenuhi memori, lalu pindahkan ke PC atau hapus aman.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="inline-flex p-1 bg-[#0B0E15] border border-slate-800 rounded-lg">
+              {[20, 50, 100, 250].map((mb) => (
+                <button
+                  key={mb}
+                  type="button"
+                  onClick={() => setMinLargeMb(mb)}
+                  className={`px-2.5 py-1 text-[11px] font-semibold rounded transition-colors cursor-pointer ${
+                    minLargeMb === mb
+                      ? 'bg-sky-400 text-slate-950'
+                      : 'text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  &gt;{mb} MB
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              disabled={!isUsbConnected || isExecuting}
+              onClick={() => onScanLargeFiles(minLargeMb)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-sky-400 text-slate-950 hover:bg-sky-300 transition-colors cursor-pointer disabled:opacity-45 whitespace-nowrap"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span>Pindai File &gt;{minLargeMb} MB</span>
+            </button>
+          </div>
+        </div>
+
+        {!isUsbConnected ? (
+          <p className="text-xs text-slate-400">
+            Hubungkan USB untuk memindai file berukuran jumbo di penyimpanan internal POCO M4 Pro.
+          </p>
+        ) : largeFiles === null ? (
+          <p className="text-xs text-slate-400">
+            Pilih batas ukuran minimum di atas lalu klik &ldquo;Pindai File&rdquo; untuk mengurutkan 45 file terbesar di <code className="font-mono text-amber-300">/sdcard</code>.
+          </p>
+        ) : largeFiles.length === 0 ? (
+          <div className="py-4 text-xs text-emerald-400 font-medium">
+            Tidak ditemukan file di atas {minLargeMb} MB di penyimpanan internal.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            <div className="text-xs text-slate-300 tabular-nums">
+              Ditemukan {largeFiles.length} file (&gt;{minLargeMb} MB) · Total:{' '}
+              <strong className="text-amber-300">
+                {formatBytes(
+                  largeFiles.reduce((acc, item) => acc + item.sizeBytes, 0)
+                )}
+              </strong>
+            </div>
+            <div className="divide-y divide-slate-800/80 border border-slate-800 rounded-lg max-h-80 overflow-y-auto bg-[#0B0E15]">
+              {largeFiles.map((file) => (
+                <div
+                  key={file.path}
+                  className="p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 hover:bg-slate-800/25"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-baseline gap-x-2">
+                      <span className="text-xs font-semibold text-slate-100 break-all">
+                        {file.name}
+                      </span>
+                      <span className="text-[11px] font-mono text-amber-300 tabular-nums shrink-0">
+                        {formatBytes(file.sizeBytes)}
+                      </span>
+                      <span className="text-[11px] text-sky-400">
+                        · {file.folderGroup}
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-400 truncate">
+                      {file.path}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={isExecuting}
+                      onClick={() => onDownloadLargeFile(file)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-md bg-slate-100 text-slate-950 hover:bg-white transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>Unduh</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isExecuting}
+                      onClick={() => onDeleteLargeFile(file)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-md border border-red-500/40 bg-red-500/10 text-red-300 hover:bg-red-500/20 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Hapus</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         )}
       </div>

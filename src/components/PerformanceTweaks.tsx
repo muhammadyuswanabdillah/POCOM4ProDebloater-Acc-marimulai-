@@ -18,6 +18,7 @@ import {
   Search,
   RefreshCw,
   Compass,
+  ShieldAlert,
 } from 'lucide-react';
 import {
   COMMON_BACKGROUND_TARGETS,
@@ -36,7 +37,11 @@ import {
 import {
   AppOpEntry,
   BatteryDiagnosticsData,
+  ForegroundActivityInfo,
+  LargeSdcardFile,
   LogcatEntry,
+  SpecialAccessEntry,
+  ThermalFpsSnapshot,
 } from '../utils/webAdb';
 import { isValidPackageId } from '../utils/security';
 import {
@@ -72,10 +77,15 @@ interface PerformanceTweaksProps {
   healthMetrics: DeviceHealthMetrics | null;
   batteryDiagnostics: BatteryDiagnosticsData | null;
   ramProcesses: RamProcessItem[] | null;
+  thermalFps: ThermalFpsSnapshot | null;
+  foregroundActivity: ForegroundActivityInfo | null;
   logcatEntries: LogcatEntry[] | null;
   selectedIds: string[];
   screenshotUrl: string | null;
+  recordedVideoUrl: string | null;
   junkItems: JunkFolderItem[] | null;
+  largeFiles: LargeSdcardFile[] | null;
+  specialAccessEntries: SpecialAccessEntry[] | null;
   wirelessAdbInfo: {
     port: number;
     wifiIp: string | null;
@@ -89,6 +99,8 @@ interface PerformanceTweaksProps {
   onRefreshMetrics: () => void;
   onScanBatteryDiagnostics: () => void;
   onScanRamProcesses: () => void;
+  onSampleThermalFps: (silent?: boolean) => Promise<void> | void;
+  onDetectForeground: (silent?: boolean) => Promise<void> | void;
   onFetchLogcat: (silent?: boolean) => Promise<void> | void;
   onClearLogcat: () => Promise<void> | void;
   onInspectAppOps: (pkgId: string) => Promise<AppOpEntry[]>;
@@ -97,6 +109,8 @@ interface PerformanceTweaksProps {
     op: string,
     mode: 'allow' | 'ignore'
   ) => Promise<boolean>;
+  onScanSpecialAccess: () => Promise<void> | void;
+  onRevokeSpecialAccess: (entry: SpecialAccessEntry) => Promise<void> | void;
   onAddToQueue: (pkgId: string) => void;
   onCaptureScreenshot: () => void;
   onCaptureMirrorFrame: (silent?: boolean) => Promise<void> | void;
@@ -107,11 +121,19 @@ interface PerformanceTweaksProps {
     x2: number,
     y2: number
   ) => Promise<void> | void;
+  onRecordScreenMp4: (options: {
+    durationSec: number;
+    bitrateMbps: number;
+    resolution: 'native' | '720p';
+  }) => Promise<void> | void;
   onEnableWirelessAdb: (port: number) => Promise<void> | void;
   onRunPingTest: (host: string) => Promise<void> | void;
   onReboot: (target: 'system' | 'recovery' | 'bootloader') => void;
   onScanJunk: () => void;
   onCleanJunkPaths: (paths: string[]) => void;
+  onScanLargeFiles: (minSizeMb: number) => void;
+  onDownloadLargeFile: (file: LargeSdcardFile) => void;
+  onDeleteLargeFile: (file: LargeSdcardFile) => void;
   onBatchInstallApks: (files: FileList) => Promise<
     Array<{ filename: string; ok: boolean; message: string }>
   >;
@@ -127,10 +149,15 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   healthMetrics,
   batteryDiagnostics,
   ramProcesses,
+  thermalFps,
+  foregroundActivity,
   logcatEntries,
   selectedIds,
   screenshotUrl,
+  recordedVideoUrl,
   junkItems,
+  largeFiles,
+  specialAccessEntries,
   wirelessAdbInfo,
   pingOutput,
   onConnectUsb,
@@ -140,20 +167,28 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   onRefreshMetrics,
   onScanBatteryDiagnostics,
   onScanRamProcesses,
+  onSampleThermalFps,
+  onDetectForeground,
   onFetchLogcat,
   onClearLogcat,
   onInspectAppOps,
   onToggleAppOp,
+  onScanSpecialAccess,
+  onRevokeSpecialAccess,
   onAddToQueue,
   onCaptureScreenshot,
   onCaptureMirrorFrame,
   onSendTouchTap,
   onSendTouchSwipe,
+  onRecordScreenMp4,
   onEnableWirelessAdb,
   onRunPingTest,
   onReboot,
   onScanJunk,
   onCleanJunkPaths,
+  onScanLargeFiles,
+  onDownloadLargeFile,
+  onDeleteLargeFile,
   onBatchInstallApks,
   onRunTerminalCommand,
 }) => {
@@ -1323,6 +1358,93 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Special Access Auditor: Accessibility, Notification Listener & Device Admin */}
+            <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-800/80">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
+                    <ShieldAlert className="w-4 h-4 text-amber-400" />
+                    <span>
+                      Audit Izin Spesial (Accessibility, Notification Listener &amp; Device Admin)
+                    </span>
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5 max-w-2xl">
+                    Periksa layanan dengan hak akses tingkat tinggi yang kerap membuat aplikasi terus berjalan di latar belakang atau sulit ditutup, lalu cabut secara instan via ADB.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={!isUsbConnected || isExecuting}
+                  onClick={() => onScanSpecialAccess()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap self-start sm:self-auto"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Pindai Izin Spesial</span>
+                </button>
+              </div>
+
+              {!isUsbConnected ? (
+                <p className="text-xs text-slate-400">
+                  Hubungkan USB untuk memeriksa daftar layanan Accessibility, pembaca notifikasi, dan Device Admin aktif di HP.
+                </p>
+              ) : specialAccessEntries === null ? (
+                <p className="text-xs text-slate-400">
+                  Klik &ldquo;Pindai Izin Spesial&rdquo; untuk membaca layanan sensitif aktif di sistem POCO M4 Pro.
+                </p>
+              ) : specialAccessEntries.length === 0 ? (
+                <p className="text-xs text-emerald-400 font-medium">
+                  Bersih! Tidak ada layanan Accessibility, Notification Listener, maupun Device Admin eksternal yang aktif.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-800/70 rounded-lg border border-slate-800 bg-[#0B0E15] px-3.5 max-h-72 overflow-y-auto">
+                  {specialAccessEntries.map((item) => {
+                    const kindLabel =
+                      item.kind === 'accessibility'
+                        ? 'Accessibility Service'
+                        : item.kind === 'notification'
+                        ? 'Pembaca Notifikasi'
+                        : 'Device Admin';
+                    const kindTone =
+                      item.kind === 'device_admin'
+                        ? 'text-red-400'
+                        : item.kind === 'accessibility'
+                        ? 'text-amber-300'
+                        : 'text-sky-400';
+
+                    return (
+                      <div
+                        key={`${item.kind}-${item.component}`}
+                        className="py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-x-2 text-xs">
+                            <span className={`font-semibold ${kindTone}`}>
+                              {kindLabel}
+                            </span>
+                            <span aria-hidden="true" className="text-slate-600">·</span>
+                            <span className="font-semibold text-slate-100">
+                              {item.packageId}
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-400 truncate mt-0.5">
+                            {item.component}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isExecuting}
+                          onClick={() => onRevokeSpecialAccess(item)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-semibold rounded-md border border-red-500/40 bg-red-500/10 text-red-300 hover:bg-red-500/20 disabled:opacity-45 cursor-pointer whitespace-nowrap self-start sm:self-auto"
+                        >
+                          <span>Cabut Akses</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -1334,12 +1456,16 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             metrics={healthMetrics}
             batteryDiagnostics={batteryDiagnostics}
             ramProcesses={ramProcesses}
+            thermalFps={thermalFps}
+            foregroundActivity={foregroundActivity}
             selectedIds={selectedIds}
             screenshotUrl={screenshotUrl}
             onConnectUsb={onConnectUsb}
             onRefreshMetrics={onRefreshMetrics}
             onScanBatteryDiagnostics={onScanBatteryDiagnostics}
             onScanRamProcesses={onScanRamProcesses}
+            onSampleThermalFps={onSampleThermalFps}
+            onDetectForeground={onDetectForeground}
             onRunCommands={onRunCommands}
             onAddToQueue={onAddToQueue}
             onCaptureScreenshot={onCaptureScreenshot}
@@ -1365,8 +1491,12 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             isUsbConnected={isUsbConnected}
             isExecuting={isExecuting}
             junkItems={junkItems}
+            largeFiles={largeFiles}
             onScanJunk={onScanJunk}
             onCleanJunkPaths={onCleanJunkPaths}
+            onScanLargeFiles={onScanLargeFiles}
+            onDownloadLargeFile={onDownloadLargeFile}
+            onDeleteLargeFile={onDeleteLargeFile}
             onBatchInstallApks={onBatchInstallApks}
           />
         )}
@@ -1377,6 +1507,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             isUsbConnected={isUsbConnected}
             isExecuting={isExecuting}
             screenshotUrl={screenshotUrl}
+            recordedVideoUrl={recordedVideoUrl}
             displaySize={displaySize}
             onConnectUsb={onConnectUsb}
             onRunCommands={onRunCommands}
@@ -1384,6 +1515,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             onCaptureMirrorFrame={onCaptureMirrorFrame}
             onSendTouchTap={onSendTouchTap}
             onSendTouchSwipe={onSendTouchSwipe}
+            onRecordScreenMp4={onRecordScreenMp4}
           />
         )}
 

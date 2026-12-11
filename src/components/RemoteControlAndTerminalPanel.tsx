@@ -23,6 +23,8 @@ import {
   ArrowDown,
   ArrowRight,
   MousePointerClick,
+  Video,
+  Download,
 } from 'lucide-react';
 import { useProcessNotification } from './ProcessNotificationContext';
 
@@ -37,6 +39,7 @@ interface RemoteControlAndTerminalPanelProps {
   isUsbConnected: boolean;
   isExecuting: boolean;
   screenshotUrl: string | null;
+  recordedVideoUrl: string | null;
   displaySize: { physical: string | null; override: string | null } | null;
   onConnectUsb: () => void;
   onRunCommands: (title: string, commands: string[]) => Promise<void> | void;
@@ -49,6 +52,11 @@ interface RemoteControlAndTerminalPanelProps {
     x2: number,
     y2: number
   ) => Promise<void> | void;
+  onRecordScreenMp4: (options: {
+    durationSec: number;
+    bitrateMbps: number;
+    resolution: 'native' | '720p';
+  }) => Promise<void> | void;
 }
 
 const VIRTUAL_KEYS: Array<{
@@ -138,6 +146,7 @@ export const RemoteControlAndTerminalPanel: React.FC<
   isUsbConnected,
   isExecuting,
   screenshotUrl,
+  recordedVideoUrl,
   displaySize,
   onConnectUsb,
   onRunCommands,
@@ -145,6 +154,7 @@ export const RemoteControlAndTerminalPanel: React.FC<
   onCaptureMirrorFrame,
   onSendTouchTap,
   onSendTouchSwipe,
+  onRecordScreenMp4,
 }) => {
   const { confirmAction, notifyQuickProcess } = useProcessNotification();
   const [textToSend, setTextToSend] = useState('');
@@ -153,6 +163,9 @@ export const RemoteControlAndTerminalPanel: React.FC<
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [isLiveMirror, setIsLiveMirror] = useState(false);
   const [lastTouchCoord, setLastTouchCoord] = useState<string | null>(null);
+  const [recDurationSec, setRecDurationSec] = useState<number>(15);
+  const [recBitrateMbps, setRecBitrateMbps] = useState<number>(8);
+  const [recResolution, setRecResolution] = useState<'native' | '720p'>('720p');
   const dragStartRef = React.useRef<{
     clientX: number;
     clientY: number;
@@ -507,6 +520,137 @@ export const RemoteControlAndTerminalPanel: React.FC<
             </div>
           </div>
         </div>
+      </div>
+
+      {/* 0B. ADB USB Screen Recorder (.MP4) */}
+      <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-3 border-b border-slate-800/80">
+          <div>
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+              <Video className="w-4 h-4 text-red-400" />
+              <span>Perekam Layar USB Tanpa Lag (ADB Screen Recorder .MP4)</span>
+            </div>
+            <p className="text-xs text-slate-400 mt-1 max-w-2xl">
+              Rekam layar POCO M4 Pro langsung melalui engine sistem <code className="font-mono text-amber-300">screenrecord</code> tanpa iklan aplikasi perekam bawaan, lalu unduh otomatis sebagai file video MP4 ke PC.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={!isUsbConnected || isExecuting}
+              onClick={() =>
+                onRecordScreenMp4({
+                  durationSec: recDurationSec,
+                  bitrateMbps: recBitrateMbps,
+                  resolution: recResolution,
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-red-500 text-white hover:bg-red-400 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+            >
+              <Video className="w-3.5 h-3.5" />
+              <span>Rekam {recDurationSec} Detik (.MP4)</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-2">
+            <div className="text-[11px] font-semibold text-slate-300">
+              Durasi Rekaman
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[10, 15, 30, 45, 60].map((sec) => (
+                <button
+                  key={sec}
+                  type="button"
+                  onClick={() => setRecDurationSec(sec)}
+                  className={`px-2.5 py-1 text-[11px] font-semibold rounded transition-colors cursor-pointer tabular-nums ${
+                    recDurationSec === sec
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'bg-[#12161F] text-slate-300 border border-slate-800'
+                  }`}
+                >
+                  {sec}d
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-2">
+            <div className="text-[11px] font-semibold text-slate-300">
+              Bitrate Video
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[4, 8, 12].map((mbps) => (
+                <button
+                  key={mbps}
+                  type="button"
+                  onClick={() => setRecBitrateMbps(mbps)}
+                  className={`px-2.5 py-1 text-[11px] font-semibold rounded transition-colors cursor-pointer tabular-nums ${
+                    recBitrateMbps === mbps
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'bg-[#12161F] text-slate-300 border border-slate-800'
+                  }`}
+                >
+                  {mbps} Mbps
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-2">
+            <div className="text-[11px] font-semibold text-slate-300">
+              Resolusi Video
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setRecResolution('720p')}
+                className={`px-2.5 py-1 text-[11px] font-semibold rounded transition-colors cursor-pointer ${
+                  recResolution === '720p'
+                    ? 'bg-amber-400 text-slate-950'
+                    : 'bg-[#12161F] text-slate-300 border border-slate-800'
+                }`}
+              >
+                720p (Cepat)
+              </button>
+              <button
+                type="button"
+                onClick={() => setRecResolution('native')}
+                className={`px-2.5 py-1 text-[11px] font-semibold rounded transition-colors cursor-pointer ${
+                  recResolution === 'native'
+                    ? 'bg-amber-400 text-slate-950'
+                    : 'bg-[#12161F] text-slate-300 border border-slate-800'
+                }`}
+              >
+                FHD+ Asli
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {recordedVideoUrl && (
+          <div className="p-3.5 rounded-lg bg-[#07090D] border border-slate-800 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-emerald-400">
+                Hasil Rekaman Layar Siap Diputar &amp; Diunduh
+              </span>
+              <a
+                href={recordedVideoUrl}
+                download={`poco-m4-pro-screenrecord-${Date.now()}.mp4`}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 text-slate-950 hover:bg-white transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Unduh .MP4</span>
+              </a>
+            </div>
+            <video
+              src={recordedVideoUrl}
+              controls
+              className="w-full max-h-72 rounded-lg bg-black"
+            />
+          </div>
+        )}
       </div>
 
       {/* 1. Remote Keyboard + Virtual Keys */}

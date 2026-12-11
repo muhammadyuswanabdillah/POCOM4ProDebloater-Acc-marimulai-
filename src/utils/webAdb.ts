@@ -1838,6 +1838,385 @@ export class WebAdbClient {
     };
   }
 
+  public async detectForegroundActivity(): Promise<ForegroundActivityInfo> {
+    const out = await this.shell(
+      'dumpsys window windows 2>/dev/null | grep -E "mCurrentFocus|mFocusedApp" | head -n 6; echo "---ACT---"; dumpsys activity activities 2>/dev/null | grep -E "topResumedActivity|mResumedActivity" | head -n 4'
+    );
+
+    const lines = out
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    let packageId: string | null = null;
+    let activityName: string | null = null;
+    let rawFocusLine = lines[0] || '';
+
+    for (const line of lines) {
+      const m = line.match(
+        /\b([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\/([a-zA-Z0-9_.$]+)/
+      );
+      if (m) {
+        packageId = m[1];
+        activityName = `${m[1]}/${m[2]}`;
+        rawFocusLine = line;
+        break;
+      }
+    }
+
+    if (!packageId) {
+      for (const line of lines) {
+        const m = line.match(/\b([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\b/);
+        if (m && isValidPackageId(m[1])) {
+          packageId = m[1];
+          rawFocusLine = line;
+          break;
+        }
+      }
+    }
+
+    let overlayMode: ForegroundActivityInfo['overlayMode'] = null;
+    if (packageId && isValidPackageId(packageId)) {
+      try {
+        const opOut = await this.shell(
+          `cmd appops get ${packageId} SYSTEM_ALERT_WINDOW 2>/dev/null`
+        );
+        const opMatch = opOut.match(
+          /SYSTEM_ALERT_WINDOW:\s*(allow|ignore|deny|default|foreground)/i
+        );
+        overlayMode = opMatch
+          ? (opMatch[1].toLowerCase() as ForegroundActivityInfo['overlayMode'])
+          : 'default';
+      } catch {
+        overlayMode = null;
+      }
+    }
+
+    return {
+      packageId,
+      activityName,
+      rawFocusLine,
+      overlayMode,
+      timestamp: new Date().toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }),
+    };
+  }
+
+  public async getThermalAndFpsTelemetry(): Promise<ThermalFpsSnapshot> {
+    const [battRaw, thermalRaw, freqRaw, sfRaw, hzRaw] = await Promise.all([
+      this.shell('dumpsys battery | grep temperature | head -n 2'),
+      this.shell(
+        'for z in /sys/class/thermal/thermal_zone*; do t=$(cat "$z/type" 2>/dev/null); v=$(cat "$z/temp" 2>/dev/null); [ -n "$t" ] && [ -n "$v" ] && echo "$t|$v"; done | head -n 30'
+      ),
+      this.shell(
+        'echo "L=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null)"; echo "B=$(cat /sys/devices/system/cpu/cpu6/cpufreq/scaling_cur_freq 2>/dev/null)"'
+      ),
+      this.shell('dumpsys SurfaceFlinger --latency 2>/dev/null | head -n 128'),
+      this.shell(
+        'echo "PEAK=$(settings get system peak_refresh_rate)"; echo "USER=$(settings get system user_refresh_rate)"; dumpsys display 2>/dev/null | grep -E "mRefreshRate|renderFrameRate" | head -n 3'
+      ),
+    ]);
+
+    const battMatch = battRaw.match(/temperature:\s*(\d+)/i);
+    const batteryTempC = battMatch ? Number(battMatch[1]) / 10 : null;
+
+    const thermalZones: Array<{ name: string; tempC: number }> = [];
+    let socTempC: number | null = null;
+    thermalRaw.split(/\r?\n/).forEach((line) => {
+      const [rawName, rawVal] = line.split('|');
+      if (!rawName || !rawVal) return;
+      const num = Number(rawVal.trim());
+      if (!Number.isFinite(num) || num <= 0) return;
+      const tempC = num > 1000 ? num / 1000 : num > 200 ? num / 10 : num;
+      if (tempC < 10 || tempC > 115) return;
+      const name = rawName.trim();
+      thermalZones.push({ name, tempC: Math.round(tempC * 10) / 10 });
+      if (
+        socTempC === null &&
+        /(cpu|soc|ap|tsens|mtktscpu|gpu|big|little)/i.test(name)
+      ) {
+        socTempC = Math.round(tempC * 10) / 10;
+      }
+    });
+    if (socTempC === null && thermalZones.length > 0) {
+      socTempC = thermalZones[0].tempC;
+    }
+
+    const lMatch = freqRaw.match(/^L=(\d+)/m);
+    const bMatch = freqRaw.match(/^B=(\d+)/m);
+    const cpuLittleMhz = lMatch ? Math.round(Number(lMatch[1]) / 1000) : null;
+    const cpuBigMhz = bMatch ? Math.round(Number(bMatch[1]) / 1000) : null;
+
+    let targetRefreshHz: number | null = null;
+    const hzPeak = hzRaw.match(/PEAK=([\d.]+)/);
+    const hzUser = hzRaw.match(/USER=([\d.]+)/);
+    const hzDisp = hzRaw.match(/(?:mRefreshRate|renderFrameRate)[=:\s]+([\d.]+)/i);
+    const rawHz =
+      (hzUser && Number(hzUser[1]) > 10 ? Number(hzUser[1]) : null) ??
+      (hzPeak && Number(hzPeak[1]) > 10 ? Number(hzPeak[1]) : null) ??
+      (hzDisp && Number(hzDisp[1]) > 10 ? Number(hzDisp[1]) : null);
+    if (rawHz && Number.isFinite(rawHz)) {
+      targetRefreshHz = Math.round(rawHz);
+    }
+
+    let estimatedFps: number | null = null;
+    let jankFramesCount = 0;
+    const sfLines = sfRaw
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (sfLines.length >= 4) {
+      const refreshPeriodNs = Number(sfLines[0]);
+      const presentTimestamps: number[] = [];
+      for (let i = 1; i < sfLines.length; i++) {
+        const cols = sfLines[i].split(/\s+/);
+        if (cols.length < 3) continue;
+        const desired = Number(cols[0]);
+        const actual = Number(cols[1]);
+        if (
+          Number.isFinite(actual) &&
+          actual > 0 &&
+          actual < 9223372036854775000
+        ) {
+          presentTimestamps.push(actual);
+          if (
+            Number.isFinite(refreshPeriodNs) &&
+            refreshPeriodNs > 0 &&
+            Number.isFinite(desired) &&
+            actual - desired > refreshPeriodNs * 1.5
+          ) {
+            jankFramesCount++;
+          }
+        }
+      }
+      if (presentTimestamps.length >= 2) {
+        const spanNs =
+          presentTimestamps[presentTimestamps.length - 1] - presentTimestamps[0];
+        if (spanNs > 50_000_000) {
+          const rawFps = ((presentTimestamps.length - 1) * 1_000_000_000) / spanNs;
+          if (Number.isFinite(rawFps) && rawFps > 0 && rawFps <= 144) {
+            estimatedFps = Math.round(rawFps * 10) / 10;
+          }
+        }
+      }
+    }
+
+    return {
+      estimatedFps,
+      targetRefreshHz,
+      jankFramesCount,
+      batteryTempC,
+      socTempC,
+      cpuLittleMhz,
+      cpuBigMhz,
+      thermalZones: thermalZones.slice(0, 8),
+      timestamp: new Date().toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }),
+    };
+  }
+
+  public async scanLargeFiles(minSizeMb = 50): Promise<LargeSdcardFile[]> {
+    const safeMin = Math.max(5, Math.min(2048, Math.round(minSizeMb)));
+    const out = await this.shell(
+      `find /sdcard -type f -size +${safeMin}M -exec stat -c "%s|%Y|%n" {} + 2>/dev/null | sort -rn | head -n 45`
+    );
+
+    const files: LargeSdcardFile[] = [];
+    out.split(/\r?\n/).forEach((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      const firstSep = trimmed.indexOf('|');
+      const secondSep =
+        firstSep !== -1 ? trimmed.indexOf('|', firstSep + 1) : -1;
+      if (firstSep === -1 || secondSep === -1) return;
+
+      const sizeBytes = Number(trimmed.slice(0, firstSep));
+      const modifiedEpoch = Number(trimmed.slice(firstSep + 1, secondSep));
+      const fullPath = trimmed.slice(secondSep + 1).trim();
+
+      if (
+        !Number.isFinite(sizeBytes) ||
+        sizeBytes <= 0 ||
+        !fullPath.startsWith('/sdcard/') ||
+        fullPath.includes('..')
+      ) {
+        return;
+      }
+
+      const name = fullPath.split('/').pop() || fullPath;
+      const rel = fullPath.slice('/sdcard/'.length);
+      const topFolder = rel.includes('/') ? rel.split('/')[0] : 'Root /sdcard';
+
+      files.push({
+        path: fullPath,
+        name,
+        folderGroup: topFolder,
+        sizeBytes,
+        modifiedEpoch: Number.isFinite(modifiedEpoch) ? modifiedEpoch : null,
+      });
+    });
+
+    return files;
+  }
+
+  public async getSpecialAccessAudits(): Promise<SpecialAccessEntry[]> {
+    const [accRaw, notifRaw, adminRaw] = await Promise.all([
+      this.shell('settings get secure enabled_accessibility_services'),
+      this.shell('settings get secure enabled_notification_listeners'),
+      this.shell('dumpsys device_policy 2>/dev/null | grep -E "ComponentInfo|Admin:" | head -n 30'),
+    ]);
+
+    const results: SpecialAccessEntry[] = [];
+    const componentRe = /^([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\/([a-zA-Z0-9_.$]+)$/;
+
+    const pushColonList = (
+      raw: string,
+      kind: 'accessibility' | 'notification'
+    ) => {
+      const clean = raw.trim();
+      if (!clean || clean === 'null') return;
+      clean.split(':').forEach((part) => {
+        const comp = part.trim();
+        const m = comp.match(componentRe);
+        if (!m) return;
+        results.push({
+          kind,
+          component: comp,
+          packageId: m[1],
+        });
+      });
+    };
+
+    pushColonList(accRaw, 'accessibility');
+    pushColonList(notifRaw, 'notification');
+
+    const seenAdmin = new Set<string>();
+    adminRaw.split(/\r?\n/).forEach((line) => {
+      const m = line.match(
+        /([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\/([a-zA-Z0-9_.$]+)/
+      );
+      if (!m) return;
+      const comp = `${m[1]}/${m[2]}`;
+      if (!seenAdmin.has(comp)) {
+        seenAdmin.add(comp);
+        results.push({
+          kind: 'device_admin',
+          component: comp,
+          packageId: m[1],
+        });
+      }
+    });
+
+    return results;
+  }
+
+  public async revokeSpecialAccess(entry: SpecialAccessEntry): Promise<string> {
+    const componentRe =
+      /^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+\/[a-zA-Z0-9_.$]+$/;
+    if (!componentRe.test(entry.component)) {
+      throw new Error('Nama komponen layanan Android tidak valid.');
+    }
+
+    if (entry.kind === 'notification') {
+      const out = await this.shell(
+        `cmd notification disallow_listener ${entry.component}`
+      );
+      const current = await this.shell(
+        'settings get secure enabled_notification_listeners'
+      );
+      const remaining = current
+        .split(':')
+        .map((s) => s.trim())
+        .filter((s) => s && s !== 'null' && s !== entry.component);
+      if (remaining.length > 0) {
+        await this.shell(
+          `settings put secure enabled_notification_listeners "${remaining.join(':')}"`
+        );
+      } else {
+        await this.shell(
+          'settings delete secure enabled_notification_listeners'
+        );
+      }
+      return (
+        out ||
+        `Akses pembaca notifikasi untuk ${entry.packageId} berhasil dicabut.`
+      );
+    }
+
+    if (entry.kind === 'accessibility') {
+      const current = await this.shell(
+        'settings get secure enabled_accessibility_services'
+      );
+      const remaining = current
+        .split(':')
+        .map((s) => s.trim())
+        .filter((s) => s && s !== 'null' && s !== entry.component);
+      if (remaining.length > 0) {
+        await this.shell(
+          `settings put secure enabled_accessibility_services "${remaining.join(':')}"`
+        );
+      } else {
+        await this.shell(
+          'settings delete secure enabled_accessibility_services && settings put secure accessibility_enabled 0'
+        );
+      }
+      return `Layanan Aksesibilitas untuk ${entry.packageId} berhasil dinonaktifkan.`;
+    }
+
+    const out = await this.shell(
+      `dpm remove-active-admin ${entry.component}`
+    );
+    return out || `Device Admin ${entry.component} dicabut.`;
+  }
+
+  public async recordDeviceScreenMp4(
+    options: {
+      durationSec: number;
+      bitrateMbps: number;
+      resolution: 'native' | '720p';
+    },
+    onProgress?: (msg: string) => void
+  ): Promise<Uint8Array> {
+    const sec = Math.max(3, Math.min(60, Math.round(options.durationSec)));
+    const mbps = Math.max(2, Math.min(16, Math.round(options.bitrateMbps)));
+    const bitRate = mbps * 1_000_000;
+    const sizeArg = options.resolution === '720p' ? ' --size 720x1600' : '';
+    const remoteMp4 = `/data/local/tmp/poco_rec_${Date.now()}.mp4`;
+
+    try {
+      onProgress?.(
+        `Merekam layar POCO M4 Pro (${sec} detik · ${mbps} Mbps)...`
+      );
+      await this.shell(
+        `screenrecord --time-limit ${sec} --bit-rate ${bitRate}${sizeArg} "${remoteMp4}"`
+      );
+      onProgress?.('Menarik file rekaman MP4 dari HP ke komputer...');
+      const bytes = await this.pullFile(remoteMp4, (received) => {
+        onProgress?.(
+          `Mengunduh video MP4: ${(received / (1024 * 1024)).toFixed(1)} MB...`
+        );
+      });
+      if (bytes.length === 0) {
+        throw new Error(
+          'File rekaman MP4 kosong. Pastikan layar HP menyala saat merekam.'
+        );
+      }
+      return bytes;
+    } finally {
+      try {
+        await this.shell(`rm -f "${remoteMp4}"`);
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }
+
   public async rebootDevice(
     target: 'system' | 'recovery' | 'bootloader'
   ): Promise<void> {
@@ -1875,6 +2254,40 @@ export class WebAdbClient {
     this.device = null;
     this.interfaceNumber = -1;
   }
+}
+
+export interface ForegroundActivityInfo {
+  packageId: string | null;
+  activityName: string | null;
+  rawFocusLine: string;
+  overlayMode: 'allow' | 'ignore' | 'deny' | 'default' | 'foreground' | null;
+  timestamp: string;
+}
+
+export interface ThermalFpsSnapshot {
+  estimatedFps: number | null;
+  targetRefreshHz: number | null;
+  jankFramesCount: number;
+  batteryTempC: number | null;
+  socTempC: number | null;
+  cpuLittleMhz: number | null;
+  cpuBigMhz: number | null;
+  thermalZones: Array<{ name: string; tempC: number }>;
+  timestamp: string;
+}
+
+export interface LargeSdcardFile {
+  path: string;
+  name: string;
+  folderGroup: string;
+  sizeBytes: number;
+  modifiedEpoch: number | null;
+}
+
+export interface SpecialAccessEntry {
+  kind: 'accessibility' | 'notification' | 'device_admin';
+  component: string;
+  packageId: string;
 }
 
 export interface LogcatEntry {
