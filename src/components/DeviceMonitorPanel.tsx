@@ -26,8 +26,13 @@ import {
   Vibrate,
   Clock,
   Monitor,
+  SlidersHorizontal,
 } from 'lucide-react';
-import { COMMON_BACKGROUND_TARGETS, POCO_PACKAGES } from '../data/pocoPackages';
+import {
+  COMMON_BACKGROUND_TARGETS,
+  DeviceModel,
+  POCO_PACKAGES,
+} from '../data/pocoPackages';
 import {
   BatteryDiagnosticsData,
   ForegroundActivityInfo,
@@ -36,8 +41,15 @@ import {
   SurfaceFlingerFloatingSample,
   ThermalFpsSnapshot,
 } from '../utils/webAdb';
+import {
+  getThermalPulseClassName,
+  isThermalPulseTriggered,
+  useThermalPulseSettings,
+} from '../utils/thermalAlertSettings';
 import { useProcessNotification } from './ProcessNotificationContext';
 import { FpsHistoryChartPanel } from './FpsHistoryChartPanel';
+import { SocThermalHistoryPanel } from './SocThermalHistoryPanel';
+import { ThermalPulseSettingsPanel } from './ThermalPulseSettingsPanel';
 import { CustomFpsTarget } from './FloatingFpsOverlay';
 
 export interface DeviceHealthMetrics {
@@ -66,6 +78,7 @@ const CRITICAL_IDS = new Set(
 );
 
 interface DeviceMonitorPanelProps {
+  model?: DeviceModel;
   isUsbConnected: boolean;
   isExecuting: boolean;
   metrics: DeviceHealthMetrics | null;
@@ -83,6 +96,8 @@ interface DeviceMonitorPanelProps {
   onScanBatteryDiagnostics: () => void;
   onScanRamProcesses: () => void;
   onSampleThermalFps: (silent?: boolean) => Promise<void> | void;
+  onResetThermalHistory?: () => void;
+  onTriggerPhoneVibration?: () => Promise<void> | void;
   onDetectForeground: (silent?: boolean) => Promise<void> | void;
   onScanIdleDoze: () => Promise<void> | void;
   onRemoveDozeWhitelist: (pkgId: string) => Promise<void> | void;
@@ -107,6 +122,7 @@ interface DeviceMonitorPanelProps {
 }
 
 export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
+  model = '4g',
   isUsbConnected,
   isExecuting,
   metrics,
@@ -124,6 +140,8 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
   onScanBatteryDiagnostics,
   onScanRamProcesses,
   onSampleThermalFps,
+  onResetThermalHistory,
+  onTriggerPhoneVibration,
   onDetectForeground,
   onScanIdleDoze,
   onRemoveDozeWhitelist,
@@ -147,8 +165,11 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
   onTogglePhoneRefreshOverlay,
 }) => {
   const { confirmAction, notifyQuickProcess } = useProcessNotification();
+  const { settings: pulseSettings } = useThermalPulseSettings();
   const [isLiveThermal, setIsLiveThermal] = React.useState(false);
   const [isWatchingPopup, setIsWatchingPopup] = React.useState(false);
+  const [showQuickPulseSettings, setShowQuickPulseSettings] =
+    React.useState(false);
   const [localThermalHistory, setLocalThermalHistory] = React.useState<
     ThermalFpsSnapshot[]
   >([]);
@@ -162,7 +183,7 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
       ) {
         return prev;
       }
-      return [...prev, thermalFps].slice(-14);
+      return [...prev, thermalFps].slice(-960);
     });
   }, [thermalFps, sharedThermalHistory]);
 
@@ -752,26 +773,85 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
                     Target: {thermalFps.targetRefreshHz ?? '-'} Hz · Jank: {thermalFps.jankFramesCount}
                   </div>
                 </div>
-                <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800">
-                  <div className="text-[11px] text-slate-400">Suhu SoC &amp; Baterai</div>
-                  <div
-                    className={`text-lg font-display font-bold tabular-nums mt-0.5 ${
-                      (thermalFps.socTempC ?? thermalFps.batteryTempC ?? 0) >= 44
-                        ? 'text-red-400'
-                        : 'text-emerald-400'
-                    }`}
-                  >
-                    {thermalFps.socTempC !== null
-                      ? `${thermalFps.socTempC.toFixed(1)} °C`
-                      : thermalFps.batteryTempC !== null
-                      ? `${thermalFps.batteryTempC.toFixed(1)} °C`
-                      : '-'}
-                  </div>
-                  <div className="text-[11px] text-slate-400 tabular-nums">
-                    Baterai: {thermalFps.batteryTempC !== null ? `${thermalFps.batteryTempC.toFixed(1)} °C` : '-'} · {thermalFps.timestamp}
-                  </div>
-                </div>
+                {(() => {
+                  const isTempCardPulsing = isThermalPulseTriggered(
+                    pulseSettings,
+                    thermalFps.socTempC,
+                    thermalFps.batteryTempC
+                  );
+                  const cardPulseClass = getThermalPulseClassName(
+                    pulseSettings.pulseSpeed
+                  );
+                  return (
+                    <div
+                      className={`p-3 rounded-lg border transition-colors ${
+                        isTempCardPulsing
+                          ? `bg-red-950/25 border-red-500/80 ${cardPulseClass}`
+                          : 'bg-[#0B0E15] border-slate-800'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={`text-[11px] ${
+                            isTempCardPulsing ? 'text-red-300' : 'text-slate-400'
+                          }`}
+                        >
+                          Suhu SoC &amp; Baterai
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setShowQuickPulseSettings((prev) => !prev)
+                          }
+                          title="Atur batas ambang denyut merah"
+                          className="inline-flex items-center gap-1 text-[10px] font-mono text-amber-300 hover:text-amber-200 cursor-pointer"
+                        >
+                          <SlidersHorizontal className="w-3 h-3" />
+                          <span>{pulseSettings.thresholdC.toFixed(1)}°C</span>
+                        </button>
+                      </div>
+                      <div
+                        className={`text-lg font-display font-bold tabular-nums mt-0.5 ${
+                          isTempCardPulsing
+                            ? 'text-red-400'
+                            : (thermalFps.socTempC ??
+                                thermalFps.batteryTempC ??
+                                0) >= pulseSettings.thresholdC
+                            ? 'text-orange-400'
+                            : 'text-emerald-400'
+                        }`}
+                      >
+                        {thermalFps.socTempC !== null
+                          ? `${thermalFps.socTempC.toFixed(1)} °C`
+                          : thermalFps.batteryTempC !== null
+                          ? `${thermalFps.batteryTempC.toFixed(1)} °C`
+                          : '-'}
+                      </div>
+                      <div
+                        className={`text-[11px] tabular-nums ${
+                          isTempCardPulsing
+                            ? 'text-red-200/85'
+                            : 'text-slate-400'
+                        }`}
+                      >
+                        Baterai:{' '}
+                        {thermalFps.batteryTempC !== null
+                          ? `${thermalFps.batteryTempC.toFixed(1)} °C`
+                          : '-'}{' '}
+                        · {thermalFps.timestamp}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
+
+              {showQuickPulseSettings && (
+                <ThermalPulseSettingsPanel
+                  compact
+                  currentSocTempC={thermalFps.socTempC}
+                  currentBatteryTempC={thermalFps.batteryTempC}
+                />
+              )}
 
               {(thermalFps.cpuLittleMhz !== null || thermalFps.cpuBigMhz !== null) && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-300 font-mono tabular-nums">
@@ -781,25 +861,15 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
                 </div>
               )}
 
-              {thermalHistory.length > 1 && (
-                <div className="space-y-1.5">
-                  <div className="text-[11px] text-slate-400">
-                    Grafik Riwayat FPS ({thermalHistory.length} sampel)
-                  </div>
-                  <div className="h-14 flex items-end gap-1 p-2 rounded-lg bg-[#07090D] border border-slate-800">
-                    {thermalHistory.map((item, idx) => {
-                      const val = item.estimatedFps ?? item.targetRefreshHz ?? 60;
-                      const pct = Math.max(12, Math.min(100, Math.round((val / 90) * 100)));
-                      return (
-                        <div
-                          key={`${item.timestamp}-${idx}`}
-                          title={`${item.timestamp}: ${val} FPS / SoC ${item.socTempC ?? '-'}°C`}
-                          className="flex-1 bg-amber-400/80 rounded-sm"
-                          style={{ height: `${pct}%` }}
-                        />
-                      );
-                    })}
-                  </div>
+              {thermalHistory.length > 0 && (
+                <div className="px-3 py-2 rounded-lg bg-[#07090D] border border-slate-800 text-[11px] text-slate-400 flex items-center justify-between gap-2 tabular-nums">
+                  <span>
+                    Rekaman suhu CPU &amp; baterai (30 menit terakhir) tersimpan:{' '}
+                    <span className="text-amber-300 font-mono font-semibold">
+                      {thermalHistory.length} sampel
+                    </span>
+                  </span>
+                  <span className="text-slate-500">Grafik Recharts aktif di bawah</span>
                 </div>
               )}
             </div>
@@ -958,6 +1028,23 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
           )}
         </div>
       </div>
+
+      {/* Interactive Recharts 30-Minute Battery & CPU Temperature Rise History */}
+      <SocThermalHistoryPanel
+        model={model}
+        isUsbConnected={isUsbConnected}
+        isExecuting={isExecuting}
+        thermalFps={thermalFps}
+        thermalHistory={thermalHistory}
+        floatingFpsHistory={floatingFpsHistory}
+        isFloatingFpsPolling={isFloatingFpsPolling}
+        onConnectUsb={onConnectUsb}
+        onSampleThermal={onSampleThermalFps}
+        onResetThermalHistory={
+          onResetThermalHistory ?? (() => setLocalThermalHistory([]))
+        }
+        onTriggerPhoneVibration={onTriggerPhoneVibration}
+      />
 
       {/* Interactive Recharts FPS History & Gaming Stability Analyzer */}
       <FpsHistoryChartPanel

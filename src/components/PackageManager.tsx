@@ -157,16 +157,53 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
     onChangeModel(next);
   };
 
+  const presetStats = React.useMemo(() => {
+    const calc = (id: PresetId) => {
+      const matched = packages.filter(
+        (pkg) =>
+          (pkg.models === 'both' || pkg.models === model) &&
+          pkg.safety !== 'critical' &&
+          (id !== 'gaming-background' || pkg.safety === 'safe') &&
+          pkg.presets.includes(id)
+      );
+      return {
+        count: matched.length,
+        ramMb: matched.reduce((acc, p) => acc + p.ramImpactMb, 0),
+      };
+    };
+    return {
+      'ads-only': calc('ads-only'),
+      recommended: calc('recommended'),
+      'gaming-background': calc('gaming-background'),
+      gaming: calc('gaming'),
+    };
+  }, [packages, model]);
+
   const handlePresetClick = async (preset: PresetId, label: string) => {
+    const isDisablePreset = preset === 'gaming-background';
+    const stats = presetStats[preset];
     const confirmed = await confirmAction({
       title: `Terapkan Profil "${label}"?`,
-      message:
-        'Pilihan paket Anda saat ini akan diganti dengan daftar kurasi dari profil ini dan mode diatur ke Uninstall.',
-      confirmLabel: 'Terapkan Profil',
+      message: isDisablePreset
+        ? `Sebanyak ${stats.count} layanan & aplikasi background MIUI yang aman akan otomatis dipilih untuk dinonaktifkan (Mode Disable) guna menstabilkan frame rate POCO M4 Pro.`
+        : `Pilihan paket Anda saat ini akan diganti dengan ${stats.count} paket kurasi dari profil ini dan mode diatur ke Uninstall.`,
+      confirmLabel: isDisablePreset
+        ? 'Pilih & Mode Nonaktifkan'
+        : 'Terapkan Profil',
     });
     if (!confirmed) return;
     setActivePreset(preset);
     onApplyPreset(preset);
+    notifyQuickProcess(
+      `Profil "${label}" Aktif`,
+      `Memilih ${stats.count} paket kurasi POCO M4 Pro...`,
+      isDisablePreset
+        ? 'Mengatur mode Nonaktifkan (Disable)...'
+        : 'Menyiapkan antrean debloat...',
+      isDisablePreset
+        ? `${stats.count} paket background MIUI aman dipilih (Mode Nonaktifkan · hemat ~${stats.ramMb} MB RAM).`
+        : `${stats.count} paket kurasi dipilih (~${stats.ramMb} MB RAM).`
+    );
   };
 
   const handleSelectVisibleSafeClick = async () => {
@@ -275,29 +312,34 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
           <div className="text-xs font-semibold text-slate-300 mb-3">
             Profil Pembersihan Cepat
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
             <button
               type="button"
               onClick={() =>
                 handlePresetClick('ads-only', 'Hapus Iklan & Pelacak')
               }
-              className={`text-left p-4 rounded-xl border transition-all cursor-pointer ${
+              className={`text-left p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
                 activePreset === 'ads-only'
                   ? 'border-amber-400 bg-amber-400/10'
                   : 'border-slate-800 bg-[#0D1018] hover:border-slate-600'
               }`}
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold text-slate-100">
-                  Hapus Iklan &amp; Pelacak
-                </span>
-                {activePreset === 'ads-only' && (
-                  <Check className="w-4 h-4 text-amber-400 shrink-0" />
-                )}
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-slate-100">
+                    Hapus Iklan &amp; Pelacak
+                  </span>
+                  {activePreset === 'ads-only' && (
+                    <Check className="w-4 h-4 text-amber-400 shrink-0" />
+                  )}
+                </div>
+                <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
+                  Menghapus MSA, Analytics, Daemon, GetApps, App Vault, dan iklan layar kunci tanpa menyentuh aplikasi harian.
+                </p>
               </div>
-              <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
-                Menghapus MSA, Analytics, Daemon, GetApps, App Vault, dan iklan layar kunci tanpa menyentuh aplikasi harian.
-              </p>
+              <div className="mt-3 pt-2 border-t border-slate-800/70 text-[11px] font-mono text-slate-400 tabular-nums">
+                {presetStats['ads-only'].count} paket · ~{presetStats['ads-only'].ramMb} MB · Uninstall
+              </div>
             </button>
 
             <button
@@ -305,23 +347,60 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
               onClick={() =>
                 handlePresetClick('recommended', 'Ringan Harian (Rekomendasi)')
               }
-              className={`text-left p-4 rounded-xl border transition-all cursor-pointer ${
+              className={`text-left p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
                 activePreset === 'recommended'
                   ? 'border-amber-400 bg-amber-400/10'
                   : 'border-slate-800 bg-[#0D1018] hover:border-slate-600'
               }`}
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold text-slate-100">
-                  Ringan Harian (Rekomendasi)
-                </span>
-                {activePreset === 'recommended' && (
-                  <Check className="w-4 h-4 text-amber-400 shrink-0" />
-                )}
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-slate-100">
+                    Ringan Harian (Rekomendasi)
+                  </span>
+                  {activePreset === 'recommended' && (
+                    <Check className="w-4 h-4 text-amber-400 shrink-0" />
+                  )}
+                </div>
+                <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
+                  Iklan + bloatware Xiaomi/Google tidak terpakai + logger MediaTek. Paling seimbang untuk baterai dan RAM lega.
+                </p>
               </div>
-              <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
-                Iklan + bloatware Xiaomi/Google tidak terpakai + logger MediaTek. Paling seimbang untuk baterai dan RAM lega.
-              </p>
+              <div className="mt-3 pt-2 border-t border-slate-800/70 text-[11px] font-mono text-slate-400 tabular-nums">
+                {presetStats.recommended.count} paket · ~{presetStats.recommended.ramMb} MB · Uninstall
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                handlePresetClick(
+                  'gaming-background',
+                  'Gaming Background MIUI (Aman)'
+                )
+              }
+              className={`text-left p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
+                activePreset === 'gaming-background'
+                  ? 'border-emerald-400 bg-emerald-400/10'
+                  : 'border-slate-800 bg-[#0D1018] hover:border-emerald-500/60'
+              }`}
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-slate-100">
+                    Gaming Background MIUI (Aman)
+                  </span>
+                  {activePreset === 'gaming-background' && (
+                    <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                  )}
+                </div>
+                <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
+                  Otomatis memilih layanan background MIUI, iklan sistem, &amp; logger MTK yang aman dinonaktifkan (Mode Disable) untuk menjaga stabilitas FPS tanpa menghapus aplikasi harian.
+                </p>
+              </div>
+              <div className="mt-3 pt-2 border-t border-slate-800/70 text-[11px] font-mono text-emerald-300 tabular-nums">
+                {presetStats['gaming-background'].count} paket aman · ~{presetStats['gaming-background'].ramMb} MB · Disable
+              </div>
             </button>
 
             <button
@@ -329,23 +408,28 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
               onClick={() =>
                 handlePresetClick('gaming', 'Performa & Gaming Maksimal')
               }
-              className={`text-left p-4 rounded-xl border transition-all cursor-pointer ${
+              className={`text-left p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
                 activePreset === 'gaming'
                   ? 'border-amber-400 bg-amber-400/10'
                   : 'border-slate-800 bg-[#0D1018] hover:border-slate-600'
               }`}
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold text-slate-100">
-                  Performa &amp; Gaming Maksimal
-                </span>
-                {activePreset === 'gaming' && (
-                  <Check className="w-4 h-4 text-amber-400 shrink-0" />
-                )}
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-slate-100">
+                    Performa &amp; Gaming Maksimal
+                  </span>
+                  {activePreset === 'gaming' && (
+                    <Check className="w-4 h-4 text-amber-400 shrink-0" />
+                  )}
+                </div>
+                <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
+                  Pembersihan paling agresif termasuk aplikasi sekunder &amp; Joyose untuk memaksimalkan sisa RAM bebas.
+                </p>
               </div>
-              <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
-                Pembersihan paling agresif termasuk aplikasi sekunder &amp; Joyose untuk memaksimalkan sisa RAM bebas.
-              </p>
+              <div className="mt-3 pt-2 border-t border-slate-800/70 text-[11px] font-mono text-slate-400 tabular-nums">
+                {presetStats.gaming.count} paket · ~{presetStats.gaming.ramMb} MB · Uninstall
+              </div>
             </button>
           </div>
         </div>

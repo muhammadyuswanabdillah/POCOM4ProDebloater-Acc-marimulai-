@@ -4,7 +4,11 @@ export type PackageCategory = 'ads' | 'miui' | 'google' | 'vendor' | 'critical';
 
 export type SafetyLevel = 'safe' | 'caution' | 'critical';
 
-export type PresetId = 'ads-only' | 'recommended' | 'gaming';
+export type PresetId =
+  | 'ads-only'
+  | 'recommended'
+  | 'gaming-background'
+  | 'gaming';
 
 export interface PocoPackage {
   id: string;
@@ -87,7 +91,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 48,
     description: 'Mesin utama penampil iklan di aplikasi bawaan POCO/Xiaomi seperti File Manager, Music, Cleaner, dan folder aplikasi.',
-    presets: ['ads-only', 'recommended', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.miui.analytics',
@@ -97,7 +101,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 36,
     description: 'Layanan pelacakan aktivitas pengguna di latar belakang untuk keperluan analitik dan penargetan iklan.',
-    presets: ['ads-only', 'recommended', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.miui.daemon',
@@ -107,7 +111,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 42,
     description: 'Proses sistem yang terus mengumpulkan data diagnostik dan mengirim log secara berkala, memakan RAM dan baterai.',
-    presets: ['ads-only', 'recommended', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.miui.hybrid',
@@ -117,7 +121,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 34,
     description: 'Layanan aplikasi instan tanpa instalasi yang sering memicu pop-up iklan dari browser atau GetApps.',
-    presets: ['ads-only', 'recommended', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.miui.hybrid.accessory',
@@ -127,7 +131,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 18,
     description: 'Komponen pendukung untuk layanan Quick Apps.',
-    presets: ['ads-only', 'recommended', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.xiaomi.mipicks',
@@ -138,7 +142,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     ramImpactMb: 55,
     description: 'Toko aplikasi bawaan Xiaomi yang sering menampilkan notifikasi promo dan memperbarui aplikasi secara diam-diam.',
     sideEffect: 'Gunakan Google Play Store untuk semua pembaruan aplikasi.',
-    presets: ['ads-only', 'recommended', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.mi.globalminusscreen',
@@ -149,7 +153,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     ramImpactMb: 52,
     description: 'Halaman paling kiri di layar utama POCO Launcher yang memuat berita, widget belanja, dan rekomendasi aplikasi.',
     sideEffect: 'Anda bisa mengaktifkan Google Discover atau menonaktifkan Layar -1 di setelan POCO Launcher.',
-    presets: ['ads-only', 'recommended', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.miui.android.fashiongallery',
@@ -159,7 +163,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 40,
     description: 'Menampilkan berita bersponsor dan iklan artikel di layar kunci setiap kali layar dinyalakan.',
-    presets: ['ads-only', 'recommended', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.mfashiongallery.emag',
@@ -169,7 +173,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 35,
     description: 'Paket varian lain dari layanan iklan layar kunci Wallpaper Carousel pada ROM Global/Indonesia.',
-    presets: ['ads-only', 'recommended', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.xiaomi.glgm',
@@ -179,7 +183,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 45,
     description: 'Portal game bawaan yang sering mengirim notifikasi iklan dan promosi game kasual.',
-    presets: ['ads-only', 'recommended', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.miui.miservice',
@@ -189,7 +193,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 22,
     description: 'Aplikasi umpan balik dan pelaporan isu MIUI yang jarang digunakan pengguna harian.',
-    presets: ['ads-only', 'recommended', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.miui.bugreport',
@@ -199,7 +203,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 20,
     description: 'Layanan pengirim log crash ke server Xiaomi.',
-    presets: ['ads-only', 'recommended', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.miui.yellowpage',
@@ -209,7 +213,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 24,
     description: 'Direktori nomor layanan komersial yang terintegrasi dengan aplikasi telepon lama MIUI.',
-    presets: ['ads-only', 'recommended', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.xiaomi.ab',
@@ -219,7 +223,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 14,
     description: 'Layanan eksperimen dan pengumpulan metrik penggunaan fitur oleh Xiaomi.',
-    presets: ['ads-only', 'recommended', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.miui.systemAdSolution',
@@ -229,7 +233,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 28,
     description: 'Komponen iklan sistem tambahan yang hadir pada beberapa build MIUI 13/14.',
-    presets: ['ads-only', 'recommended', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.facebook.services',
@@ -239,7 +243,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 32,
     description: 'Layanan latar belakang Facebook bawaan pabrik yang tetap aktif meski aplikasi Facebook tidak terpasang.',
-    presets: ['ads-only', 'recommended', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.facebook.system',
@@ -249,7 +253,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 18,
     description: 'Layanan pembaru otomatis aplikasi keluarga Meta di latar belakang.',
-    presets: ['ads-only', 'recommended', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.facebook.appmanager',
@@ -259,7 +263,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 24,
     description: 'Manajer pembaruan latar belakang milik Facebook bawaan ROM.',
-    presets: ['ads-only', 'recommended', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.xiaomi.joyose',
@@ -313,7 +317,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     ramImpactMb: 38,
     description: 'Pembersih file sampah yang sering menampilkan iklan setelah selesai memindai.',
     sideEffect: 'Tombol "Pembersih" di aplikasi Keamanan tidak akan berfungsi; gunakan Files by Google untuk membersihkan sampah.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.xiaomi.midrop',
@@ -384,7 +388,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 22,
     description: 'Sistem pembayaran virtual Xiaomi untuk layanan tema/konten berbayar di region tertentu.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.mipay.wallet.in',
@@ -394,7 +398,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 20,
     description: 'Dompet digital Xiaomi yang tidak aktif digunakan di Indonesia.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.miui.phrase',
@@ -404,7 +408,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 12,
     description: 'Fitur frasa teks cepat yang jarang dipakai pada keyboard.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.miui.translation.kingsoft',
@@ -414,7 +418,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 15,
     description: 'Mesin terjemahan pihak ketiga bawaan Mi Browser dan Galeri.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.miui.translation.youdao',
@@ -424,7 +428,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 15,
     description: 'Layanan kamus/terjemahan Cina bawaan sistem MIUI.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.miui.translationservice',
@@ -434,7 +438,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 14,
     description: 'Layanan perantara terjemahan teks bawaan MIUI.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.miui.touchassistant',
@@ -465,7 +469,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 28,
     description: 'Layanan umpan berita harian yang muncul di browser dan App Vault.',
-    presets: ['ads-only', 'recommended', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.xiaomi.scanner',
@@ -668,7 +672,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 16,
     description: 'Alat pencatat debug GPS khusus chipset MediaTek (Helio G96 & Dimensity 810).',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.debug.loggerui',
@@ -678,7 +682,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 20,
     description: 'Utilitas logging teknisi MediaTek yang tidak diperlukan pengguna umum.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.bsp.catchlog',
@@ -688,7 +692,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 18,
     description: 'Penangkap log kernel & hardware di latar belakang.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.tencent.soter.soterserver',
@@ -698,7 +702,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 22,
     description: 'Layanan autentikasi sidik jari khusus WeChat Pay / Alipay di Tiongkok.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming-background', 'gaming'],
   },
   {
     id: 'com.miui.wmsvc',
@@ -708,7 +712,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 12,
     description: 'Layanan verifikasi aktivasi latar belakang Xiaomi.',
-    presets: ['gaming'],
+    presets: ['gaming-background', 'gaming'],
   },
   {
     id: 'com.xiaomi.simactivate.service',
@@ -1140,6 +1144,7 @@ export const PERMISSION_RULES: PermissionRule[] = [
 
 export interface OneClickScenario {
   id:
+    | 'poco-max-gaming-pro'
     | 'extreme-gaming-optimization'
     | 'thermal-throttle-guard'
     | 'gaming-tournament'
@@ -1155,7 +1160,172 @@ export interface OneClickScenario {
   commands: string[];
 }
 
+export interface PopularPocoGame {
+  id: string;
+  name: string;
+  genre: string;
+}
+
+export const POPULAR_POCO_GAMES: PopularPocoGame[] = [
+  { id: 'com.mobile.legends', name: 'Mobile Legends: Bang Bang', genre: 'MOBA' },
+  { id: 'com.tencent.ig', name: 'PUBG Mobile', genre: 'Battle Royale' },
+  { id: 'com.dts.freefireth', name: 'Free Fire', genre: 'Battle Royale' },
+  { id: 'com.garena.game.codm', name: 'Call of Duty Mobile', genre: 'FPS' },
+  { id: 'com.miHoYo.GenshinImpact', name: 'Genshin Impact', genre: 'Open-World RPG' },
+  { id: 'com.HoYoverse.hkrpgoversea', name: 'Honkai: Star Rail', genre: 'Turn-Based RPG' },
+  { id: 'com.levelinfinite.sgameGlobal', name: 'Honor of Kings', genre: 'MOBA' },
+  { id: 'jp.konami.pesam', name: 'eFootball', genre: 'Sports' },
+];
+
+export interface GamingOptimizationProfile {
+  id: 'esport-90hz-ping' | 'heavy-rpg-gpu' | 'stream-record-fhd' | 'gaming-reset-daily';
+  title: string;
+  badge: string;
+  recommendedFor: string;
+  summary: string;
+  tone: 'amber' | 'sky' | 'emerald' | 'danger';
+  defaults: {
+    lock90Hz: boolean;
+    perfCpuMode: boolean;
+    focusAntiLag: boolean;
+    ramAndUfsBoost: boolean;
+    use720pGpuBoost: boolean;
+    gameModeApi: boolean;
+  };
+  highlights: string[];
+}
+
+export const GAMING_OPTIMIZATION_PROFILES: GamingOptimizationProfile[] = [
+  {
+    id: 'esport-90hz-ping',
+    title: 'Kompetitif MOBA / FPS (90Hz & Ping Stabil)',
+    badge: 'Rekomendasi Rank · Helio G96 / D810',
+    recommendedFor: 'Mobile Legends, PUBG Mobile, CODM, Free Fire, Honor of Kings',
+    summary:
+      'Mengunci layar 90Hz konsisten, mematikan pemindaian Wi-Fi/BLE pemicu ping spike, memaksimalkan governor & Speed Mode, menonaktifkan heads-up notifikasi, serta membersihkan RAM latar belakang.',
+    tone: 'amber',
+    defaults: {
+      lock90Hz: true,
+      perfCpuMode: true,
+      focusAntiLag: true,
+      ramAndUfsBoost: true,
+      use720pGpuBoost: false,
+      gameModeApi: true,
+    },
+    highlights: [
+      '90Hz konsisten + Animasi 0.5x + Wi-Fi/BLE Scan OFF',
+      'Fixed Performance + MIUI Speed Mode + Matikan RAM Swap UFS',
+      'Mode DND Prioritas + Heads-Up Off + Game Mode Performance',
+    ],
+  },
+  {
+    id: 'heavy-rpg-gpu',
+    title: 'Game Berat / Open-World (GPU Mali 720p Booster)',
+    badge: 'Maksimal GPU · Anti-Stutter',
+    recommendedFor: 'Genshin Impact, Honkai: Star Rail, Wuthering Waves, CarX Street',
+    summary:
+      'Menurunkan beban GPU Mali-G57 MC2 dengan resolusi 720×1600, memangkas UFS swap Memory Extension penyebab patah-patah, menjalankan sm fstrim, serta mengaktifkan Fixed Performance + App Freezer.',
+    tone: 'sky',
+    defaults: {
+      lock90Hz: true,
+      perfCpuMode: true,
+      focusAntiLag: true,
+      ramAndUfsBoost: true,
+      use720pGpuBoost: true,
+      gameModeApi: true,
+    },
+    highlights: [
+      'Resolusi 720×1600 (beban piksel GPU turun ~55%) + 90Hz',
+      'Nonaktifkan Ekstensi RAM Virtual + sm fstrim UFS 2.2',
+      'App Freezer aktif + Game Mode API Performance',
+    ],
+  },
+  {
+    id: 'stream-record-fhd',
+    title: 'Gaming & Rekam Layar (FHD+ Halus Tanpa Gangguan)',
+    badge: 'FHD+ Tajam · Content Creator',
+    recommendedFor: 'Rekam gameplay HD/FHD, Live TikTok/YouTube, Turnamen',
+    summary:
+      'Mempertahankan resolusi tajam 1080×2400 FHD+ agar hasil rekaman jernih sambil mengunci 90Hz, mematikan notifikasi pop-up chat pribadi, menonaktifkan log diagnostik, dan membersihkan RAM sebelum bermain.',
+    tone: 'emerald',
+    defaults: {
+      lock90Hz: true,
+      perfCpuMode: true,
+      focusAntiLag: true,
+      ramAndUfsBoost: true,
+      use720pGpuBoost: false,
+      gameModeApi: true,
+    },
+    highlights: [
+      'Resolusi native 1080×2400 FHD+ tetap tajam + Kunci 90Hz',
+      'Blokir pop-up Heads-Up + DND Prioritas + Kecerahan terkunci',
+      'Bersihkan RAM & cache agar screen recorder tidak frame drop',
+    ],
+  },
+  {
+    id: 'gaming-reset-daily',
+    title: 'Pulihkan Mode Harian (Selesai Gaming)',
+    badge: 'Reset Aman Pasca Main',
+    recommendedFor: 'Mengembalikan layar, notifikasi, governor, dan scan sensor ke setelan normal',
+    summary:
+      'Mengembalikan resolusi FHD+ bawaan, mematikan Fixed Performance/Speed Mode, memulihkan governor schedutil, menyalakan kembali notifikasi normal & kecerahan otomatis setelah selesai bermain.',
+    tone: 'danger',
+    defaults: {
+      lock90Hz: false,
+      perfCpuMode: false,
+      focusAntiLag: false,
+      ramAndUfsBoost: false,
+      use720pGpuBoost: false,
+      gameModeApi: false,
+    },
+    highlights: [
+      'Reset resolusi FHD+ & pulihkan refresh rate adaptif',
+      'Matikan Fixed Performance, Speed Mode & pulihkan schedutil',
+      'Aktifkan lagi notifikasi normal, DND Off & kecerahan otomatis',
+    ],
+  },
+];
+
 export const ONE_CLICK_SCENARIOS: OneClickScenario[] = [
+  {
+    id: 'poco-max-gaming-pro',
+    title: 'POCO Max Gaming Pro (All-In Performance)',
+    badge: 'Paket Puncak · Gaming POCO M4 Pro',
+    summary:
+      'Preset optimasi gaming terlengkap untuk memaksimalkan performa POCO M4 Pro: mengaktifkan Game Mode Performance, mengunci 90Hz, memaksimalkan CPU/GPU, mematikan Memory Extension UFS, mengaktifkan DND Anti-Gangguan, serta membersihkan RAM & storage trim dalam satu klik.',
+    impact: 'Frame pacing lebih mulus, input cepat & nol gangguan notifikasi',
+    tone: 'amber',
+    highlights: [
+      'Fixed Performance Mode + MIUI Speed Mode + Governor Performance + Matikan Swap RAM UFS 2.2',
+      'Kunci 90Hz + Animasi 0.5x + Anti-Ping Spike (Wi-Fi/BLE Scan Off) + Game Mode Performance API',
+      'Mode Fokus Anti-Lag (Heads-Up Off, DND Prioritas, Kecerahan Manual) + App Freezer + UFS fstrim',
+    ],
+    commands: [
+      'am kill-all',
+      'for p in com.zhiliaoapp.musically com.ss.android.ugc.trill com.instagram.android com.facebook.katana com.shopee.id com.tokopedia.tkpd com.miui.analytics com.miui.daemon com.xiaomi.joyose; do am force-stop "$p" 2>/dev/null; cmd appops set "$p" RUN_ANY_IN_BACKGROUND ignore 2>/dev/null; am set-standby-bucket "$p" restricted 2>/dev/null; done; true',
+      'settings put global cached_apps_freezer enabled',
+      'settings put global wifi_scan_always_enabled 0',
+      'settings put global ble_scan_always_enabled 0',
+      'settings put system user_refresh_rate 90',
+      'settings put system min_refresh_rate 90',
+      'settings put system peak_refresh_rate 90',
+      'settings put global window_animation_scale 0.5',
+      'settings put global transition_animation_scale 0.5',
+      'settings put global animator_duration_scale 0.5',
+      'cmd power set-fixed-performance-mode-enabled true',
+      'settings put system speed_mode 1',
+      'settings put global persist.sys.miui.extm.enable 0',
+      'settings put global heads_up_notifications_enabled 0',
+      'cmd notification set_dnd priority',
+      'settings put system screen_brightness_mode 0',
+      'settings put secure upload_log_pref 0',
+      'settings put global send_action_app_error 0',
+      'for g in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do echo performance > "$g" 2>/dev/null || true; done',
+      'for gm in com.mobile.legends com.tencent.ig com.dts.freefireth com.garena.game.codm com.miHoYo.GenshinImpact com.HoYoverse.hkrpgoversea com.levelinfinite.sgameGlobal jp.konami.pesam; do cmd game mode performance "$gm" 2>/dev/null || true; done',
+      'pm trim-caches 999G',
+      'sm fstrim',
+    ],
+  },
   {
     id: 'extreme-gaming-optimization',
     title: 'Extreme Gaming Optimization',
@@ -1305,13 +1475,13 @@ export const ONE_CLICK_SCENARIOS: OneClickScenario[] = [
     title: 'Rollback Semua Tweak ke Pengaturan Pabrik',
     badge: 'Pemulihan Total',
     summary:
-      'Mengembalikan resolusi layar, DPI, animasi sistem, refresh rate, governor/Fixed Performance Mode, layanan thermal, izin latar belakang aplikasi, Doze, scan Wi-Fi/BLE, Stay Awake, dan Private DNS ke setelan awal pabrik MIUI/HyperOS.',
+      'Mengembalikan resolusi layar, DPI, animasi sistem, refresh rate, governor/Fixed Performance Mode, layanan thermal, notifikasi & DND, izin latar belakang aplikasi, Doze, scan Wi-Fi/BLE, Stay Awake, dan Private DNS ke setelan awal pabrik MIUI/HyperOS.',
     impact: '100% aman untuk mengembalikan kondisi standar',
     tone: 'danger',
     highlights: [
       'Reset ukuran layar FHD+, DPI bawaan & Refresh Rate standar',
       'Matikan Fixed Performance Mode, Speed Mode & pulihkan governor schedutil + thermal service',
-      'Kembalikan animasi 1.0x, Doze standar, izin background & Private DNS otomatis',
+      'Kembalikan animasi 1.0x, notifikasi Heads-Up/DND, Doze standar, izin background & Private DNS otomatis',
     ],
     commands: [
       'wm size reset',
@@ -1324,6 +1494,9 @@ export const ONE_CLICK_SCENARIOS: OneClickScenario[] = [
       'cmd thermalservice reset',
       'for g in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do echo schedutil > "$g" 2>/dev/null || true; done',
       'for p in com.zhiliaoapp.musically com.ss.android.ugc.trill com.instagram.android com.facebook.katana com.shopee.id com.tokopedia.tkpd com.miui.analytics com.miui.daemon com.xiaomi.joyose; do cmd appops set "$p" RUN_ANY_IN_BACKGROUND allow 2>/dev/null; am set-standby-bucket "$p" active 2>/dev/null; done; true',
+      'settings put global heads_up_notifications_enabled 1',
+      'cmd notification set_dnd off',
+      'settings put system screen_brightness_mode 1',
       'settings put global window_animation_scale 1.0',
       'settings put global transition_animation_scale 1.0',
       'settings put global animator_duration_scale 1.0',

@@ -27,6 +27,62 @@ export const UPDATE_CATEGORIES: Array<'Semua' | UpdateCategory> = [
 ];
 
 export const UPDATE_LOGS: UpdateLogItem[] = [
+  // === v2.21 ===
+  {
+    id: 'v2.21-gaming-background-miui-debloat-preset',
+    version: 'v2.21',
+    batchTitle: 'Preset Debloat Khusus Gaming: Background MIUI Aman (Mode Nonaktifkan)',
+    category: 'Optimasi & Layar',
+    title: 'Preset Otomatis Pilih Aplikasi Background MIUI Aman untuk Stabilitas Frame Rate',
+    description:
+      'Menambahkan profil pembersihan cepat baru "Gaming Background MIUI (Aman)" di Manajer Paket yang secara otomatis memilih 31 layanan latar belakang MIUI, telemetri, iklan sistem, dan logger MediaTek berstatus Aman serta langsung mengatur mode eksekusi ke Nonaktifkan (pm disable-user --user 0) untuk mendongkrak stabilitas FPS POCO M4 Pro.',
+    highlights: [
+      'Menonaktifkan layanan background berat seperti MIUI Daemon, Analytics, MSA, App Vault, GetApps, CatchLog, MTK Logger, dan Meta Stub tanpa menghapus aplikasi harian maupun Joyose/Game Turbo',
+      'Menggunakan mode Nonaktifkan (Disable) yang 100% aman dan mudah dipulihkan kembali kapan saja sambil menghemat ~800+ MB tekanan RAM latar belakang',
+    ],
+  },
+  // === v2.20 ===
+  {
+    id: 'v2.20-pulse-glow-threshold-settings-panel',
+    version: 'v2.20',
+    batchTitle: 'Panel Pengaturan Ambang Batas Denyut Merah (Pulse Glow)',
+    category: 'UI & Keamanan',
+    title: 'Pengaturan Batas Suhu Kustom, Kecepatan Denyut & Pratinjau Pulse Glow',
+    description:
+      'Menambahkan panel pengaturan khusus untuk mengatur batas ambang suhu kustom pemicu animasi denyut (pulse glow) merah lengkap dengan sakelar aktif/nonaktif, pilihan kecepatan denyut (Halus/Normal/Cepat), pemilih sensor pemicu (CPU atau CPU/Baterai), dan kartu pratinjau simulasi langsung yang tersinkron di semua kartu indikator suhu.',
+    highlights: [
+      'Menyediakan tombol preset cepat (36°C–47°C), slider presisi 0,5°C, input angka langsung beserta tombol +/- serta simulasi pratinjau denyut merah sebelum HP mencapai suhu tinggi',
+      'Menyinkronkan batas ambang kustom secara otomatis ke kartu indikator suhu di Grafik Suhu 30 Menit, Monitor Perangkat, Puncak Suhu FPS Analyzer, dan Floating FPS Gaming HUD',
+    ],
+  },
+  // === v2.19 ===
+  {
+    id: 'v2.19-thermal-30m-battery-cpu-chart',
+    version: 'v2.19',
+    batchTitle: 'Grafik Interaktif Kenaikan Suhu Baterai & CPU 30 Menit Terakhir',
+    category: 'Optimasi & Layar',
+    title: 'Riwayat Kenaikan Temperatur Baterai & CPU/SoC 30 Menit (Recharts)',
+    description:
+      'Memperluas retensi telemetri thermal hingga 30 menit terakhir (termasuk penyimpanan lokal aman antar-sesi) serta menghadirkan grafik interaktif Recharts lengkap di panel Performa maupun Monitor Perangkat dengan mode kurva kenaikan Δ°C, filter 5m/15m/30m, toggle seri Baterai/CPU, dan scrubber Brush.',
+    highlights: [
+      'Menampilkan kenaikan temperatur (Δ°C) baterai dan CPU/SoC MediaTek Helio G96 / Dimensity 810 relatif terhadap awal rentang waktu 30 menit terakhir secara real-time',
+      'Dilengkapi tombol toggle seri CPU & Baterai, tooltip detail per detik beserta delta kenaikan suhu, scrubber zoom Recharts Brush, serta integrasi penuh di sub-tab Monitor Perangkat',
+    ],
+  },
+  // === v2.18 ===
+  {
+    id: 'v2.18-poco-gaming-booster-presets',
+    version: 'v2.18',
+    batchTitle: 'Preset Optimasi Khusus Gaming POCO M4 Pro (Helio G96 / Dimensity 810)',
+    category: 'Optimasi & Layar',
+    title: 'POCO M4 Pro Gaming Booster Presets & Skenario POCO Max Gaming Pro',
+    description:
+      'Menambahkan panel Preset Optimasi Khusus Gaming di tab Optimasi dengan 4 profil gaming terkurasi (Kompetitif MOBA/FPS 90Hz, Game Berat/Open-World GPU 720p, Gaming & Rekam Layar FHD+, serta Reset Harian) lengkap dengan pemilih game prioritas Android Game Mode API serta skenario 1-klik POCO Max Gaming Pro.',
+    highlights: [
+      'Menggabungkan kunci 90Hz, Fixed Performance Mode, MIUI Speed Mode, penghentian Memory Extension UFS, DND anti-lag, pemblokiran scan Wi-Fi/BLE, sm fstrim, serta Android Game Mode API (cmd game mode performance) untuk game populer',
+      'Memungkinkan kustomisasi modul optimasi sebelum diterapkan 1-klik via WebUSB ADB maupun disalin menjadi skrip ADB siap pakai',
+    ],
+  },
   // === v2.17 ===
   {
     id: 'v2.17-custom-icon-and-wallpaper-upload',

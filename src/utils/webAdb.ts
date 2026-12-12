@@ -2013,6 +2013,7 @@ export class WebAdbClient {
       cpuLittleMhz,
       cpuBigMhz,
       thermalZones: thermalZones.slice(0, 8),
+      capturedAtMs: Date.now(),
       timestamp: new Date().toLocaleTimeString('id-ID', {
         hour: '2-digit',
         minute: '2-digit',
@@ -4232,6 +4233,7 @@ export interface ThermalFpsSnapshot {
   cpuLittleMhz: number | null;
   cpuBigMhz: number | null;
   thermalZones: Array<{ name: string; tempC: number }>;
+  capturedAtMs?: number;
   timestamp: string;
 }
 

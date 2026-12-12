@@ -27,6 +27,11 @@ import {
   ThermalFpsSnapshot,
 } from '../utils/webAdb';
 import { downloadTextFile } from '../utils/scriptGenerator';
+import {
+  getThermalPulseClassName,
+  isThermalPulseTriggered,
+  useThermalPulseSettings,
+} from '../utils/thermalAlertSettings';
 import { useProcessNotification } from './ProcessNotificationContext';
 import { CustomFpsTarget } from './FloatingFpsOverlay';
 
@@ -205,6 +210,7 @@ export const FpsHistoryChartPanel: React.FC<FpsHistoryChartPanelProps> = ({
   isExecuting,
 }) => {
   const { notifyQuickProcess } = useProcessNotification();
+  const { settings: pulseSettings } = useThermalPulseSettings();
   const [chartMode, setChartMode] = useState<ChartMode>('fps');
   const [windowFilter, setWindowFilter] = useState<WindowFilter>('all');
   const [showOnePercentLow, setShowOnePercentLow] = useState(true);
@@ -513,23 +519,53 @@ export const FpsHistoryChartPanel: React.FC<FpsHistoryChartPanelProps> = ({
               </div>
             </div>
 
-            <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800 col-span-2 sm:col-span-1">
-              <div className="text-[11px] text-slate-400">Puncak Suhu SoC</div>
-              <div
-                className={`text-lg font-display font-bold mt-0.5 ${
-                  (summary.peakSocTemp ?? 0) >= 45
-                    ? 'text-red-400'
-                    : 'text-emerald-400'
-                }`}
-              >
-                {summary.peakSocTemp !== null
-                  ? `${summary.peakSocTemp.toFixed(1)} °C`
-                  : '-'}
-              </div>
-              <div className="text-[11px] text-slate-500">
-                Sensor thermal Helio G96
-              </div>
-            </div>
+            {(() => {
+              const peakSocPulsing = isThermalPulseTriggered(
+                pulseSettings,
+                summary.peakSocTemp,
+                null
+              );
+              const pulseClass = getThermalPulseClassName(
+                pulseSettings.pulseSpeed
+              );
+              return (
+                <div
+                  className={`p-3 rounded-lg border transition-colors col-span-2 sm:col-span-1 ${
+                    peakSocPulsing
+                      ? `bg-red-950/25 border-red-500/80 ${pulseClass}`
+                      : 'bg-[#0B0E15] border-slate-800'
+                  }`}
+                >
+                  <div
+                    className={`text-[11px] ${
+                      peakSocPulsing ? 'text-red-300' : 'text-slate-400'
+                    }`}
+                  >
+                    Puncak Suhu SoC
+                  </div>
+                  <div
+                    className={`text-lg font-display font-bold mt-0.5 tabular-nums ${
+                      peakSocPulsing
+                        ? 'text-red-400'
+                        : (summary.peakSocTemp ?? 0) >= pulseSettings.thresholdC
+                        ? 'text-orange-400'
+                        : 'text-emerald-400'
+                    }`}
+                  >
+                    {summary.peakSocTemp !== null
+                      ? `${summary.peakSocTemp.toFixed(1)} °C`
+                      : '-'}
+                  </div>
+                  <div
+                    className={`text-[11px] ${
+                      peakSocPulsing ? 'text-red-200/80' : 'text-slate-500'
+                    }`}
+                  >
+                    Batas pulse: {pulseSettings.thresholdC.toFixed(1)}°C
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Interactive Chart Mode & Filter Controls */}

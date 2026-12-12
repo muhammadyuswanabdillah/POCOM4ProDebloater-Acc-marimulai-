@@ -2,8 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Battery,
   Bell,
   BellOff,
+  Clock,
   Cpu,
   Download,
   Flame,
@@ -12,6 +14,7 @@ import {
   RefreshCw,
   RotateCcw,
   Thermometer,
+  TrendingUp,
   Usb,
   Vibrate,
   Volume2,
@@ -34,6 +37,12 @@ import {
   ThermalFpsSnapshot,
 } from '../utils/webAdb';
 import { downloadTextFile } from '../utils/scriptGenerator';
+import {
+  getThermalPulseClassName,
+  isThermalPulseTriggered,
+  useThermalPulseSettings,
+} from '../utils/thermalAlertSettings';
+import { ThermalPulseSettingsPanel } from './ThermalPulseSettingsPanel';
 import { useProcessNotification } from './ProcessNotificationContext';
 
 interface SocThermalHistoryPanelProps {
@@ -50,34 +59,31 @@ interface SocThermalHistoryPanelProps {
   onTriggerPhoneVibration?: () => Promise<void> | void;
 }
 
-type ThermalChartMode = 'thermal' | 'clock';
-type ThermalWindowFilter = '20' | '45' | 'all';
+type ThermalChartMode = 'thermal' | 'rise' | 'clock';
+type ThermalWindowFilter = '5m' | '15m' | '30m' | 'all';
 type ThermalAlertMode = 'both' | 'sound' | 'vibrate' | 'off';
 
-const DEFAULT_SOC_ALERT_THRESHOLD_C = 42.0;
-const MIN_SOC_ALERT_THRESHOLD_C = 36.0;
-const MAX_SOC_ALERT_THRESHOLD_C = 50.0;
-const ALERT_THRESHOLD_PRESETS = [38, 40, 42, 44, 45, 47] as const;
-const ALERT_THRESHOLD_STORAGE_KEY = 'poco_soc_alert_threshold_c';
 const ALERT_COOLDOWN_MS = 12000;
 
-function loadSavedAlertThresholdC(): number {
-  if (typeof window === 'undefined') return DEFAULT_SOC_ALERT_THRESHOLD_C;
-  try {
-    const raw = window.localStorage.getItem(ALERT_THRESHOLD_STORAGE_KEY);
-    if (!raw) return DEFAULT_SOC_ALERT_THRESHOLD_C;
-    const parsed = Number(raw);
-    if (
-      Number.isFinite(parsed) &&
-      parsed >= MIN_SOC_ALERT_THRESHOLD_C &&
-      parsed <= MAX_SOC_ALERT_THRESHOLD_C
-    ) {
-      return Math.round(parsed * 2) / 2;
-    }
-  } catch {
-    // Ignore storage read errors
-  }
-  return DEFAULT_SOC_ALERT_THRESHOLD_C;
+const WINDOW_DURATION_MS: Record<Exclude<ThermalWindowFilter, 'all'>, number> = {
+  '5m': 5 * 60 * 1000,
+  '15m': 15 * 60 * 1000,
+  '30m': 30 * 60 * 1000,
+};
+
+function formatDeltaC(val: number | null): string {
+  if (val === null || !Number.isFinite(val)) return '-';
+  const sign = val > 0 ? '+' : '';
+  return `${sign}${val.toFixed(1)}°C`;
+}
+
+function formatSpanDuration(durationMs: number): string {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return '0d';
+  const totalSec = Math.round(durationMs / 1000);
+  if (totalSec < 60) return `${totalSec}d`;
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return secs > 0 ? `${mins}m ${secs}d` : `${mins}m`;
 }
 
 function playThermalAlertBeep(): boolean {
@@ -126,6 +132,8 @@ interface ThermalChartPoint {
   time: string;
   socTempC: number | null;
   batteryTempC: number | null;
+  socRiseC: number | null;
+  batteryRiseC: number | null;
   cpuLittleMhz: number | null;
   cpuBigMhz: number | null;
   estimatedFps: number | null;
@@ -158,7 +166,7 @@ const ThermalChartTooltip: React.FC<ThermalTooltipProps> = ({
       : 'Adem';
 
   return (
-    <div className="rounded-lg border border-slate-700 bg-[#090B10]/95 backdrop-blur-md p-3 text-xs shadow-xl space-y-1.5 min-w-[220px]">
+    <div className="rounded-lg border border-slate-700 bg-[#090B10]/95 backdrop-blur-md p-3 text-xs shadow-xl space-y-1.5 min-w-[235px]">
       <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-1.5">
         <span className="font-mono font-semibold text-slate-100 tabular-nums">
           {pt.time}
@@ -168,7 +176,7 @@ const ThermalChartTooltip: React.FC<ThermalTooltipProps> = ({
 
       <div className="space-y-1 font-mono text-[11px] tabular-nums">
         <div className="flex justify-between gap-4">
-          <span className="text-slate-400">Suhu SoC:</span>
+          <span className="text-slate-400">Suhu CPU / SoC:</span>
           <span
             className={`font-semibold ${
               (pt.socTempC ?? 0) >= 45
@@ -179,19 +187,31 @@ const ThermalChartTooltip: React.FC<ThermalTooltipProps> = ({
             }`}
           >
             {pt.socTempC !== null ? `${pt.socTempC.toFixed(1)} °C` : '-'}
+            {pt.socRiseC !== null ? (
+              <span className="ml-1 text-[10px] text-amber-300">
+                ({formatDeltaC(pt.socRiseC)})
+              </span>
+            ) : null}
+          </span>
+        </div>
+
+        <div className="flex justify-between gap-4">
+          <span className="text-slate-400">Suhu Baterai:</span>
+          <span className="font-semibold text-emerald-400">
+            {pt.batteryTempC !== null
+              ? `${pt.batteryTempC.toFixed(1)} °C`
+              : '-'}
+            {pt.batteryRiseC !== null ? (
+              <span className="ml-1 text-[10px] text-emerald-300">
+                ({formatDeltaC(pt.batteryRiseC)})
+              </span>
+            ) : null}
           </span>
         </div>
 
         <div className="flex justify-between gap-4">
           <span className="text-slate-400">Status Termal:</span>
           <span className="text-slate-200">{socStatus}</span>
-        </div>
-
-        <div className="flex justify-between gap-4">
-          <span className="text-slate-400">Suhu Baterai:</span>
-          <span className="font-semibold text-emerald-400">
-            {pt.batteryTempC !== null ? `${pt.batteryTempC.toFixed(1)} °C` : '-'}
-          </span>
         </div>
 
         {chartMode === 'clock' || pt.cpuBigMhz !== null ? (
@@ -245,12 +265,13 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
 }) => {
   const { confirmAction, notifyQuickProcess } = useProcessNotification();
   const [chartMode, setChartMode] = useState<ThermalChartMode>('thermal');
-  const [windowFilter, setWindowFilter] = useState<ThermalWindowFilter>('45');
+  const [windowFilter, setWindowFilter] = useState<ThermalWindowFilter>('30m');
+  const [showCpuSeries, setShowCpuSeries] = useState(true);
+  const [showBatterySeries, setShowBatterySeries] = useState(true);
   const [isLiveThermal, setIsLiveThermal] = useState(false);
   const [alertMode, setAlertMode] = useState<ThermalAlertMode>('both');
-  const [alertThresholdC, setAlertThresholdC] = useState<number>(() =>
-    loadSavedAlertThresholdC()
-  );
+  const { settings: pulseSettings } = useThermalPulseSettings();
+  const alertThresholdC = pulseSettings.thresholdC;
   const [lastAlertInfo, setLastAlertInfo] = useState<{
     tempC: number;
     time: string;
@@ -261,19 +282,9 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
   const lastAlertSampleStampRef = useRef<string | null>(null);
   const wasAboveThresholdRef = useRef<boolean>(false);
 
-  const handleUpdateAlertThreshold = (nextVal: number) => {
-    const clamped = Math.max(
-      MIN_SOC_ALERT_THRESHOLD_C,
-      Math.min(MAX_SOC_ALERT_THRESHOLD_C, Math.round(nextVal * 2) / 2)
-    );
-    setAlertThresholdC(clamped);
+  const handleThresholdChangedResetHysteresis = () => {
     wasAboveThresholdRef.current = false;
     lastAlertAtMsRef.current = 0;
-    try {
-      window.localStorage.setItem(ALERT_THRESHOLD_STORAGE_KEY, String(clamped));
-    } catch {
-      // Ignore storage write errors
-    }
   };
 
   const socSpec = useMemo(
@@ -374,11 +385,10 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
     }
     const confirmed = await confirmAction({
       title: `Aktifkan Monitor Suhu ${socSpec.name}?`,
-      message: `Sensor /sys/class/thermal/thermal_zone*, suhu baterai, dan frekuensi CPU Little/Big akan dibaca via ADB setiap 2 detik. Peringatan suara/getar otomatis aktif jika suhu SoC melewati batas ${alertThresholdC.toFixed(1)}°C.`,
+      message: `Sensor /sys/class/thermal/thermal_zone*, suhu baterai, dan frekuensi CPU Little/Big akan dibaca via ADB setiap 2 detik dan disimpan hingga 30 menit terakhir. Peringatan suara/getar otomatis aktif jika suhu SoC melewati batas ${alertThresholdC.toFixed(1)}°C.`,
       confirmLabel: 'Mulai Monitor Live',
     });
     if (!confirmed) return;
-    // Prime audio context permission cleanly during user click if sound alert is active
     if (alertMode === 'both' || alertMode === 'sound') {
       playThermalAlertBeep();
     }
@@ -409,6 +419,7 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
         cpuLittleMhz: s.cpuLittleMhz,
         cpuBigMhz: s.cpuBigMhz,
         thermalZones: [],
+        capturedAtMs: s.capturedAtMs,
         timestamp: s.timestamp,
       }));
   }, [thermalHistory, floatingFpsHistory]);
@@ -447,19 +458,68 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
     }
   });
 
+  // Time-based filtering across up to the last 30 minutes
   const filteredSnapshots = useMemo(() => {
-    if (windowFilter === '20') return effectiveSnapshots.slice(-20);
-    if (windowFilter === '45') return effectiveSnapshots.slice(-45);
-    return effectiveSnapshots;
+    if (effectiveSnapshots.length === 0) return [];
+    if (windowFilter === 'all') return effectiveSnapshots;
+
+    const durationMs = WINDOW_DURATION_MS[windowFilter];
+    const lastCaptured =
+      effectiveSnapshots[effectiveSnapshots.length - 1]?.capturedAtMs;
+    const referenceMs =
+      typeof lastCaptured === 'number' && Number.isFinite(lastCaptured)
+        ? Math.max(Date.now(), lastCaptured)
+        : Date.now();
+    const cutoffMs = referenceMs - durationMs;
+
+    const hasTimestamps = effectiveSnapshots.some(
+      (s) => typeof s.capturedAtMs === 'number'
+    );
+    if (!hasTimestamps) {
+      // Fallback estimate (~2s/sample) when legacy points lack capturedAtMs
+      const approxCount =
+        windowFilter === '5m' ? 150 : windowFilter === '15m' ? 450 : 900;
+      return effectiveSnapshots.slice(-approxCount);
+    }
+
+    return effectiveSnapshots.filter(
+      (item) =>
+        typeof item.capturedAtMs !== 'number' || item.capturedAtMs >= cutoffMs
+    );
   }, [effectiveSnapshots, windowFilter]);
 
-  const chartData: ThermalChartPoint[] = useMemo(
-    () =>
-      filteredSnapshots.map((item, idx) => ({
+  const chartData: ThermalChartPoint[] = useMemo(() => {
+    let baselineSoc: number | null = null;
+    let baselineBattery: number | null = null;
+
+    for (const item of filteredSnapshots) {
+      const s = item.socTempC ?? item.batteryTempC ?? null;
+      if (baselineSoc === null && s !== null) baselineSoc = s;
+      if (baselineBattery === null && item.batteryTempC !== null) {
+        baselineBattery = item.batteryTempC;
+      }
+      if (baselineSoc !== null && baselineBattery !== null) break;
+    }
+
+    return filteredSnapshots.map((item, idx) => {
+      const soc = item.socTempC ?? item.batteryTempC ?? null;
+      const bat = item.batteryTempC;
+      const socRise =
+        soc !== null && baselineSoc !== null
+          ? Number((soc - baselineSoc).toFixed(1))
+          : null;
+      const batRise =
+        bat !== null && baselineBattery !== null
+          ? Number((bat - baselineBattery).toFixed(1))
+          : null;
+
+      return {
         index: idx + 1,
         time: item.timestamp,
-        socTempC: item.socTempC ?? item.batteryTempC ?? null,
-        batteryTempC: item.batteryTempC,
+        socTempC: soc,
+        batteryTempC: bat,
+        socRiseC: socRise,
+        batteryRiseC: batRise,
         cpuLittleMhz: item.cpuLittleMhz,
         cpuBigMhz: item.cpuBigMhz,
         estimatedFps: item.estimatedFps,
@@ -471,9 +531,9 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                 .map((z) => `${z.name}: ${z.tempC.toFixed(1)}°C`)
                 .join(' · ')
             : '',
-      })),
-    [filteredSnapshots]
-  );
+      };
+    });
+  }, [filteredSnapshots]);
 
   const summary = useMemo(() => {
     if (chartData.length === 0) return null;
@@ -486,6 +546,7 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
 
     const latest = chartData[chartData.length - 1];
     const firstSoc = socVals.length > 0 ? socVals[0] : null;
+    const firstBat = batVals.length > 0 ? batVals[0] : null;
     const latestSoc = latest.socTempC;
     const maxSoc = socVals.length > 0 ? Math.max(...socVals) : null;
     const minSoc = socVals.length > 0 ? Math.min(...socVals) : null;
@@ -493,30 +554,66 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
       socVals.length > 0
         ? Number((socVals.reduce((a, b) => a + b, 0) / socVals.length).toFixed(1))
         : null;
+
     const latestBat = latest.batteryTempC;
     const maxBat = batVals.length > 0 ? Math.max(...batVals) : null;
-    const deltaTrend =
+    const minBat = batVals.length > 0 ? Math.min(...batVals) : null;
+    const avgBat =
+      batVals.length > 0
+        ? Number((batVals.reduce((a, b) => a + b, 0) / batVals.length).toFixed(1))
+        : null;
+
+    const socRiseC =
       latestSoc !== null && firstSoc !== null
         ? Number((latestSoc - firstSoc).toFixed(1))
+        : null;
+    const batteryRiseC =
+      latestBat !== null && firstBat !== null
+        ? Number((latestBat - firstBat).toFixed(1))
         : null;
     const thermalDeltaSocBat =
       latestSoc !== null && latestBat !== null
         ? Number((latestSoc - latestBat).toFixed(1))
         : null;
 
+    const firstMs = filteredSnapshots[0]?.capturedAtMs;
+    const lastMs = filteredSnapshots[filteredSnapshots.length - 1]?.capturedAtMs;
+    const spanMs =
+      typeof firstMs === 'number' && typeof lastMs === 'number'
+        ? Math.max(0, lastMs - firstMs)
+        : Math.max(0, (filteredSnapshots.length - 1) * 2000);
+
     return {
       latestSoc,
+      firstSoc,
       maxSoc,
       minSoc,
       avgSoc,
+      socRiseC,
       latestBat,
+      firstBat,
       maxBat,
-      deltaTrend,
+      minBat,
+      avgBat,
+      batteryRiseC,
       thermalDeltaSocBat,
+      spanLabel: formatSpanDuration(spanMs),
       latestCpuBigMhz: latest.cpuBigMhz,
       latestCpuLittleMhz: latest.cpuLittleMhz,
     };
-  }, [chartData]);
+  }, [chartData, filteredSnapshots]);
+
+  const tempYAxisDomain: [number, number] = useMemo(() => {
+    const temps: number[] = [];
+    for (const pt of chartData) {
+      if (pt.socTempC !== null) temps.push(pt.socTempC);
+      if (pt.batteryTempC !== null) temps.push(pt.batteryTempC);
+    }
+    if (temps.length === 0) return [24, 52];
+    const minT = Math.min(...temps);
+    const maxT = Math.max(...temps, alertThresholdC);
+    return [Math.max(20, Math.floor(minT - 3)), Math.ceil(maxT + 4)];
+  }, [chartData, alertThresholdC]);
 
   const handleExportCsv = () => {
     if (filteredSnapshots.length === 0) return;
@@ -524,7 +621,9 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
       'Index',
       'Timestamp',
       'SoC_Temp_C',
+      'SoC_Rise_Delta_C',
       'Battery_Temp_C',
+      'Battery_Rise_Delta_C',
       'CPU_Big_MHz',
       'CPU_Little_MHz',
       'Estimated_FPS',
@@ -533,6 +632,7 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
     ].join(',');
 
     const rows = filteredSnapshots.map((s, idx) => {
+      const pt = chartData[idx];
       const zones = (s.thermalZones || [])
         .map((z) => `${z.name}=${z.tempC.toFixed(1)}C`)
         .join('; ');
@@ -540,7 +640,9 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
         idx + 1,
         s.timestamp,
         s.socTempC ?? '',
+        pt?.socRiseC ?? '',
         s.batteryTempC ?? '',
+        pt?.batteryRiseC ?? '',
         s.cpuBigMhz ?? '',
         s.cpuLittleMhz ?? '',
         s.estimatedFps ?? '',
@@ -551,14 +653,14 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
 
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
     downloadTextFile(
-      `poco-m4-pro-soc-thermal-${model}-${stamp}.csv`,
+      `poco-m4-pro-thermal-30m-${model}-${stamp}.csv`,
       [header, ...rows].join('\n')
     );
     notifyQuickProcess(
-      'Ekspor CSV Histori Suhu SoC',
-      'Menyusun log sensor thermal_zone & clock CPU...',
+      'Ekspor CSV Riwayat Suhu 30 Menit',
+      'Menyusun log kenaikan suhu baterai, CPU/SoC & clock CPU...',
       'Membuat berkas CSV...',
-      `${filteredSnapshots.length} sampel suhu ${socSpec.name} berhasil diekspor.`
+      `${filteredSnapshots.length} sampel suhu ${socSpec.name} & baterai berhasil diekspor.`
     );
   };
 
@@ -612,10 +714,33 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
   };
 
   const socStatusMeta = getSocStatusMeta(summary?.latestSoc ?? null);
-  const isAboveCustomThreshold =
+  const pulseClass = getThermalPulseClassName(pulseSettings.pulseSpeed);
+  const isSocCardPulsing =
+    pulseSettings.pulseEnabled &&
     summary?.latestSoc !== null &&
     summary?.latestSoc !== undefined &&
     summary.latestSoc >= alertThresholdC;
+  const isBatteryCardPulsing =
+    pulseSettings.pulseEnabled &&
+    pulseSettings.sensorTarget === 'soc_or_battery' &&
+    summary?.latestBat !== null &&
+    summary?.latestBat !== undefined &&
+    summary.latestBat >= alertThresholdC;
+  const isAboveCustomThreshold = isThermalPulseTriggered(
+    pulseSettings,
+    summary?.latestSoc ?? null,
+    summary?.latestBat ?? null
+  );
+
+  const toggleCpuVisible = () => {
+    if (showCpuSeries && !showBatterySeries) return;
+    setShowCpuSeries((prev) => !prev);
+  };
+
+  const toggleBatteryVisible = () => {
+    if (showBatterySeries && !showCpuSeries) return;
+    setShowBatterySeries((prev) => !prev);
+  };
 
   return (
     <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
@@ -625,7 +750,7 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
             <span className="inline-flex items-center gap-1.5 font-semibold text-slate-100">
               <Thermometer className="w-4 h-4 text-amber-400" />
-              <span>Grafik Histori Suhu SoC Real-Time</span>
+              <span>Riwayat Kenaikan Suhu Baterai &amp; CPU (30 Menit Terakhir)</span>
             </span>
             <span aria-hidden="true" className="text-slate-600">
               ·
@@ -633,7 +758,7 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
             <span className="font-mono text-amber-300">{socSpec.name}</span>
           </div>
           <p className="text-xs text-slate-400 leading-relaxed max-w-3xl">
-            Pantau kurva kenaikan suhu <span className="text-slate-200">{socSpec.name}</span> ({socSpec.architecture}) pada <span className="text-slate-200">{socSpec.modelLabel}</span> beserta suhu baterai dan penurunan clock CPU Cortex-A76/A55 untuk menguji efektivitas preset <span className="text-slate-200">Extreme Gaming</span> vs <span className="text-slate-200">Thermal Throttle Guard</span>.
+            Grafik interaktif Recharts memantau kenaikan suhu <span className="text-slate-200">CPU / SoC {socSpec.name}</span> dan <span className="text-slate-200">Baterai Li-Po</span> selama 30 menit terakhir pada <span className="text-slate-200">{socSpec.modelLabel}</span> beserta pergerakan clock Cortex-A76/A55 untuk mendeteksi pemanasan &amp; thermal throttling.
           </p>
         </div>
 
@@ -686,7 +811,7 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
             </button>
           )}
 
-          {chartData.length > 0 && (
+          {effectiveSnapshots.length > 0 && (
             <>
               <button
                 type="button"
@@ -743,7 +868,7 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                 </span>
               </div>
               <p className="text-[11px] text-slate-400 leading-relaxed">
-                Otomatis membunyikan nada peringatan dan menggetarkan perangkat + HP POCO M4 Pro via ADB saat suhu SoC melewati batas pilihan Anda (<span className="font-mono text-orange-300 tabular-nums">{alertThresholdC.toFixed(1)}°C</span>) ketika pemantauan real-time berjalan.
+                Otomatis membunyikan nada peringatan dan menggetarkan perangkat + HP POCO M4 Pro via ADB saat suhu CPU/SoC melewati batas pilihan Anda (<span className="font-mono text-orange-300 tabular-nums">{alertThresholdC.toFixed(1)}°C</span>) ketika pemantauan real-time berjalan.
               </p>
             </div>
           </div>
@@ -803,65 +928,36 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
             </button>
           </div>
         </div>
-
-        {/* Custom Temperature Threshold Selector (Presets + 0.5°C Fine Slider) */}
-        <div className="pt-2.5 border-t border-slate-800/80 flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-medium text-slate-300 mr-1">
-              Ambang Pemicu Kustom:
-            </span>
-            {ALERT_THRESHOLD_PRESETS.map((presetTemp) => {
-              const active = Math.abs(alertThresholdC - presetTemp) < 0.05;
-              return (
-                <button
-                  key={presetTemp}
-                  type="button"
-                  onClick={() => handleUpdateAlertThreshold(presetTemp)}
-                  className={`px-2 py-1 text-[11px] font-mono font-semibold rounded-md border transition-colors cursor-pointer tabular-nums ${
-                    active
-                      ? 'border-orange-400/70 bg-orange-400/15 text-orange-300'
-                      : 'border-slate-800 bg-[#07090D] text-slate-400 hover:text-slate-200 hover:border-slate-600'
-                  }`}
-                >
-                  {presetTemp}°C
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex items-center gap-2.5 sm:min-w-[230px]">
-            <span className="text-[11px] font-mono text-slate-400 tabular-nums whitespace-nowrap">
-              {MIN_SOC_ALERT_THRESHOLD_C}°C
-            </span>
-            <input
-              type="range"
-              aria-label="Atur ambang batas suhu pemicu peringatan"
-              min={MIN_SOC_ALERT_THRESHOLD_C}
-              max={MAX_SOC_ALERT_THRESHOLD_C}
-              step={0.5}
-              value={alertThresholdC}
-              onChange={(e) =>
-                handleUpdateAlertThreshold(Number(e.target.value))
-              }
-              className="flex-1 h-1.5 rounded-lg bg-slate-800 accent-orange-400 cursor-pointer"
-            />
-            <span className="text-[11px] font-mono font-semibold text-orange-300 tabular-nums whitespace-nowrap min-w-[46px] text-right">
-              {alertThresholdC.toFixed(1)}°C
-            </span>
-          </div>
-        </div>
       </div>
 
-      {/* Active Overheat Warning Banner when latest SoC >= alertThresholdC */}
-      {isAboveCustomThreshold && summary?.latestSoc !== null && (
-        <div className="p-3 rounded-lg border border-red-500/70 bg-red-950/30 thermal-alert-pulse flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs transition-colors">
+      {/* Dedicated Custom Pulse Glow Threshold Settings Panel */}
+      <ThermalPulseSettingsPanel
+        currentSocTempC={summary?.latestSoc ?? thermalFps?.socTempC ?? null}
+        currentBatteryTempC={
+          summary?.latestBat ?? thermalFps?.batteryTempC ?? null
+        }
+        onThresholdChanged={handleThresholdChangedResetHysteresis}
+      />
+
+      {/* Active Overheat Warning Banner when latest temperature >= custom threshold */}
+      {isAboveCustomThreshold && (
+        <div
+          className={`p-3 rounded-lg border border-red-500/70 bg-red-950/30 ${pulseClass} flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs transition-colors`}
+        >
           <div className="flex items-start gap-2.5">
             <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
             <div className="space-y-0.5">
               <div className="font-semibold text-red-300 tabular-nums">
-                Peringatan Suhu Tinggi: SoC {socSpec.name} mencapai{' '}
-                {summary.latestSoc.toFixed(1)} °C (&ge;{' '}
-                {alertThresholdC.toFixed(1)}°C)
+                Peringatan Suhu Tinggi:{' '}
+                {summary?.latestSoc !== null && summary?.latestSoc !== undefined
+                  ? `SoC ${socSpec.name} ${summary.latestSoc.toFixed(1)} °C`
+                  : `Suhu perangkat`}
+                {isBatteryCardPulsing &&
+                summary?.latestBat !== null &&
+                summary?.latestBat !== undefined
+                  ? ` · Baterai ${summary.latestBat.toFixed(1)} °C`
+                  : ''}{' '}
+                (&ge; {alertThresholdC.toFixed(1)}°C)
               </div>
               <div className="text-[11px] text-red-200/80">
                 Suhu melewati batas peringatan kustom Anda. Aktifkan preset Thermal Throttle Guard atau turunkan refresh rate/grafik game untuk menjaga stabilitas.
@@ -874,7 +970,7 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
         </div>
       )}
 
-      {/* Mode Switcher & Sample Window Filter */}
+      {/* Mode Switcher & 30-Minute Time Window Filter */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="inline-flex flex-wrap rounded-lg border border-slate-800 bg-[#07090D] p-1 gap-1">
           <button
@@ -887,7 +983,19 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
             }`}
           >
             <Flame className="w-3.5 h-3.5" />
-            <span>Suhu SoC &amp; Baterai (°C)</span>
+            <span>Suhu CPU &amp; Baterai (°C)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setChartMode('rise')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+              chartMode === 'rise'
+                ? 'bg-emerald-400 text-slate-950'
+                : 'text-slate-300 hover:text-slate-100'
+            }`}
+          >
+            <TrendingUp className="w-3.5 h-3.5" />
+            <span>Kenaikan Suhu (Δ°C)</span>
           </button>
           <button
             type="button"
@@ -903,13 +1011,17 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-2 text-[11px]">
-          <span className="text-slate-400">Rentang Sampel:</span>
+        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+          <span className="inline-flex items-center gap-1 text-slate-400">
+            <Clock className="w-3.5 h-3.5 text-amber-400" />
+            <span>Rentang Waktu:</span>
+          </span>
           <div className="inline-flex rounded-lg border border-slate-800 bg-[#07090D] p-0.5 gap-0.5 tabular-nums">
             {(
               [
-                { id: '20', label: '20 Terakhir' },
-                { id: '45', label: '45 Terakhir' },
+                { id: '5m', label: '5 Menit' },
+                { id: '15m', label: '15 Menit' },
+                { id: '30m', label: '30 Menit Terakhir' },
                 { id: 'all', label: `Semua (${effectiveSnapshots.length})` },
               ] as const
             ).map((opt) => (
@@ -936,37 +1048,48 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
           <Activity className="w-5 h-5 text-slate-500 mx-auto" />
           <p className="text-xs font-semibold text-slate-200">
             {isUsbConnected
-              ? `Belum ada rekaman suhu ${socSpec.name}`
-              : `Hubungkan POCO M4 Pro via USB untuk memantau suhu ${socSpec.name}`}
+              ? `Belum ada rekaman suhu baterai & CPU ${socSpec.name} pada rentang ini`
+              : `Hubungkan POCO M4 Pro via USB untuk memantau kenaikan suhu 30 menit terakhir`}
           </p>
           <p className="text-[11px] text-slate-400 max-w-xl mx-auto leading-relaxed">
             {isUsbConnected
-              ? 'Klik "Pantau Live (2.0d)" atau "Ukur Suhu Sekarang" untuk merekam suhu real-time langsung dari sensor thermal_zone kernel MediaTek dan memantau apakah CPU mengalami thermal throttling.'
+              ? 'Klik "Pantau Live (2.0d)" atau "Ukur Suhu Sekarang" untuk merekam riwayat kenaikan suhu baterai dan CPU secara real-time hingga 30 menit terakhir langsung dari sensor kernel MediaTek.'
               : 'Seluruh titik grafik dibaca langsung dari sensor perangkat keras (/sys/class/thermal/thermal_zone*, dumpsys battery, dan scaling_cur_freq) tanpa data simulasi.'}
           </p>
         </div>
       ) : (
         <div className="space-y-4">
-          {/* 4-Column Thermal KPI Summary */}
+          {/* 4-Column Thermal & 30-Minute Rise KPI Summary */}
           {summary && (
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
               <div
                 className={`p-3 rounded-lg border transition-colors ${
-                  isAboveCustomThreshold
-                    ? 'bg-red-950/25 border-red-500/80 thermal-alert-pulse'
+                  isSocCardPulsing
+                    ? `bg-red-950/25 border-red-500/80 ${pulseClass}`
                     : 'bg-[#0B0E15] border-slate-800'
                 }`}
               >
                 <div
-                  className={`text-[11px] ${
-                    isAboveCustomThreshold ? 'text-red-300' : 'text-slate-400'
+                  className={`flex items-center justify-between gap-2 text-[11px] ${
+                    isSocCardPulsing ? 'text-red-300' : 'text-slate-400'
                   }`}
                 >
-                  Suhu SoC Saat Ini
+                  <span>Suhu CPU / SoC</span>
+                  <span
+                    className={`font-mono font-semibold tabular-nums ${
+                      (summary.socRiseC ?? 0) > 0
+                        ? 'text-amber-300'
+                        : (summary.socRiseC ?? 0) < 0
+                        ? 'text-emerald-300'
+                        : 'text-slate-400'
+                    }`}
+                  >
+                    Δ {formatDeltaC(summary.socRiseC)}
+                  </span>
                 </div>
                 <div
                   className={`text-lg font-display font-bold tabular-nums mt-0.5 ${
-                    isAboveCustomThreshold ? 'text-red-400' : socStatusMeta.tone
+                    isSocCardPulsing ? 'text-red-400' : socStatusMeta.tone
                   }`}
                 >
                   {summary.latestSoc !== null
@@ -974,17 +1097,73 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                     : '-'}
                 </div>
                 <div
-                  className={`text-[11px] font-medium ${
-                    isAboveCustomThreshold ? 'text-red-300' : socStatusMeta.tone
+                  className={`text-[11px] font-medium truncate ${
+                    isSocCardPulsing ? 'text-red-300' : socStatusMeta.tone
                   }`}
                 >
                   {socStatusMeta.label}
                 </div>
               </div>
 
+              <div
+                className={`p-3 rounded-lg border transition-colors ${
+                  isBatteryCardPulsing
+                    ? `bg-red-950/25 border-red-500/80 ${pulseClass}`
+                    : 'bg-[#0B0E15] border-slate-800'
+                }`}
+              >
+                <div
+                  className={`flex items-center justify-between gap-2 text-[11px] ${
+                    isBatteryCardPulsing ? 'text-red-300' : 'text-slate-400'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1">
+                    <Battery
+                      className={`w-3.5 h-3.5 ${
+                        isBatteryCardPulsing
+                          ? 'text-red-400'
+                          : 'text-emerald-400'
+                      }`}
+                    />
+                    <span>Suhu Baterai</span>
+                  </span>
+                  <span
+                    className={`font-mono font-semibold tabular-nums ${
+                      (summary.batteryRiseC ?? 0) > 0
+                        ? 'text-amber-300'
+                        : (summary.batteryRiseC ?? 0) < 0
+                        ? 'text-emerald-300'
+                        : 'text-slate-400'
+                    }`}
+                  >
+                    Δ {formatDeltaC(summary.batteryRiseC)}
+                  </span>
+                </div>
+                <div
+                  className={`text-lg font-display font-bold tabular-nums mt-0.5 ${
+                    isBatteryCardPulsing ? 'text-red-400' : 'text-emerald-400'
+                  }`}
+                >
+                  {summary.latestBat !== null
+                    ? `${summary.latestBat.toFixed(1)} °C`
+                    : '-'}
+                </div>
+                <div
+                  className={`text-[11px] tabular-nums ${
+                    isBatteryCardPulsing ? 'text-red-200/80' : 'text-slate-400'
+                  }`}
+                >
+                  Rentang: {summary.minBat !== null ? `${summary.minBat.toFixed(1)}` : '-'}–
+                  {summary.maxBat !== null ? `${summary.maxBat.toFixed(1)}°C` : '-'}
+                  {summary.thermalDeltaSocBat !== null
+                    ? ` · Δ CPU: ${formatDeltaC(summary.thermalDeltaSocBat)}`
+                    : ''}
+                </div>
+              </div>
+
               <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800">
                 <div className="text-[11px] text-slate-400">
-                  Puncak &amp; Rata-Rata SoC
+                  Puncak &amp; Rata-Rata CPU
                 </div>
                 <div className="text-lg font-display font-bold text-slate-100 tabular-nums mt-0.5">
                   {summary.maxSoc !== null
@@ -992,31 +1171,14 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                     : '-'}
                 </div>
                 <div className="text-[11px] text-slate-400 tabular-nums">
-                  Rata2: {summary.avgSoc !== null ? `${summary.avgSoc.toFixed(1)} °C` : '-'}
-                  {summary.deltaTrend !== null
-                    ? ` · Tren: ${summary.deltaTrend >= 0 ? '+' : ''}${summary.deltaTrend.toFixed(1)}°C`
-                    : ''}
-                </div>
-              </div>
-
-              <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800">
-                <div className="text-[11px] text-slate-400">Suhu Baterai</div>
-                <div className="text-lg font-display font-bold text-emerald-400 tabular-nums mt-0.5">
-                  {summary.latestBat !== null
-                    ? `${summary.latestBat.toFixed(1)} °C`
-                    : '-'}
-                </div>
-                <div className="text-[11px] text-slate-400 tabular-nums">
-                  Maks: {summary.maxBat !== null ? `${summary.maxBat.toFixed(1)} °C` : '-'}
-                  {summary.thermalDeltaSocBat !== null
-                    ? ` · Δ SoC: ${summary.thermalDeltaSocBat >= 0 ? '+' : ''}${summary.thermalDeltaSocBat.toFixed(1)}°C`
-                    : ''}
+                  Min: {summary.minSoc !== null ? `${summary.minSoc.toFixed(1)}°C` : '-'} · Rata2:{' '}
+                  {summary.avgSoc !== null ? `${summary.avgSoc.toFixed(1)}°C` : '-'}
                 </div>
               </div>
 
               <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800">
                 <div className="text-[11px] text-slate-400">
-                  Clock CPU (Big / Little)
+                  Clock CPU &amp; Durasi Rekam
                 </div>
                 <div className="text-lg font-display font-bold text-sky-400 tabular-nums mt-0.5">
                   {summary.latestCpuBigMhz !== null
@@ -1024,10 +1186,8 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                     : '-'}
                 </div>
                 <div className="text-[11px] text-slate-400 tabular-nums">
-                  Little A55:{' '}
-                  {summary.latestCpuLittleMhz !== null
-                    ? `${summary.latestCpuLittleMhz} MHz`
-                    : '-'}
+                  A55: {summary.latestCpuLittleMhz !== null ? `${summary.latestCpuLittleMhz} MHz` : '-'} · Durasi:{' '}
+                  {summary.spanLabel}
                 </div>
               </div>
             </div>
@@ -1036,31 +1196,59 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
           {/* Recharts Area / Composed Chart */}
           <div className="p-3 sm:p-4 rounded-xl border border-slate-800 bg-[#07090D] space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                {chartMode === 'thermal' ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {chartMode !== 'clock' ? (
                   <>
-                    <span className="inline-flex items-center gap-1.5 text-slate-200">
+                    <button
+                      type="button"
+                      onClick={toggleCpuVisible}
+                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border transition-colors cursor-pointer ${
+                        showCpuSeries
+                          ? 'border-amber-400/50 bg-amber-400/10 text-slate-100'
+                          : 'border-slate-800 bg-[#0B0E15] text-slate-500'
+                      }`}
+                    >
                       <span className="w-2.5 h-0.5 bg-amber-400 inline-block" />
-                      <span>Suhu SoC {socSpec.name} (°C)</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 text-slate-200">
+                      <span>
+                        {chartMode === 'rise'
+                          ? 'Kenaikan CPU/SoC (Δ°C)'
+                          : `Suhu CPU / ${socSpec.name} (°C)`}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={toggleBatteryVisible}
+                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border transition-colors cursor-pointer ${
+                        showBatterySeries
+                          ? 'border-emerald-400/50 bg-emerald-400/10 text-slate-100'
+                          : 'border-slate-800 bg-[#0B0E15] text-slate-500'
+                      }`}
+                    >
                       <span className="w-2.5 h-0.5 bg-emerald-400 inline-block" />
-                      <span>Suhu Baterai (°C)</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 text-orange-400">
-                      <span className="w-2.5 h-0.5 border-t border-dashed border-orange-400 inline-block" />
-                      <span>Peringatan ({alertThresholdC.toFixed(1)}°C)</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 text-red-400">
-                      <span className="w-2.5 h-0.5 border-t border-dashed border-red-400 inline-block" />
-                      <span>Ambang Throttle (45°C)</span>
-                    </span>
+                      <span>
+                        {chartMode === 'rise'
+                          ? 'Kenaikan Baterai (Δ°C)'
+                          : 'Suhu Baterai (°C)'}
+                      </span>
+                    </button>
+                    {chartMode === 'thermal' && (
+                      <>
+                        <span className="inline-flex items-center gap-1.5 text-orange-400 ml-1">
+                          <span className="w-2.5 h-0.5 border-t border-dashed border-orange-400 inline-block" />
+                          <span>Peringatan ({alertThresholdC.toFixed(1)}°C)</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 text-red-400">
+                          <span className="w-2.5 h-0.5 border-t border-dashed border-red-400 inline-block" />
+                          <span>Throttle (45°C)</span>
+                        </span>
+                      </>
+                    )}
                   </>
                 ) : (
                   <>
                     <span className="inline-flex items-center gap-1.5 text-slate-200">
                       <span className="w-2.5 h-0.5 bg-amber-400 inline-block" />
-                      <span>Suhu SoC (°C)</span>
+                      <span>Suhu CPU / SoC (°C)</span>
                     </span>
                     <span className="inline-flex items-center gap-1.5 text-slate-200">
                       <span className="w-2.5 h-0.5 bg-sky-400 inline-block" />
@@ -1074,16 +1262,16 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                 )}
               </div>
               <span className="font-mono tabular-nums text-slate-400">
-                {chartData.length} sampel aktif
+                {chartData.length} sampel ({summary?.spanLabel ?? '0d'})
                 {isLiveThermal ? ' · Live 2.0d' : ''}
               </span>
             </div>
 
-            <div className="w-full h-[260px]">
+            <div className="w-full h-[280px]">
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart
                   data={chartData}
-                  margin={{ top: 10, right: 12, left: -10, bottom: 0 }}
+                  margin={{ top: 10, right: 12, left: -8, bottom: 0 }}
                 >
                   <defs>
                     <linearGradient
@@ -1096,12 +1284,30 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                       <stop
                         offset="5%"
                         stopColor="#F59E0B"
-                        stopOpacity={0.38}
+                        stopOpacity={0.36}
                       />
                       <stop
                         offset="95%"
                         stopColor="#EF4444"
                         stopOpacity={0.03}
+                      />
+                    </linearGradient>
+                    <linearGradient
+                      id="batteryThermalAreaGrad"
+                      x1="0"
+                      y1="0"
+                      x2="0"
+                      y2="1"
+                    >
+                      <stop
+                        offset="5%"
+                        stopColor="#10B981"
+                        stopOpacity={0.28}
+                      />
+                      <stop
+                        offset="95%"
+                        stopColor="#10B981"
+                        stopOpacity={0.02}
                       />
                     </linearGradient>
                   </defs>
@@ -1115,17 +1321,35 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                     stroke="#64748B"
                     tick={{ fill: '#94A3B8', fontSize: 10 }}
                     tickLine={false}
-                    minTickGap={22}
+                    minTickGap={24}
                   />
 
-                  <YAxis
-                    yAxisId="temp"
-                    stroke="#64748B"
-                    tick={{ fill: '#94A3B8', fontSize: 10 }}
-                    tickLine={false}
-                    domain={[24, 60]}
-                    unit="°C"
-                  />
+                  {chartMode === 'rise' ? (
+                    <YAxis
+                      yAxisId="rise"
+                      stroke="#64748B"
+                      tick={{ fill: '#94A3B8', fontSize: 10 }}
+                      tickLine={false}
+                      domain={[
+                        (dataMin: number) =>
+                          Math.floor(Math.min(-0.5, dataMin - 0.5) * 2) / 2,
+                        (dataMax: number) =>
+                          Math.ceil(Math.max(1.5, dataMax + 0.5) * 2) / 2,
+                      ]}
+                      tickFormatter={(v: number) =>
+                        `${v > 0 ? '+' : ''}${v.toFixed(1)}°`
+                      }
+                    />
+                  ) : (
+                    <YAxis
+                      yAxisId="temp"
+                      stroke="#64748B"
+                      tick={{ fill: '#94A3B8', fontSize: 10 }}
+                      tickLine={false}
+                      domain={tempYAxisDomain}
+                      unit="°C"
+                    />
+                  )}
 
                   {chartMode === 'clock' && (
                     <YAxis
@@ -1143,92 +1367,145 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                     content={<ThermalChartTooltip chartMode={chartMode} />}
                   />
 
-                  <ReferenceLine
-                    yAxisId="temp"
-                    y={alertThresholdC}
-                    stroke="#FB923C"
-                    strokeDasharray="4 4"
-                    label={{
-                      value: `${alertThresholdC.toFixed(1)}°C Alert`,
-                      position:
-                        alertThresholdC >= 44.5
-                          ? 'insideBottomLeft'
-                          : 'insideBottomRight',
-                      fill: '#FDBA74',
-                      fontSize: 10,
-                    }}
-                  />
-                  {Math.abs(alertThresholdC - 45) >= 0.5 && (
-                    <ReferenceLine
-                      yAxisId="temp"
-                      y={45}
-                      stroke="#EF4444"
-                      strokeDasharray="4 4"
-                      label={{
-                        value: '45°C Throttle',
-                        position: 'insideTopRight',
-                        fill: '#F87171',
-                        fontSize: 10,
-                      }}
-                    />
-                  )}
-
-                  <Area
-                    yAxisId="temp"
-                    type="monotone"
-                    dataKey="socTempC"
-                    name="Suhu SoC (°C)"
-                    stroke="#F59E0B"
-                    strokeWidth={2.2}
-                    fill="url(#socThermalAreaGrad)"
-                    connectNulls
-                    isAnimationActive={false}
-                  />
-
-                  {chartMode === 'thermal' ? (
-                    <Line
-                      yAxisId="temp"
-                      type="monotone"
-                      dataKey="batteryTempC"
-                      name="Suhu Baterai (°C)"
-                      stroke="#10B981"
-                      strokeWidth={2}
-                      dot={chartData.length <= 15 ? { r: 2.5 } : false}
-                      connectNulls
-                      isAnimationActive={false}
-                    />
+                  {chartMode === 'rise' ? (
+                    <>
+                      <ReferenceLine
+                        yAxisId="rise"
+                        y={0}
+                        stroke="#64748B"
+                        strokeDasharray="4 4"
+                        label={{
+                          value: '0.0°C Awal Rentang',
+                          position: 'insideTopRight',
+                          fill: '#94A3B8',
+                          fontSize: 10,
+                        }}
+                      />
+                      {showCpuSeries && (
+                        <Area
+                          yAxisId="rise"
+                          type="monotone"
+                          dataKey="socRiseC"
+                          name="Kenaikan CPU/SoC (Δ°C)"
+                          stroke="#F59E0B"
+                          strokeWidth={2.2}
+                          fill="url(#socThermalAreaGrad)"
+                          dot={chartData.length <= 16 ? { r: 2.5 } : false}
+                          connectNulls
+                          isAnimationActive={false}
+                        />
+                      )}
+                      {showBatterySeries && (
+                        <Area
+                          yAxisId="rise"
+                          type="monotone"
+                          dataKey="batteryRiseC"
+                          name="Kenaikan Baterai (Δ°C)"
+                          stroke="#10B981"
+                          strokeWidth={2.1}
+                          fill="url(#batteryThermalAreaGrad)"
+                          dot={chartData.length <= 16 ? { r: 2.5 } : false}
+                          connectNulls
+                          isAnimationActive={false}
+                        />
+                      )}
+                    </>
                   ) : (
                     <>
-                      <Line
-                        yAxisId="mhz"
-                        type="monotone"
-                        dataKey="cpuBigMhz"
-                        name="CPU Big (MHz)"
-                        stroke="#38BDF8"
-                        strokeWidth={2}
-                        dot={false}
-                        connectNulls
-                        isAnimationActive={false}
+                      <ReferenceLine
+                        yAxisId="temp"
+                        y={alertThresholdC}
+                        stroke="#FB923C"
+                        strokeDasharray="4 4"
+                        label={{
+                          value: `${alertThresholdC.toFixed(1)}°C Alert`,
+                          position:
+                            alertThresholdC >= 44.5
+                              ? 'insideBottomLeft'
+                              : 'insideBottomRight',
+                          fill: '#FDBA74',
+                          fontSize: 10,
+                        }}
                       />
-                      <Line
-                        yAxisId="mhz"
-                        type="monotone"
-                        dataKey="cpuLittleMhz"
-                        name="CPU Little (MHz)"
-                        stroke="#A78BFA"
-                        strokeWidth={1.75}
-                        strokeDasharray="4 3"
-                        dot={false}
-                        connectNulls
-                        isAnimationActive={false}
-                      />
+                      {Math.abs(alertThresholdC - 45) >= 0.5 && (
+                        <ReferenceLine
+                          yAxisId="temp"
+                          y={45}
+                          stroke="#EF4444"
+                          strokeDasharray="4 4"
+                          label={{
+                            value: '45°C Throttle',
+                            position: 'insideTopRight',
+                            fill: '#F87171',
+                            fontSize: 10,
+                          }}
+                        />
+                      )}
+
+                      {(chartMode === 'clock' || showCpuSeries) && (
+                        <Area
+                          yAxisId="temp"
+                          type="monotone"
+                          dataKey="socTempC"
+                          name="Suhu CPU / SoC (°C)"
+                          stroke="#F59E0B"
+                          strokeWidth={2.2}
+                          fill="url(#socThermalAreaGrad)"
+                          dot={chartData.length <= 15 ? { r: 2.5 } : false}
+                          connectNulls
+                          isAnimationActive={false}
+                        />
+                      )}
+
+                      {chartMode === 'thermal' ? (
+                        showBatterySeries && (
+                          <Area
+                            yAxisId="temp"
+                            type="monotone"
+                            dataKey="batteryTempC"
+                            name="Suhu Baterai (°C)"
+                            stroke="#10B981"
+                            strokeWidth={2.1}
+                            fill="url(#batteryThermalAreaGrad)"
+                            dot={chartData.length <= 15 ? { r: 2.5 } : false}
+                            connectNulls
+                            isAnimationActive={false}
+                          />
+                        )
+                      ) : (
+                        <>
+                          <Line
+                            yAxisId="mhz"
+                            type="monotone"
+                            dataKey="cpuBigMhz"
+                            name="CPU Big (MHz)"
+                            stroke="#38BDF8"
+                            strokeWidth={2}
+                            dot={false}
+                            connectNulls
+                            isAnimationActive={false}
+                          />
+                          <Line
+                            yAxisId="mhz"
+                            type="monotone"
+                            dataKey="cpuLittleMhz"
+                            name="CPU Little (MHz)"
+                            stroke="#A78BFA"
+                            strokeWidth={1.75}
+                            strokeDasharray="4 3"
+                            dot={false}
+                            connectNulls
+                            isAnimationActive={false}
+                          />
+                        </>
+                      )}
                     </>
                   )}
 
-                  {chartData.length >= 10 && (
+                  {chartData.length >= 8 && (
                     <Brush
                       dataKey="time"
-                      height={20}
+                      height={22}
                       stroke="#475569"
                       fill="#090B10"
                       travellerWidth={8}

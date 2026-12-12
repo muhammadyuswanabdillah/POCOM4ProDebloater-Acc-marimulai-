@@ -16,6 +16,11 @@ import {
 } from 'lucide-react';
 import { SurfaceFlingerFloatingSample } from '../utils/webAdb';
 import { downloadTextFile } from '../utils/scriptGenerator';
+import {
+  getThermalPulseClassName,
+  isThermalPulseTriggered,
+  useThermalPulseSettings,
+} from '../utils/thermalAlertSettings';
 import { useProcessNotification } from './ProcessNotificationContext';
 
 export type CustomFpsTarget = 'auto' | 60 | 90 | 120;
@@ -74,6 +79,7 @@ export const FloatingFpsOverlay: React.FC<FloatingFpsOverlayProps> = ({
   onTogglePhoneOverlay,
 }) => {
   const { notifyQuickProcess } = useProcessNotification();
+  const { settings: pulseSettings } = useThermalPulseSettings();
   const [isCompact, setIsCompact] = useState(false);
   const [pos, setPos] = useState<{ x: number; y: number }>(() => {
     if (typeof window === 'undefined') return { x: 24, y: 84 };
@@ -575,20 +581,52 @@ export const FloatingFpsOverlay: React.FC<FloatingFpsOverlayProps> = ({
           </div>
 
           {/* Hardware Thermal & CPU Clock Row */}
-          <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-300 pt-0.5">
-            <span className="inline-flex items-center gap-1">
-              <Thermometer className="w-3 h-3 text-amber-400 shrink-0" />
-              <span>
-                SoC: {sample?.socTempC !== null && sample?.socTempC !== undefined ? `${sample.socTempC.toFixed(1)}°C` : '-'} · Bat:{' '}
-                {sample?.batteryTempC !== null && sample?.batteryTempC !== undefined
-                  ? `${sample.batteryTempC.toFixed(1)}°C`
-                  : '-'}
-              </span>
-            </span>
-            <span className="text-slate-400">
-              {sample?.cpuLittleMhz ?? '-'}/{sample?.cpuBigMhz ?? '-'} MHz
-            </span>
-          </div>
+          {(() => {
+            const isHudTempPulsing = isThermalPulseTriggered(
+              pulseSettings,
+              sample?.socTempC,
+              sample?.batteryTempC
+            );
+            const hudPulseClass = getThermalPulseClassName(
+              pulseSettings.pulseSpeed
+            );
+            return (
+              <div
+                className={`flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums px-2 py-1 rounded-md border transition-colors ${
+                  isHudTempPulsing
+                    ? `bg-red-950/35 border-red-500/80 text-red-200 ${hudPulseClass}`
+                    : 'border-transparent text-slate-300 px-0 py-0.5'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1">
+                  <Thermometer
+                    className={`w-3 h-3 shrink-0 ${
+                      isHudTempPulsing ? 'text-red-400' : 'text-amber-400'
+                    }`}
+                  />
+                  <span>
+                    SoC:{' '}
+                    {sample?.socTempC !== null &&
+                    sample?.socTempC !== undefined
+                      ? `${sample.socTempC.toFixed(1)}°C`
+                      : '-'}{' '}
+                    · Bat:{' '}
+                    {sample?.batteryTempC !== null &&
+                    sample?.batteryTempC !== undefined
+                      ? `${sample.batteryTempC.toFixed(1)}°C`
+                      : '-'}
+                  </span>
+                </span>
+                <span
+                  className={
+                    isHudTempPulsing ? 'text-red-300' : 'text-slate-400'
+                  }
+                >
+                  {sample?.cpuLittleMhz ?? '-'}/{sample?.cpuBigMhz ?? '-'} MHz
+                </span>
+              </div>
+            );
+          })()}
 
           {/* Controls Footer */}
           <div className="pt-2 border-t border-slate-800/80 space-y-2">

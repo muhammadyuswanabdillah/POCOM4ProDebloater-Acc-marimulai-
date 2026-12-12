@@ -108,13 +108,49 @@ const STORAGE_KEYS = {
   customPackages: 'poco_debloat_custom_v1',
   adChecklist: 'poco_debloat_ad_steps_v1',
   autoBackup: 'poco_debloat_autobackup_v1',
+  thermalHistory30m: 'poco_thermal_history_30m_v1',
 };
+
+const THERMAL_RETENTION_MS = 30 * 60 * 1000;
+const MAX_THERMAL_HISTORY_SAMPLES = 960;
+
+function pruneThermalHistory30m(
+  items: ThermalFpsSnapshot[],
+  nowMs = Date.now()
+): ThermalFpsSnapshot[] {
+  const cutoffMs = nowMs - THERMAL_RETENTION_MS;
+  return items
+    .filter(
+      (item) =>
+        typeof item.capturedAtMs !== 'number' || item.capturedAtMs >= cutoffMs
+    )
+    .slice(-MAX_THERMAL_HISTORY_SAMPLES);
+}
+
+function loadSavedThermalHistory30m(): ThermalFpsSnapshot[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.thermalHistory30m);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const valid = parsed.filter(
+      (item): item is ThermalFpsSnapshot =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof item.timestamp === 'string'
+    );
+    return pruneThermalHistory30m(valid);
+  } catch {
+    return [];
+  }
+}
 
 function getPresetIds(preset: PresetId, model: DeviceModel): string[] {
   return POCO_PACKAGES.filter(
     (pkg) =>
       (pkg.models === 'both' || pkg.models === model) &&
       pkg.safety !== 'critical' &&
+      (preset !== 'gaming-background' || pkg.safety === 'safe') &&
       pkg.presets.includes(preset)
   ).map((pkg) => pkg.id);
 }
@@ -250,8 +286,27 @@ function AppContent() {
   const [pingOutput, setPingOutput] = useState<string | null>(null);
   const [thermalFps, setThermalFps] = useState<ThermalFpsSnapshot | null>(null);
   const [thermalHistory, setThermalHistory] = useState<ThermalFpsSnapshot[]>(
-    []
+    () => loadSavedThermalHistory30m()
   );
+
+  useEffect(() => {
+    try {
+      if (thermalHistory.length === 0) {
+        localStorage.removeItem(STORAGE_KEYS.thermalHistory30m);
+      } else {
+        const compact = pruneThermalHistory30m(thermalHistory).map((item) => ({
+          ...item,
+          thermalZones: (item.thermalZones || []).slice(0, 4),
+        }));
+        localStorage.setItem(
+          STORAGE_KEYS.thermalHistory30m,
+          JSON.stringify(compact)
+        );
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [thermalHistory]);
   const [foregroundActivity, setForegroundActivity] =
     useState<ForegroundActivityInfo | null>(null);
   const [largeFiles, setLargeFiles] = useState<LargeSdcardFile[] | null>(null);
@@ -1521,7 +1576,7 @@ function AppContent() {
   };
 
   const handleApplyPreset = (preset: PresetId) => {
-    setMode('uninstall');
+    setMode(preset === 'gaming-background' ? 'disable' : 'uninstall');
     setSelectedIds(getPresetIds(preset, model));
   };
 
@@ -2943,15 +2998,19 @@ function AppContent() {
       try {
         if (!silent) await waitBriefUiBeat(70);
         const snap = await client.getThermalAndFpsTelemetry();
-        setThermalFps(snap);
+        const nowMs = snap.capturedAtMs ?? Date.now();
+        const stampedSnap: ThermalFpsSnapshot = {
+          ...snap,
+          capturedAtMs: nowMs,
+        };
+        setThermalFps(stampedSnap);
         setThermalHistory((prev) => {
-          if (
+          const next =
             prev.length > 0 &&
-            prev[prev.length - 1].timestamp === snap.timestamp
-          ) {
-            return [...prev.slice(0, -1), snap];
-          }
-          return [...prev, snap].slice(-90);
+            prev[prev.length - 1].timestamp === stampedSnap.timestamp
+              ? [...prev.slice(0, -1), stampedSnap]
+              : [...prev, stampedSnap];
+          return pruneThermalHistory30m(next, nowMs);
         });
         if (nId) {
           const msg = `FPS: ${snap.estimatedFps ?? '-'} · Suhu SoC: ${snap.socTempC ?? '-'}°C · Baterai: ${snap.batteryTempC ?? '-'}°C`;
@@ -3000,7 +3059,12 @@ function AppContent() {
       try {
         const sample = await client.getSurfaceFlingerGamingFps();
         setFloatingFpsSample(sample);
-        setFloatingFpsHistory((prev) => [...prev, sample].slice(-90));
+        setFloatingFpsHistory((prev) => {
+          const cutoff = Date.now() - THERMAL_RETENTION_MS;
+          return [...prev, sample]
+            .filter((item) => item.capturedAtMs >= cutoff)
+            .slice(-MAX_THERMAL_HISTORY_SAMPLES);
+        });
         if (nId) {
           const msg = `FPS: ${sample.fps ?? '-'} (1% Low: ${sample.onePercentLowFps ?? '-'}) · ${sample.layerKind}`;
           appendLog('dumpsys SurfaceFlinger --latency', msg, 'info');
@@ -4773,7 +4837,14 @@ function AppContent() {
                     onScanBatteryDiagnostics={handleScanBatteryDiagnostics}
                     onScanRamProcesses={handleScanRamProcesses}
                     onSampleThermalFps={handleSampleThermalFps}
-                    onResetThermalHistory={() => setThermalHistory([])}
+                    onResetThermalHistory={() => {
+                      setThermalHistory([]);
+                      try {
+                        localStorage.removeItem(STORAGE_KEYS.thermalHistory30m);
+                      } catch {
+                        // Ignore storage errors
+                      }
+                    }}
                     onTriggerPhoneVibration={handleSilentThermalVibrateAlert}
                     onDetectForeground={handleDetectForeground}
                     onFetchLogcat={handleFetchLogcat}

@@ -32,11 +32,14 @@ import {
   COMMON_BACKGROUND_TARGETS,
   DeviceModel,
   DPI_PRESETS,
+  GAMING_OPTIMIZATION_PROFILES,
+  GamingOptimizationProfile,
   ONE_CLICK_SCENARIOS,
   PERFORMANCE_TWEAKS,
   PERMISSION_RULES,
   PerformanceTweak,
   POCO_PACKAGES,
+  POPULAR_POCO_GAMES,
 } from '../data/pocoPackages';
 import {
   downloadTextFile,
@@ -411,6 +414,104 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   const [localePkgInput, setLocalePkgInput] = useState('com.whatsapp');
   const [localeTagInput, setLocaleTagInput] = useState('id-ID');
 
+  // Dedicated Gaming Optimization Preset Studio state
+  const [activeGamingProfileId, setActiveGamingProfileId] =
+    useState<GamingOptimizationProfile['id']>('esport-90hz-ping');
+  const [gamingFlags, setGamingFlags] = useState<GamingOptimizationProfile['defaults']>(
+    () => GAMING_OPTIMIZATION_PROFILES[0].defaults
+  );
+  const [targetGamePkg, setTargetGamePkg] = useState<string>('com.mobile.legends');
+  const [showGamingCmdPreview, setShowGamingCmdPreview] = useState(false);
+
+  const selectedGamingProfile = useMemo(
+    () =>
+      GAMING_OPTIMIZATION_PROFILES.find((p) => p.id === activeGamingProfileId) ??
+      GAMING_OPTIMIZATION_PROFILES[0],
+    [activeGamingProfileId]
+  );
+
+  const handleSelectGamingProfile = (profile: GamingOptimizationProfile) => {
+    setActiveGamingProfileId(profile.id);
+    setGamingFlags(profile.defaults);
+  };
+
+  const gamingPresetCommands = useMemo(() => {
+    const cleanGamePkg = targetGamePkg.trim();
+    const hasValidGamePkg = isValidPackageId(cleanGamePkg);
+
+    if (activeGamingProfileId === 'gaming-reset-daily') {
+      const cmds = [
+        'wm size reset',
+        'settings delete system min_refresh_rate',
+        'settings delete system peak_refresh_rate',
+        'settings put system user_refresh_rate 90',
+        'cmd power set-fixed-performance-mode-enabled false',
+        'settings put system speed_mode 0',
+        'cmd thermalservice reset',
+        'for g in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do echo schedutil > "$g" 2>/dev/null || true; done',
+        'settings put global heads_up_notifications_enabled 1',
+        'cmd notification set_dnd off',
+        'settings put system screen_brightness_mode 1',
+        'settings put global wifi_scan_always_enabled 1',
+        'settings put global ble_scan_always_enabled 1',
+      ];
+      if (hasValidGamePkg) {
+        cmds.push(`cmd game mode standard ${cleanGamePkg} 2>/dev/null || true`);
+      }
+      return cmds;
+    }
+
+    const cmds: string[] = [];
+    if (gamingFlags.ramAndUfsBoost) {
+      cmds.push(
+        'am kill-all',
+        'for p in com.zhiliaoapp.musically com.ss.android.ugc.trill com.instagram.android com.facebook.katana com.shopee.id com.tokopedia.tkpd com.miui.analytics com.miui.daemon com.xiaomi.joyose; do am force-stop "$p" 2>/dev/null; cmd appops set "$p" RUN_ANY_IN_BACKGROUND ignore 2>/dev/null; am set-standby-bucket "$p" restricted 2>/dev/null; done; true',
+        'settings put global cached_apps_freezer enabled'
+      );
+    }
+    if (gamingFlags.lock90Hz) {
+      cmds.push(
+        'settings put system user_refresh_rate 90',
+        'settings put system min_refresh_rate 90',
+        'settings put system peak_refresh_rate 90',
+        'settings put global window_animation_scale 0.5',
+        'settings put global transition_animation_scale 0.5',
+        'settings put global animator_duration_scale 0.5',
+        'settings put global wifi_scan_always_enabled 0',
+        'settings put global ble_scan_always_enabled 0'
+      );
+    }
+    if (gamingFlags.perfCpuMode) {
+      cmds.push(
+        'cmd power set-fixed-performance-mode-enabled true',
+        'settings put system speed_mode 1',
+        'settings put global persist.sys.miui.extm.enable 0',
+        'for g in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do echo performance > "$g" 2>/dev/null || true; done'
+      );
+    }
+    if (gamingFlags.focusAntiLag) {
+      cmds.push(
+        'settings put global heads_up_notifications_enabled 0',
+        'cmd notification set_dnd priority',
+        'settings put system screen_brightness_mode 0',
+        'settings put secure upload_log_pref 0',
+        'settings put global send_action_app_error 0'
+      );
+    }
+    if (gamingFlags.use720pGpuBoost) {
+      cmds.push('wm size 720x1600');
+    } else if (activeGamingProfileId === 'stream-record-fhd') {
+      cmds.push('wm size reset');
+    }
+    if (gamingFlags.gameModeApi && hasValidGamePkg) {
+      cmds.push(`cmd game mode performance ${cleanGamePkg} 2>/dev/null || true`);
+    }
+    if (gamingFlags.ramAndUfsBoost) {
+      cmds.push('pm trim-caches 999G', 'sm fstrim');
+    }
+    return cmds;
+  }, [activeGamingProfileId, gamingFlags, targetGamePkg]);
+
   const availableTargetApps = useMemo(() => {
     const map = new Map<string, string>();
     COMMON_BACKGROUND_TARGETS.forEach((t) => map.set(t.id, t.name));
@@ -701,6 +802,244 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
         {/* === SUB-TAB 1: TWEAKS, 90HZ, SCENARIOS & DPI === */}
         {subTab === 'tweaks' && (
           <div className="pt-5 space-y-6">
+            {/* Dedicated POCO M4 Pro Gaming Optimization Preset Studio */}
+            <div className="border border-amber-400/35 bg-[#0D1018] rounded-xl p-5 space-y-4">
+              <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 pb-3 border-b border-slate-800/80">
+                <div>
+                  <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-amber-300">
+                      <Gamepad2 className="w-3.5 h-3.5" />
+                      <span>Preset Optimasi Khusus Gaming</span>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono text-slate-300">
+                      {model === '4g'
+                        ? 'MediaTek Helio G96 · Mali-G57 MC2'
+                        : 'MediaTek Dimensity 810 · Mali-G57 MC2'}
+                    </span>
+                  </div>
+                  <h2 className="text-base sm:text-lg font-semibold text-slate-100 mt-1">
+                    POCO M4 Pro Gaming Booster Presets (Tanpa Root · 1-Klik ADB)
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-1 max-w-3xl leading-relaxed">
+                    Pilih preset sesuai jenis game yang dimainkan untuk memaksimalkan performa CPU/GPU, mengunci 90Hz, menghilangkan spike ping Wi-Fi, membebaskan RAM/UFS, dan mengaktifkan Android Game Mode API secara terarah.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {isUsbConnected && (
+                    <button
+                      type="button"
+                      disabled={isExecuting || gamingPresetCommands.length === 0}
+                      onClick={async () => {
+                        await onRunCommands(
+                          `Preset Gaming: ${selectedGamingProfile.title}`,
+                          gamingPresetCommands
+                        );
+                        onRefreshDensity();
+                        onRefreshDisplaySize();
+                        onRefreshFocusReadabilityState();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      <span>Terapkan Preset Gaming ({gamingPresetCommands.length})</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={gamingPresetCommands.length === 0}
+                    onClick={() =>
+                      handleCopyText(
+                        'gaming-studio-preset',
+                        gamingPresetCommands.map((c) => `adb shell ${c}`).join('\n')
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-slate-100 text-slate-950 hover:bg-white transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                  >
+                    {copiedId === 'gaming-studio-preset' ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>Tersalin</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Salin Skrip ADB</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* 4 Curated Gaming Presets */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {GAMING_OPTIMIZATION_PROFILES.map((profile) => {
+                  const isActive = activeGamingProfileId === profile.id;
+                  const activeRing =
+                    profile.tone === 'danger'
+                      ? 'border-red-500/70 bg-red-500/[0.08]'
+                      : profile.tone === 'sky'
+                      ? 'border-sky-400/70 bg-sky-400/[0.08]'
+                      : profile.tone === 'emerald'
+                      ? 'border-emerald-400/70 bg-emerald-400/[0.08]'
+                      : 'border-amber-400 bg-amber-400/[0.08]';
+
+                  return (
+                    <button
+                      key={profile.id}
+                      type="button"
+                      onClick={() => handleSelectGamingProfile(profile)}
+                      className={`text-left rounded-xl border p-3.5 transition-colors cursor-pointer space-y-2 ${
+                        isActive
+                          ? activeRing
+                          : 'border-slate-800 bg-[#0B0E15] hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-semibold text-amber-300">
+                          {profile.badge}
+                        </span>
+                        {isActive && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-bold">
+                            Terpilih
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-sm font-semibold text-slate-100">
+                        {profile.title}
+                      </div>
+                      <div className="text-[11px] text-slate-400 leading-relaxed">
+                        {profile.summary}
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-300 pt-0.5">
+                        Cocok untuk: {profile.recommendedFor}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Target Game Package (Game Mode API) & Granular Toggles */}
+              <div className="grid grid-cols-1 lg:grid-cols-[1fr_1.4fr] gap-4 pt-1">
+                <div className="rounded-xl border border-slate-800 bg-[#0B0E15] p-3.5 space-y-2.5">
+                  <div className="text-xs font-semibold text-slate-200">
+                    Target Game Prioritas (Android Game Mode API)
+                  </div>
+                  <select
+                    value={
+                      POPULAR_POCO_GAMES.some((g) => g.id === targetGamePkg)
+                        ? targetGamePkg
+                        : 'custom'
+                    }
+                    onChange={(e) => {
+                      if (e.target.value !== 'custom') {
+                        setTargetGamePkg(e.target.value);
+                      }
+                    }}
+                    aria-label="Pilih game target prioritas"
+                    className="w-full px-3 py-2 text-xs bg-[#07090D] border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  >
+                    {POPULAR_POCO_GAMES.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name} ({g.genre})
+                      </option>
+                    ))}
+                    <option value="custom">Paket Game Kustom Lainnya...</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={targetGamePkg}
+                    onChange={(e) => setTargetGamePkg(e.target.value)}
+                    placeholder="Contoh: com.mobile.legends"
+                    aria-label="ID paket game kustom"
+                    className="w-full px-3 py-1.5 text-xs font-mono bg-[#07090D] border border-slate-800 rounded-lg text-amber-200 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  />
+                  {targetGamePkg.trim() && !isValidPackageId(targetGamePkg.trim()) && (
+                    <p className="text-[10px] text-red-400">
+                      Format ID paket tidak valid (gunakan format seperti com.mobile.legends).
+                    </p>
+                  )}
+                </div>
+
+                <div className="rounded-xl border border-slate-800 bg-[#0B0E15] p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-200">
+                      Modul Optimasi Aktif ({selectedGamingProfile.title})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowGamingCmdPreview((v) => !v)}
+                      className="text-[11px] font-mono text-sky-400 hover:underline cursor-pointer"
+                    >
+                      {showGamingCmdPreview ? 'Tutup Skrip' : 'Lihat Skrip ADB'}
+                    </button>
+                  </div>
+
+                  {activeGamingProfileId === 'gaming-reset-daily' ? (
+                    <p className="text-xs text-slate-400 leading-relaxed pt-1">
+                      Mode reset harian akan mengembalikan seluruh pengaturan layar (FHD+), refresh rate, governor <code className="font-mono text-slate-200">schedutil</code>, DND, notifikasi Heads-Up, pemindaian Wi-Fi/BLE, serta Game Mode game target ke kondisi normal.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs pt-1">
+                      {(
+                        [
+                          {
+                            key: 'lock90Hz',
+                            label: 'Kunci 90Hz + Animasi 0.5x + Anti-Ping Wi-Fi',
+                          },
+                          {
+                            key: 'perfCpuMode',
+                            label: 'Fixed Performance + Speed Mode + Matikan Swap RAM',
+                          },
+                          {
+                            key: 'focusAntiLag',
+                            label: 'DND Prioritas + Heads-Up Off + Kecerahan Manual',
+                          },
+                          {
+                            key: 'ramAndUfsBoost',
+                            label: 'Kill Background Hogs + App Freezer + UFS fstrim',
+                          },
+                          {
+                            key: 'use720pGpuBoost',
+                            label: 'Resolusi 720×1600 (GPU Mali Ringan Ekstra)',
+                          },
+                          {
+                            key: 'gameModeApi',
+                            label: 'Aktifkan Android Game Mode Performance',
+                          },
+                        ] as const
+                      ).map((opt) => (
+                        <label
+                          key={opt.key}
+                          className="inline-flex items-start gap-2 text-[11px] text-slate-300 cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={gamingFlags[opt.key]}
+                            onChange={(e) =>
+                              setGamingFlags((prev) => ({
+                                ...prev,
+                                [opt.key]: e.target.checked,
+                              }))
+                            }
+                            className="w-3.5 h-3.5 mt-0.5 rounded border-slate-600 bg-[#07090D] accent-amber-400 shrink-0"
+                          />
+                          <span>{opt.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {showGamingCmdPreview && (
+                <pre className="p-3 rounded-lg bg-[#07090D] border border-slate-800 text-[11px] font-mono text-amber-200 overflow-x-auto max-h-44">
+                  {gamingPresetCommands.map((c) => `adb shell ${c}`).join('\n')}
+                </pre>
+              )}
+            </div>
+
             {/* 1-Click Scenario Profiles & Rollback */}
             <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
               <div>
@@ -776,6 +1115,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                               await onRunCommands(sc.title, sc.commands);
                               onRefreshDensity();
                               onRefreshDisplaySize();
+                              onRefreshFocusReadabilityState();
                             }}
                             className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap ${btnTone}`}
                           >
@@ -2228,6 +2568,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
         {/* === SUB-TAB 4: DEVICE MONITOR, BATTERY DIAGNOSTICS, POWER & SCREENSHOT === */}
         {subTab === 'monitor' && (
           <DeviceMonitorPanel
+            model={model}
             isUsbConnected={isUsbConnected}
             isExecuting={isExecuting}
             metrics={healthMetrics}
@@ -2245,6 +2586,8 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             onScanBatteryDiagnostics={onScanBatteryDiagnostics}
             onScanRamProcesses={onScanRamProcesses}
             onSampleThermalFps={onSampleThermalFps}
+            onResetThermalHistory={onResetThermalHistory}
+            onTriggerPhoneVibration={onTriggerPhoneVibration}
             onDetectForeground={onDetectForeground}
             onScanIdleDoze={onScanIdleDoze}
             onRemoveDozeWhitelist={onRemoveDozeWhitelist}

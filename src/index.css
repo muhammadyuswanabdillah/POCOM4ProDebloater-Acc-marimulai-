@@ -60,6 +60,14 @@
   animation: thermalPulseGlow 1.6s ease-in-out infinite;
 }
 
+.thermal-alert-pulse-calm {
+  animation: thermalPulseGlow 2.3s ease-in-out infinite;
+}
+
+.thermal-alert-pulse-intense {
+  animation: thermalPulseGlow 0.95s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
