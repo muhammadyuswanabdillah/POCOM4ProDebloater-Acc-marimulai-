@@ -35,6 +35,7 @@ import {
 } from '../data/pocoPackages';
 import {
   BatteryDiagnosticsData,
+  ChargingTelemetrySample,
   ForegroundActivityInfo,
   HardwareDeepInfo,
   IdleDozeAuditData,
@@ -47,7 +48,9 @@ import {
   useThermalPulseSettings,
 } from '../utils/thermalAlertSettings';
 import { useProcessNotification } from './ProcessNotificationContext';
+import { ChargingMonitorPanel } from './ChargingMonitorPanel';
 import { FpsHistoryChartPanel } from './FpsHistoryChartPanel';
+import { GamingSessionReportPanel } from './GamingSessionReportPanel';
 import { SocThermalHistoryPanel } from './SocThermalHistoryPanel';
 import { ThermalPulseSettingsPanel } from './ThermalPulseSettingsPanel';
 import { CustomFpsTarget } from './FloatingFpsOverlay';
@@ -119,6 +122,10 @@ interface DeviceMonitorPanelProps {
   onSampleSurfaceFpsOnce: () => void;
   onResetFpsHistory: () => void;
   onTogglePhoneRefreshOverlay: (enabled: boolean) => Promise<void> | void;
+  chargingSample?: ChargingTelemetrySample | null;
+  chargingHistory?: ChargingTelemetrySample[];
+  onSampleCharging?: (silent?: boolean) => Promise<void> | void;
+  onResetChargingHistory?: () => void;
 }
 
 export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
@@ -163,6 +170,10 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
   onSampleSurfaceFpsOnce,
   onResetFpsHistory,
   onTogglePhoneRefreshOverlay,
+  chargingSample = null,
+  chargingHistory = [],
+  onSampleCharging,
+  onResetChargingHistory,
 }) => {
   const { confirmAction, notifyQuickProcess } = useProcessNotification();
   const { settings: pulseSettings } = useThermalPulseSettings();
@@ -572,6 +583,19 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
           </div>
         )}
       </div>
+
+      {/* Live 33W Turbo Charge & Battery Health Curve */}
+      {onSampleCharging && onResetChargingHistory && (
+        <ChargingMonitorPanel
+          isUsbConnected={isUsbConnected}
+          isExecuting={isExecuting}
+          chargingSample={chargingSample}
+          chargingHistory={chargingHistory}
+          onConnectUsb={onConnectUsb}
+          onSampleCharging={onSampleCharging}
+          onResetChargingHistory={onResetChargingHistory}
+        />
+      )}
 
       {/* Power Control & Live Screenshot */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -1058,6 +1082,18 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
         onSampleSurfaceFpsOnce={onSampleSurfaceFpsOnce}
         onResetFpsHistory={onResetFpsHistory}
         isExecuting={isExecuting}
+      />
+
+      {/* Live Gaming Session Recorder & Thermal Throttling Report */}
+      <GamingSessionReportPanel
+        isUsbConnected={isUsbConnected}
+        isExecuting={isExecuting}
+        floatingFpsHistory={floatingFpsHistory}
+        thermalHistory={thermalHistory}
+        isFloatingFpsPolling={isFloatingFpsPolling}
+        targetFpsLimit={targetFpsLimit}
+        onStartLiveSurfaceFps={onStartLiveSurfaceFps}
+        onSampleThermalFps={onSampleThermalFps}
       />
 
       {/* Live Process Audit: RAM & Battery Hogs */}

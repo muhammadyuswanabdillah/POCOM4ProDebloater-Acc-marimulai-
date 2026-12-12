@@ -50,6 +50,7 @@ import {
   AppOpEntry,
   AudioBluetoothState,
   BatteryDiagnosticsData,
+  ChargingTelemetrySample,
   CustomRomReadinessInfo,
   DefaultRoleInfo,
   DeviceUserProfile,
@@ -67,8 +68,10 @@ import {
   ShizukuStatusInfo,
   SpecialAccessEntry,
   SurfaceFlingerFloatingSample,
+  SystemSettingsSnapshot,
   ThermalFpsSnapshot,
   WarrantyImeiInfo,
+  buildRestoreCommandsFromSnapshot,
 } from '../utils/webAdb';
 import { isValidPackageId } from '../utils/security';
 import {
@@ -87,6 +90,7 @@ import { CustomRomAndThemePanel } from './CustomRomAndThemePanel';
 import { UtilitiesAndConnectivityPanel } from './UtilitiesAndConnectivityPanel';
 import { WarrantyImeiPanel } from './WarrantyImeiPanel';
 import { SocThermalHistoryPanel } from './SocThermalHistoryPanel';
+import { SystemSnapshotPanel } from './SystemSnapshotPanel';
 import { CustomFpsTarget } from './FloatingFpsOverlay';
 import { useProcessNotification } from './ProcessNotificationContext';
 
@@ -255,6 +259,13 @@ interface PerformanceTweaksProps {
   onSampleSurfaceFpsOnce: () => void;
   onResetFpsHistory: () => void;
   onTogglePhoneRefreshOverlay: (enabled: boolean) => Promise<void> | void;
+  chargingSample?: ChargingTelemetrySample | null;
+  chargingHistory?: ChargingTelemetrySample[];
+  onSampleCharging?: (silent?: boolean) => Promise<void> | void;
+  onResetChargingHistory?: () => void;
+  onCaptureSystemSnapshot?: (
+    customLabel?: string
+  ) => Promise<SystemSettingsSnapshot | null>;
 }
 
 export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
@@ -376,6 +387,11 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   onSampleSurfaceFpsOnce,
   onResetFpsHistory,
   onTogglePhoneRefreshOverlay,
+  chargingSample = null,
+  chargingHistory = [],
+  onSampleCharging,
+  onResetChargingHistory,
+  onCaptureSystemSnapshot,
 }) => {
   const { notifyQuickProcess, confirmAction } = useProcessNotification();
   const [subTab, setSubTab] = useState<OptimSubTab>('tweaks');
@@ -422,6 +438,26 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   );
   const [targetGamePkg, setTargetGamePkg] = useState<string>('com.mobile.legends');
   const [showGamingCmdPreview, setShowGamingCmdPreview] = useState(false);
+
+  // Pre-Gaming 1-Click Automated Pipeline state
+  const [pipelineCaptureSnapshot, setPipelineCaptureSnapshot] = useState(true);
+  const [pipelineDisableBg, setPipelineDisableBg] = useState(true);
+  const [pipelineApplyPreset, setPipelineApplyPreset] = useState(true);
+  const [pipelineStartFpsHud, setPipelineStartFpsHud] = useState(true);
+  const [pipelineRunningStep, setPipelineRunningStep] = useState<string | null>(
+    null
+  );
+
+  const safeGamingBgIds = useMemo(
+    () =>
+      POCO_PACKAGES.filter(
+        (pkg) =>
+          (pkg.models === 'both' || pkg.models === model) &&
+          pkg.safety === 'safe' &&
+          pkg.presets.includes('gaming-background')
+      ).map((pkg) => pkg.id),
+    [model]
+  );
 
   const selectedGamingProfile = useMemo(
     () =>
@@ -511,6 +547,99 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
     }
     return cmds;
   }, [activeGamingProfileId, gamingFlags, targetGamePkg]);
+
+  const combinedPreGamingCommands = useMemo(() => {
+    const cmds: string[] = [];
+    if (pipelineDisableBg) {
+      safeGamingBgIds.forEach((id) => {
+        cmds.push(`pm disable-user --user 0 ${id}`);
+      });
+    }
+    if (pipelineApplyPreset) {
+      cmds.push(...gamingPresetCommands);
+    }
+    return cmds;
+  }, [
+    pipelineDisableBg,
+    pipelineApplyPreset,
+    safeGamingBgIds,
+    gamingPresetCommands,
+  ]);
+
+  const handleRunPreGamingPipeline = async () => {
+    const stepsSelected = [
+      pipelineCaptureSnapshot && onCaptureSystemSnapshot,
+      pipelineDisableBg || pipelineApplyPreset,
+      pipelineStartFpsHud,
+    ].filter(Boolean);
+    if (stepsSelected.length === 0) return;
+
+    const confirmed = await confirmAction({
+      title: 'Jalankan Alur Otomatis Pra-Gaming 1-Klik?',
+      message: [
+        pipelineCaptureSnapshot && onCaptureSystemSnapshot
+          ? '• Mengambil snapshot pengaturan sistem saat ini (untuk rollback aman)'
+          : null,
+        pipelineDisableBg
+          ? `• Menonaktifkan sementara ${safeGamingBgIds.length} layanan background MIUI aman`
+          : null,
+        pipelineApplyPreset
+          ? `• Menerapkan preset "${selectedGamingProfile.title}" (${gamingPresetCommands.length} perintah ADB)`
+          : null,
+        pipelineStartFpsHud
+          ? '• Membuka Floating FPS Gaming HUD & memulai pembacaan SurfaceFlinger + suhu'
+          : null,
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      confirmLabel: 'Mulai Persiapan Gaming',
+    });
+    if (!confirmed) return;
+
+    try {
+      if (pipelineCaptureSnapshot && onCaptureSystemSnapshot) {
+        setPipelineRunningStep('Menyimpan snapshot sistem sebelum gaming...');
+        await onCaptureSystemSnapshot(
+          `Pra-Gaming (${selectedGamingProfile.title})`
+        );
+      }
+
+      if (combinedPreGamingCommands.length > 0) {
+        setPipelineRunningStep(
+          `Menjalankan ${combinedPreGamingCommands.length} perintah pra-gaming...`
+        );
+        await onRunCommands(
+          `Pipeline Pra-Gaming: ${selectedGamingProfile.title}`,
+          combinedPreGamingCommands
+        );
+        onRefreshDensity();
+        onRefreshDisplaySize();
+        onRefreshFocusReadabilityState();
+      }
+
+      if (pipelineStartFpsHud) {
+        setPipelineRunningStep('Membuka Floating FPS HUD & sensor suhu...');
+        onStartLiveSurfaceFps();
+        await onSampleThermalFps(true);
+      }
+    } finally {
+      setPipelineRunningStep(null);
+    }
+  };
+
+  const handleRestoreGamingBgPackages = async () => {
+    const confirmed = await confirmAction({
+      title: `Pulihkan ${safeGamingBgIds.length} Layanan Background MIUI?`,
+      message:
+        'Seluruh paket background MIUI aman yang dinonaktifkan sebelum gaming akan diaktifkan kembali (pm enable).',
+      confirmLabel: 'Aktifkan Kembali',
+    });
+    if (!confirmed) return;
+    await onRunCommands(
+      `Pulihkan Background MIUI (${safeGamingBgIds.length} Paket)`,
+      safeGamingBgIds.map((id) => `pm enable ${id}`)
+    );
+  };
 
   const availableTargetApps = useMemo(() => {
     const map = new Map<string, string>();
@@ -1033,12 +1162,151 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                 </div>
               </div>
 
+              {/* 1-Click Automated Pre-Gaming Pipeline */}
+              <div className="rounded-xl border border-amber-400/35 bg-[#090B10] p-4 space-y-3">
+                <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-semibold text-amber-300">
+                      Alur Cepat Otomatis Pra-Gaming (1-Klik Pipeline)
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">
+                      Gabungkan snapshot sistem, penonaktifan sementara background MIUI aman, penerapan preset gaming, dan peluncuran Floating FPS HUD dalam satu alur berurutan.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {isUsbConnected && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={
+                            isExecuting ||
+                            pipelineRunningStep !== null ||
+                            (!pipelineCaptureSnapshot &&
+                              !pipelineDisableBg &&
+                              !pipelineApplyPreset &&
+                              !pipelineStartFpsHud)
+                          }
+                          onClick={() => void handleRunPreGamingPipeline()}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                        >
+                          <Play className="w-3.5 h-3.5" />
+                          <span>
+                            {pipelineRunningStep ??
+                              'Jalankan Alur Pra-Gaming 1-Klik'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isExecuting || pipelineRunningStep !== null}
+                          onClick={() => void handleRestoreGamingBgPackages()}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0D1018] text-slate-200 hover:border-emerald-400/60 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>Pulihkan Background ({safeGamingBgIds.length})</span>
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      disabled={combinedPreGamingCommands.length === 0}
+                      onClick={() =>
+                        handleCopyText(
+                          'pre-gaming-pipeline',
+                          combinedPreGamingCommands
+                            .map((c) => `adb shell ${c}`)
+                            .join('\n')
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0D1018] text-slate-200 hover:border-slate-500 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                    >
+                      {copiedId === 'pre-gaming-pipeline' ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>Tersalin</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Salin Skrip Pipeline ({combinedPreGamingCommands.length})</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-[11px]">
+                  <label className="inline-flex items-start gap-2 rounded-lg border border-slate-800 bg-[#0D1018] px-3 py-2 text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={pipelineCaptureSnapshot}
+                      onChange={(e) =>
+                        setPipelineCaptureSnapshot(e.target.checked)
+                      }
+                      className="w-3.5 h-3.5 mt-0.5 rounded border-slate-600 bg-[#07090D] accent-amber-400 shrink-0"
+                    />
+                    <span>1. Snapshot Sistem (Rollback Aman)</span>
+                  </label>
+
+                  <label className="inline-flex items-start gap-2 rounded-lg border border-slate-800 bg-[#0D1018] px-3 py-2 text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={pipelineDisableBg}
+                      onChange={(e) => setPipelineDisableBg(e.target.checked)}
+                      className="w-3.5 h-3.5 mt-0.5 rounded border-slate-600 bg-[#07090D] accent-amber-400 shrink-0"
+                    />
+                    <span>
+                      2. Nonaktifkan {safeGamingBgIds.length} Background MIUI Aman
+                    </span>
+                  </label>
+
+                  <label className="inline-flex items-start gap-2 rounded-lg border border-slate-800 bg-[#0D1018] px-3 py-2 text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={pipelineApplyPreset}
+                      onChange={(e) => setPipelineApplyPreset(e.target.checked)}
+                      className="w-3.5 h-3.5 mt-0.5 rounded border-slate-600 bg-[#07090D] accent-amber-400 shrink-0"
+                    />
+                    <span>
+                      3. Terapkan Preset ({selectedGamingProfile.title})
+                    </span>
+                  </label>
+
+                  <label className="inline-flex items-start gap-2 rounded-lg border border-slate-800 bg-[#0D1018] px-3 py-2 text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={pipelineStartFpsHud}
+                      onChange={(e) => setPipelineStartFpsHud(e.target.checked)}
+                      className="w-3.5 h-3.5 mt-0.5 rounded border-slate-600 bg-[#07090D] accent-amber-400 shrink-0"
+                    />
+                    <span>4. Aktifkan Floating FPS Gaming HUD</span>
+                  </label>
+                </div>
+              </div>
+
               {showGamingCmdPreview && (
                 <pre className="p-3 rounded-lg bg-[#07090D] border border-slate-800 text-[11px] font-mono text-amber-200 overflow-x-auto max-h-44">
                   {gamingPresetCommands.map((c) => `adb shell ${c}`).join('\n')}
                 </pre>
               )}
             </div>
+
+            {/* System Settings Snapshot & Restore Panel */}
+            {onCaptureSystemSnapshot && (
+              <SystemSnapshotPanel
+                isUsbConnected={isUsbConnected}
+                isExecuting={isExecuting}
+                onConnectUsb={onConnectUsb}
+                onCaptureSnapshot={onCaptureSystemSnapshot}
+                onRestoreSnapshot={async (snap) => {
+                  const cmds = buildRestoreCommandsFromSnapshot(snap);
+                  await onRunCommands(`Pulihkan Snapshot: ${snap.label}`, cmds);
+                  onRefreshDensity();
+                  onRefreshDisplaySize();
+                  onRefreshFocusReadabilityState();
+                }}
+              />
+            )}
 
             {/* 1-Click Scenario Profiles & Rollback */}
             <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
@@ -2609,6 +2877,10 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             onSampleSurfaceFpsOnce={onSampleSurfaceFpsOnce}
             onResetFpsHistory={onResetFpsHistory}
             onTogglePhoneRefreshOverlay={onTogglePhoneRefreshOverlay}
+            chargingSample={chargingSample}
+            chargingHistory={chargingHistory}
+            onSampleCharging={onSampleCharging}
+            onResetChargingHistory={onResetChargingHistory}
           />
         )}
 

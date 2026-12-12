@@ -1,0 +1,645 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  BatteryCharging,
+  Clock,
+  Download,
+  Flame,
+  Gauge,
+  Pause,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Usb,
+  Zap,
+} from 'lucide-react';
+import {
+  Area,
+  Brush,
+  CartesianGrid,
+  ComposedChart,
+  Line,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { ChargingTelemetrySample } from '../utils/webAdb';
+import { downloadTextFile } from '../utils/scriptGenerator';
+import { escapeCsvCell } from '../utils/security';
+
+interface ChargingMonitorPanelProps {
+  isUsbConnected: boolean;
+  isExecuting: boolean;
+  chargingSample: ChargingTelemetrySample | null;
+  chargingHistory: ChargingTelemetrySample[];
+  onConnectUsb: () => void;
+  onSampleCharging: (silent?: boolean) => Promise<void> | void;
+  onResetChargingHistory: () => void;
+}
+
+type ChargeChartMode = 'watt' | 'current' | 'level';
+type ChargeWindowFilter = '5m' | '15m' | '30m' | 'all';
+
+const WINDOW_DURATION_MS: Record<Exclude<ChargeWindowFilter, 'all'>, number> = {
+  '5m': 5 * 60 * 1000,
+  '15m': 15 * 60 * 1000,
+  '30m': 30 * 60 * 1000,
+};
+
+interface ChartRow {
+  idx: number;
+  time: string;
+  wattageW: number | null;
+  currentMa: number | null;
+  voltageV: number | null;
+  batteryTempC: number | null;
+  level: number | null;
+  protocol: string;
+}
+
+function formatDurationShort(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '0d';
+  const sec = Math.round(ms / 1000);
+  if (sec < 60) return `${sec}d`;
+  const mins = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return rem > 0 ? `${mins}m ${rem}d` : `${mins}m`;
+}
+
+export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
+  isUsbConnected,
+  isExecuting,
+  chargingSample,
+  chargingHistory,
+  onConnectUsb,
+  onSampleCharging,
+  onResetChargingHistory,
+}) => {
+  const [chartMode, setChartMode] = useState<ChargeChartMode>('watt');
+  const [windowFilter, setWindowFilter] = useState<ChargeWindowFilter>('30m');
+  const [isAutoPolling, setIsAutoPolling] = useState(false);
+
+  const sampleRef = useRef(onSampleCharging);
+  sampleRef.current = onSampleCharging;
+
+  useEffect(() => {
+    if (!isUsbConnected) {
+      setIsAutoPolling(false);
+    }
+  }, [isUsbConnected]);
+
+  useEffect(() => {
+    if (!isAutoPolling || !isUsbConnected) return;
+    let active = true;
+    const poll = async () => {
+      if (!active) return;
+      await sampleRef.current(true);
+    };
+    void poll();
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 3000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [isAutoPolling, isUsbConnected]);
+
+  const filteredHistory = useMemo(() => {
+    if (windowFilter === 'all' || chargingHistory.length === 0) {
+      return chargingHistory;
+    }
+    const latestMs =
+      chargingHistory[chargingHistory.length - 1]?.capturedAtMs ?? Date.now();
+    const cutoff = latestMs - WINDOW_DURATION_MS[windowFilter];
+    return chargingHistory.filter((item) => item.capturedAtMs >= cutoff);
+  }, [chargingHistory, windowFilter]);
+
+  const chartData = useMemo<ChartRow[]>(() => {
+    return filteredHistory.map((item, idx) => ({
+      idx: idx + 1,
+      time: item.timestamp,
+      wattageW: item.wattageW,
+      currentMa: item.currentMa !== null ? Math.abs(item.currentMa) : null,
+      voltageV:
+        item.voltageMv !== null
+          ? Math.round((item.voltageMv / 1000) * 100) / 100
+          : null,
+      batteryTempC: item.batteryTempC,
+      level: item.level,
+      protocol: item.chargeProtocol,
+    }));
+  }, [filteredHistory]);
+
+  const stats = useMemo(() => {
+    const watts = filteredHistory
+      .map((s) => s.wattageW)
+      .filter((v): v is number => v !== null && Number.isFinite(v));
+    const temps = filteredHistory
+      .map((s) => s.batteryTempC)
+      .filter((v): v is number => v !== null && Number.isFinite(v));
+    const levels = filteredHistory
+      .map((s) => s.level)
+      .filter((v): v is number => v !== null && Number.isFinite(v));
+
+    const peakW = watts.length > 0 ? Math.max(...watts) : null;
+    const avgW =
+      watts.length > 0
+        ? Math.round((watts.reduce((a, b) => a + b, 0) / watts.length) * 10) / 10
+        : null;
+    const peakTemp = temps.length > 0 ? Math.max(...temps) : null;
+    const levelDelta =
+      levels.length >= 2 ? levels[levels.length - 1] - levels[0] : null;
+    const spanMs =
+      filteredHistory.length >= 2
+        ? filteredHistory[filteredHistory.length - 1].capturedAtMs -
+          filteredHistory[0].capturedAtMs
+        : 0;
+
+    return {
+      peakW,
+      avgW,
+      peakTemp,
+      levelDelta,
+      spanLabel: formatDurationShort(spanMs),
+    };
+  }, [filteredHistory]);
+
+  const latest =
+    chargingSample ??
+    (chargingHistory.length > 0
+      ? chargingHistory[chargingHistory.length - 1]
+      : null);
+
+  const handleExportCsv = () => {
+    if (filteredHistory.length === 0) return;
+    const header = [
+      'Waktu',
+      'Level (%)',
+      'Daya (W)',
+      'Arus (mA)',
+      'Tegangan (mV)',
+      'Suhu Baterai (C)',
+      'Status',
+      'Protokol',
+    ]
+      .map(escapeCsvCell)
+      .join(',');
+
+    const lines = filteredHistory.map((item) =>
+      [
+        item.timestamp,
+        item.level ?? '',
+        item.wattageW !== null ? item.wattageW.toFixed(1) : '',
+        item.currentMa ?? '',
+        item.voltageMv ?? '',
+        item.batteryTempC !== null ? item.batteryTempC.toFixed(1) : '',
+        item.statusText,
+        item.chargeProtocol,
+      ]
+        .map((v) => escapeCsvCell(String(v)))
+        .join(',')
+    );
+
+    downloadTextFile(
+      `poco-m4-pro-charging-33w-${Date.now()}.csv`,
+      [header, ...lines].join('\n')
+    );
+  };
+
+  return (
+    <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
+      <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 pb-3 border-b border-slate-800/80">
+        <div>
+          <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
+            <span className="inline-flex items-center gap-1.5 font-medium text-amber-300">
+              <Zap className="w-3.5 h-3.5" />
+              <span>Monitor Pengisian Daya 33W &amp; Kesehatan Baterai</span>
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums text-slate-300">
+              {filteredHistory.length} sampel ({stats.spanLabel})
+            </span>
+          </div>
+          <h3 className="text-base font-semibold text-slate-100 mt-1">
+            Grafik Kecepatan Pengisian 33W Turbo Charge (Watt, Arus &amp; Suhu)
+          </h3>
+          <p className="text-xs text-slate-400 mt-1 max-w-3xl leading-relaxed">
+            Pantau daya pengisian real-time dari sensor kernel baterai dan USB PMIC POCO M4 Pro untuk mengecek apakah adapter kabel/charger mencapai target 33W Mi Turbo Charge serta memantau suhu pengisian agar baterai tetap awet.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {!isUsbConnected ? (
+            <button
+              type="button"
+              onClick={onConnectUsb}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Usb className="w-3.5 h-3.5" />
+              <span>Hubungkan USB</span>
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setIsAutoPolling((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                  isAutoPolling
+                    ? 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                    : 'bg-amber-400 text-slate-950 hover:bg-amber-300'
+                }`}
+              >
+                {isAutoPolling ? (
+                  <>
+                    <Pause className="w-3.5 h-3.5" />
+                    <span>Jeda Live (3dt)</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-3.5 h-3.5" />
+                    <span>Pantau Live 33W</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                disabled={isExecuting}
+                onClick={() => void onSampleCharging(false)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 transition-colors cursor-pointer disabled:opacity-45 whitespace-nowrap"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Ukur Sekali</span>
+              </button>
+            </>
+          )}
+
+          {filteredHistory.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>CSV</span>
+              </button>
+              <button
+                type="button"
+                onClick={onResetChargingHistory}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-300 hover:border-red-400/60 hover:text-red-300 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset</span>
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Live KPI Readout */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="rounded-lg border border-slate-800 bg-[#0B0E15] p-3.5 space-y-1">
+          <div className="flex items-center justify-between text-[11px] text-slate-400">
+            <span>Daya Pengisian</span>
+            <Zap className="w-3.5 h-3.5 text-amber-400" />
+          </div>
+          <div className="text-xl font-display font-bold font-mono tabular-nums text-amber-300">
+            {latest?.wattageW !== null && latest?.wattageW !== undefined
+              ? `${latest.wattageW.toFixed(1)} W`
+              : '-'}
+          </div>
+          <div className="text-[11px] text-slate-400 truncate">
+            {latest?.chargeProtocol ?? 'Belum disampel'}
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-slate-800 bg-[#0B0E15] p-3.5 space-y-1">
+          <div className="flex items-center justify-between text-[11px] text-slate-400">
+            <span>Arus &amp; Tegangan</span>
+            <Gauge className="w-3.5 h-3.5 text-sky-400" />
+          </div>
+          <div className="text-xl font-display font-bold font-mono tabular-nums text-slate-100">
+            {latest?.currentMa !== null && latest?.currentMa !== undefined
+              ? `${latest.currentMa} mA`
+              : '-'}
+          </div>
+          <div className="text-[11px] font-mono tabular-nums text-slate-400">
+            {latest?.voltageMv
+              ? `${(latest.voltageMv / 1000).toFixed(2)} V · ${latest.usbTypeRaw}`
+              : 'Menunggu bacaan USB/AC'}
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-slate-800 bg-[#0B0E15] p-3.5 space-y-1">
+          <div className="flex items-center justify-between text-[11px] text-slate-400">
+            <span>Level &amp; Kesehatan</span>
+            <BatteryCharging className="w-3.5 h-3.5 text-emerald-400" />
+          </div>
+          <div className="text-xl font-display font-bold font-mono tabular-nums text-emerald-400">
+            {latest?.level !== null && latest?.level !== undefined
+              ? `${latest.level}%`
+              : '-'}
+            {stats.levelDelta !== null && stats.levelDelta !== 0 && (
+              <span className="text-xs ml-1.5 text-slate-300">
+                ({stats.levelDelta > 0 ? `+${stats.levelDelta}%` : `${stats.levelDelta}%`})
+              </span>
+            )}
+          </div>
+          <div className="text-[11px] font-mono tabular-nums text-slate-400">
+            {latest?.healthPercent !== null && latest?.healthPercent !== undefined
+              ? `Health ${latest.healthPercent}% (~${latest.estimatedFullMah ?? '-'} mAh)`
+              : `Desain ${latest?.designCapacityMah ?? 5000} mAh`}
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-slate-800 bg-[#0B0E15] p-3.5 space-y-1">
+          <div className="flex items-center justify-between text-[11px] text-slate-400">
+            <span>Suhu &amp; Siklus</span>
+            <Flame className="w-3.5 h-3.5 text-red-400" />
+          </div>
+          <div className="text-xl font-display font-bold font-mono tabular-nums text-slate-100">
+            {latest?.batteryTempC !== null && latest?.batteryTempC !== undefined
+              ? `${latest.batteryTempC.toFixed(1)} °C`
+              : '-'}
+          </div>
+          <div className="text-[11px] font-mono tabular-nums text-slate-400">
+            Puncak: {stats.peakW !== null ? `${stats.peakW.toFixed(1)}W` : '-'} · Siklus:{' '}
+            {latest?.cycleCount !== null && latest?.cycleCount !== undefined
+              ? `${latest.cycleCount}x`
+              : '-'}
+          </div>
+        </div>
+      </div>
+
+      {/* Mode & Window Controls */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+        <div className="inline-flex flex-wrap gap-1 p-1 rounded-lg bg-[#0B0E15] border border-slate-800 self-start">
+          {(
+            [
+              { id: 'watt', label: 'Daya (Watt) & Suhu' },
+              { id: 'current', label: 'Arus (mA) & Tegangan' },
+              { id: 'level', label: 'Kenaikan Level (%)' },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setChartMode(tab.id)}
+              className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                chartMode === tab.id
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#0B0E15] border border-slate-800 self-start">
+          <Clock className="w-3.5 h-3.5 text-slate-400 ml-1.5 mr-1" />
+          {(['5m', '15m', '30m', 'all'] as const).map((win) => (
+            <button
+              key={win}
+              type="button"
+              onClick={() => setWindowFilter(win)}
+              className={`px-2 py-1 text-[11px] font-mono rounded transition-colors cursor-pointer ${
+                windowFilter === win
+                  ? 'bg-slate-200 text-slate-950 font-semibold'
+                  : 'text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              {win === 'all' ? 'Semua' : win}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Interactive Recharts Graph */}
+      {chartData.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-slate-800 bg-[#0B0E15] py-10 px-4 text-center space-y-2">
+          <p className="text-xs text-slate-300">
+            Belum ada data kurva pengisian daya yang terekam.
+          </p>
+          <p className="text-[11px] text-slate-500 max-w-md mx-auto">
+            Hubungkan POCO M4 Pro via USB atau Wi-Fi ADB, colokkan charger (atau gunakan USB port berdaya tinggi), lalu klik <strong className="text-amber-300">Pantau Live 33W</strong>.
+          </p>
+        </div>
+      ) : (
+        <div className="rounded-xl border border-slate-800 bg-[#0B0E15] p-3.5">
+          <div className="h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart
+                data={chartData}
+                margin={{ top: 10, right: 12, left: -12, bottom: 0 }}
+              >
+                <defs>
+                  <linearGradient id="chargeWattFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#F59E0B" stopOpacity={0.35} />
+                    <stop offset="95%" stopColor="#F59E0B" stopOpacity={0.02} />
+                  </linearGradient>
+                  <linearGradient id="chargeLevelFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#10B981" stopOpacity={0.3} />
+                    <stop offset="95%" stopColor="#10B981" stopOpacity={0.02} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" />
+                <XAxis
+                  dataKey="time"
+                  tick={{ fill: '#94A3B8', fontSize: 10 }}
+                  stroke="#334155"
+                  minTickGap={22}
+                />
+
+                {chartMode === 'watt' && (
+                  <>
+                    <YAxis
+                      yAxisId="left"
+                      domain={[0, 38]}
+                      tick={{ fill: '#FBBF24', fontSize: 10 }}
+                      stroke="#334155"
+                      unit="W"
+                    />
+                    <YAxis
+                      yAxisId="right"
+                      orientation="right"
+                      domain={[20, 50]}
+                      tick={{ fill: '#38BDF8', fontSize: 10 }}
+                      stroke="#334155"
+                      unit="°"
+                    />
+                    <ReferenceLine
+                      yAxisId="left"
+                      y={33}
+                      stroke="#F59E0B"
+                      strokeDasharray="4 4"
+                      label={{
+                        value: '33W Turbo',
+                        position: 'insideTopRight',
+                        fill: '#FBBF24',
+                        fontSize: 10,
+                      }}
+                    />
+                    <ReferenceLine
+                      yAxisId="left"
+                      y={18}
+                      stroke="#38BDF8"
+                      strokeDasharray="3 3"
+                      label={{
+                        value: '18W Fast',
+                        position: 'insideBottomRight',
+                        fill: '#38BDF8',
+                        fontSize: 10,
+                      }}
+                    />
+                    <Area
+                      yAxisId="left"
+                      type="monotone"
+                      dataKey="wattageW"
+                      name="Daya (W)"
+                      stroke="#F59E0B"
+                      strokeWidth={2}
+                      fill="url(#chargeWattFill)"
+                      connectNulls
+                      isAnimationActive={false}
+                    />
+                    <Line
+                      yAxisId="right"
+                      type="monotone"
+                      dataKey="batteryTempC"
+                      name="Suhu Baterai (°C)"
+                      stroke="#38BDF8"
+                      strokeWidth={2}
+                      dot={false}
+                      connectNulls
+                      isAnimationActive={false}
+                    />
+                  </>
+                )}
+
+                {chartMode === 'current' && (
+                  <>
+                    <YAxis
+                      yAxisId="left"
+                      tick={{ fill: '#FBBF24', fontSize: 10 }}
+                      stroke="#334155"
+                    />
+                    <YAxis
+                      yAxisId="right"
+                      orientation="right"
+                      domain={[3.2, 5.2]}
+                      tick={{ fill: '#A855F7', fontSize: 10 }}
+                      stroke="#334155"
+                      unit="V"
+                    />
+                    <Area
+                      yAxisId="left"
+                      type="monotone"
+                      dataKey="currentMa"
+                      name="Arus (mA)"
+                      stroke="#F59E0B"
+                      strokeWidth={2}
+                      fill="url(#chargeWattFill)"
+                      connectNulls
+                      isAnimationActive={false}
+                    />
+                    <Line
+                      yAxisId="right"
+                      type="monotone"
+                      dataKey="voltageV"
+                      name="Tegangan (V)"
+                      stroke="#C084FC"
+                      strokeWidth={2}
+                      dot={false}
+                      connectNulls
+                      isAnimationActive={false}
+                    />
+                  </>
+                )}
+
+                {chartMode === 'level' && (
+                  <>
+                    <YAxis
+                      yAxisId="left"
+                      domain={[0, 100]}
+                      tick={{ fill: '#34D399', fontSize: 10 }}
+                      stroke="#334155"
+                      unit="%"
+                    />
+                    <YAxis
+                      yAxisId="right"
+                      orientation="right"
+                      domain={[20, 50]}
+                      tick={{ fill: '#F87171', fontSize: 10 }}
+                      stroke="#334155"
+                      unit="°"
+                    />
+                    <Area
+                      yAxisId="left"
+                      type="monotone"
+                      dataKey="level"
+                      name="Level Baterai (%)"
+                      stroke="#10B981"
+                      strokeWidth={2}
+                      fill="url(#chargeLevelFill)"
+                      connectNulls
+                      isAnimationActive={false}
+                    />
+                    <Line
+                      yAxisId="right"
+                      type="monotone"
+                      dataKey="batteryTempC"
+                      name="Suhu Baterai (°C)"
+                      stroke="#F87171"
+                      strokeWidth={1.8}
+                      dot={false}
+                      connectNulls
+                      isAnimationActive={false}
+                    />
+                  </>
+                )}
+
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: '#090B10',
+                    borderColor: '#334155',
+                    borderRadius: '8px',
+                    fontSize: '11px',
+                    color: '#F1F5F9',
+                  }}
+                />
+                {chartData.length > 8 && (
+                  <Brush
+                    dataKey="time"
+                    height={20}
+                    stroke="#F59E0B"
+                    fill="#090B10"
+                    travellerWidth={8}
+                  />
+                )}
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+          {stats.avgW !== null && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 mt-2 border-t border-slate-800/70 text-[11px] font-mono tabular-nums text-slate-400">
+              <span>
+                Rata-rata daya: <strong className="text-amber-300">{stats.avgW.toFixed(1)} W</strong> · Puncak:{' '}
+                <strong className="text-amber-300">
+                  {stats.peakW !== null ? `${stats.peakW.toFixed(1)} W` : '-'}
+                </strong>
+              </span>
+              <span>
+                Suhu puncak pengisian:{' '}
+                <strong className="text-sky-300">
+                  {stats.peakTemp !== null ? `${stats.peakTemp.toFixed(1)} °C` : '-'}
+                </strong>
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

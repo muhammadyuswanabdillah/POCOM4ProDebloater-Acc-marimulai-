@@ -2,6 +2,7 @@
 // Supports shell commands and ADB sync: file pull/push for APK backup & restore.
 import {
   isSafeRemoteApkPath,
+  isValidDnsHostname,
   isValidPackageId,
   sanitizeLocalFilename,
   sha256ShortFingerprint,
@@ -2290,6 +2291,251 @@ export class WebAdbClient {
     return 'Overlay SurfaceFlinger & refresh rate di layar HP berhasil dimatikan.';
   }
 
+  public async getChargingTelemetrySample(): Promise<ChargingTelemetrySample> {
+    const [battRaw, sysfsRaw] = await Promise.all([
+      this.shell('dumpsys battery'),
+      this.shell(
+        [
+          'echo "CYCLE=$(cat /sys/class/power_supply/battery/cycle_count 2>/dev/null || true)"',
+          'echo "CFULL=$(cat /sys/class/power_supply/battery/charge_full 2>/dev/null || true)"',
+          'echo "CDESIGN=$(cat /sys/class/power_supply/battery/charge_full_design 2>/dev/null || true)"',
+          'echo "CURR=$(cat /sys/class/power_supply/battery/current_now 2>/dev/null || true)"',
+          'echo "VOLT=$(cat /sys/class/power_supply/battery/voltage_now 2>/dev/null || true)"',
+          'echo "USBTYPE=$(cat /sys/class/power_supply/usb/real_type 2>/dev/null || cat /sys/class/power_supply/usb/type 2>/dev/null || true)"',
+          'echo "FAST=$(cat /sys/class/power_supply/usb/fast_charger_mode 2>/dev/null || true)"',
+        ].join('; ')
+      ),
+    ]);
+
+    const numMatch = (src: string, re: RegExp): number | null => {
+      const m = src.match(re);
+      if (!m) return null;
+      const n = Number(m[1]);
+      return Number.isFinite(n) ? n : null;
+    };
+
+    const readKv = (key: string): number | null => {
+      const m = sysfsRaw.match(new RegExp(`^${key}=(-?\\d+)`, 'm'));
+      if (!m) return null;
+      const n = Number(m[1]);
+      return Number.isFinite(n) ? n : null;
+    };
+
+    const readStrKv = (key: string): string => {
+      const m = sysfsRaw.match(new RegExp(`^${key}=(.*)$`, 'm'));
+      return m ? m[1].trim() : '';
+    };
+
+    const level = numMatch(battRaw, /level:\s*(\d+)/i);
+    const tempTenths = numMatch(battRaw, /temperature:\s*(-?\d+)/i);
+    const batteryTempC =
+      tempTenths !== null ? Math.round((tempTenths / 10) * 10) / 10 : null;
+    const dumpVoltMv = numMatch(battRaw, /voltage:\s*(\d+)/i);
+    const rawSysfsVolt = readKv('VOLT');
+    const voltageMv =
+      dumpVoltMv !== null && dumpVoltMv > 0
+        ? dumpVoltMv
+        : rawSysfsVolt !== null && rawSysfsVolt > 0
+        ? Math.round(rawSysfsVolt > 20000 ? rawSysfsVolt / 1000 : rawSysfsVolt)
+        : null;
+
+    const statusCode = numMatch(battRaw, /status:\s*(\d+)/i);
+    const isAc = /AC powered:\s*true/i.test(battRaw);
+    const isUsb = /USB powered:\s*true/i.test(battRaw);
+    const isWireless = /Wireless powered:\s*true/i.test(battRaw);
+    const isCharging = statusCode === 2 || statusCode === 5 || isAc || isUsb || isWireless;
+
+    const statusMap: Record<number, string> = {
+      2: 'Mengisi Daya',
+      3: 'Tidak Mengisi (Baterai)',
+      4: 'Tidak Mengisi',
+      5: 'Penuh',
+    };
+
+    const rawCurr = readKv('CURR');
+    const currentMa =
+      rawCurr !== null
+        ? Math.round(Math.abs(rawCurr) > 15000 ? rawCurr / 1000 : rawCurr)
+        : null;
+
+    const signedPowerWatts =
+      currentMa !== null && voltageMv !== null
+        ? Math.round(((Math.abs(currentMa) / 1000) * (voltageMv / 1000)) * 10) / 10
+        : null;
+    const wattageW = signedPowerWatts;
+
+    const chargeCounterRaw = numMatch(battRaw, /Charge counter:\s*(\d+)/i);
+    const chargeCounterMah =
+      chargeCounterRaw !== null && chargeCounterRaw > 0
+        ? Math.round(
+            chargeCounterRaw > 50000 ? chargeCounterRaw / 1000 : chargeCounterRaw
+          )
+        : null;
+    const rawFull = readKv('CFULL');
+    const chargeFullMah =
+      rawFull !== null && rawFull > 0
+        ? Math.round(rawFull > 50000 ? rawFull / 1000 : rawFull)
+        : null;
+    const rawDesign = readKv('CDESIGN');
+    const designCapacityMah =
+      rawDesign !== null && rawDesign > 1000
+        ? Math.round(rawDesign > 50000 ? rawDesign / 1000 : rawDesign)
+        : 5000;
+
+    let estimatedFullMah: number | null = chargeFullMah;
+    if (
+      estimatedFullMah === null &&
+      chargeCounterMah !== null &&
+      level !== null &&
+      level >= 15
+    ) {
+      estimatedFullMah = Math.round((chargeCounterMah / level) * 100);
+    }
+
+    const healthPercent =
+      estimatedFullMah !== null && designCapacityMah > 0
+        ? Math.max(
+            1,
+            Math.min(100, Math.round((estimatedFullMah / designCapacityMah) * 100))
+          )
+        : null;
+
+    const cycleCount = readKv('CYCLE');
+    const usbTypeRaw = readStrKv('USBTYPE');
+    const fastModeRaw = readStrKv('FAST');
+
+    let chargeProtocol = 'Baterai (Discharging)';
+    if (statusCode === 5) {
+      chargeProtocol = 'Penuh (Trickle/Stop)';
+    } else if (isCharging) {
+      if (
+        (wattageW !== null && wattageW >= 24) ||
+        /pd_pps|turbo|mi_turbo|hvdcp/i.test(usbTypeRaw) ||
+        fastModeRaw === '1'
+      ) {
+        chargeProtocol = 'Mi Turbo Charge / PPS (~33W)';
+      } else if ((wattageW !== null && wattageW >= 12) || /pd|dcp/i.test(usbTypeRaw)) {
+        chargeProtocol = 'Fast Charging (~15W–18W)';
+      } else if (isUsb) {
+        chargeProtocol = 'USB Data / Reguler';
+      } else {
+        chargeProtocol = 'Pengisian Standar AC';
+      }
+    }
+
+    const capturedAtMs = Date.now();
+    const timestamp = new Date(capturedAtMs).toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+
+    return {
+      level,
+      batteryTempC,
+      voltageMv,
+      currentMa,
+      wattageW,
+      isCharging,
+      statusText: (statusCode && statusMap[statusCode]) || (isCharging ? 'Mengisi Daya' : 'Baterai'),
+      chargeProtocol,
+      usbTypeRaw: usbTypeRaw || (isAc ? 'AC' : isUsb ? 'USB' : 'Battery'),
+      estimatedFullMah,
+      designCapacityMah,
+      healthPercent,
+      cycleCount,
+      capturedAtMs,
+      timestamp,
+    };
+  }
+
+  public async captureSystemSettingsSnapshot(): Promise<SystemSettingsSnapshot> {
+    const [settingsOut, densityInfo, sizeInfo] = await Promise.all([
+      this.shell(
+        [
+          'echo "WIN_ANIM=$(settings get global window_animation_scale 2>/dev/null || true)"',
+          'echo "TRANS_ANIM=$(settings get global transition_animation_scale 2>/dev/null || true)"',
+          'echo "ANIM_DUR=$(settings get global animator_duration_scale 2>/dev/null || true)"',
+          'echo "USER_RR=$(settings get system user_refresh_rate 2>/dev/null || true)"',
+          'echo "MIN_RR=$(settings get system min_refresh_rate 2>/dev/null || true)"',
+          'echo "PEAK_RR=$(settings get system peak_refresh_rate 2>/dev/null || true)"',
+          'echo "SPEED_MODE=$(settings get system speed_mode 2>/dev/null || true)"',
+          'echo "DNS_MODE=$(settings get global private_dns_mode 2>/dev/null || true)"',
+          'echo "DNS_HOST=$(settings get global private_dns_specifier 2>/dev/null || true)"',
+          'echo "WIFI_SCAN=$(settings get global wifi_scan_always_enabled 2>/dev/null || true)"',
+          'echo "BLE_SCAN=$(settings get global ble_scan_always_enabled 2>/dev/null || true)"',
+          'echo "HEADS_UP=$(settings get global heads_up_notifications_enabled 2>/dev/null || true)"',
+          'echo "BRIGHT_MODE=$(settings get system screen_brightness_mode 2>/dev/null || true)"',
+          'echo "FREEZER=$(settings get global cached_apps_freezer 2>/dev/null || true)"',
+          'echo "MIUI_EXTM=$(settings get global persist.sys.miui.extm.enable 2>/dev/null || true)"',
+        ].join('; ')
+      ),
+      this.getDisplayDensity(),
+      this.getDisplaySize(),
+    ]);
+
+    const readRaw = (key: string): string | null => {
+      const m = settingsOut.match(new RegExp(`^${key}=(.*)$`, 'm'));
+      if (!m) return null;
+      const val = m[1].trim();
+      if (!val || val === 'null' || val === 'None') return null;
+      return val;
+    };
+
+    const readNum = (key: string, min: number, max: number): number | null => {
+      const raw = readRaw(key);
+      if (raw === null) return null;
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n < min || n > max) return null;
+      return Math.round(n * 100) / 100;
+    };
+
+    const dnsModeRaw = readRaw('DNS_MODE');
+    const dnsMode =
+      dnsModeRaw === 'off' || dnsModeRaw === 'opportunistic' || dnsModeRaw === 'hostname'
+        ? dnsModeRaw
+        : null;
+    const dnsHostRaw = readRaw('DNS_HOST');
+    const dnsHost =
+      dnsHostRaw && isValidDnsHostname(dnsHostRaw) ? dnsHostRaw : null;
+
+    const freezerRaw = readRaw('FREEZER');
+    const cachedAppsFreezer =
+      freezerRaw === 'enabled' || freezerRaw === 'disabled' || freezerRaw === 'default'
+        ? freezerRaw
+        : null;
+
+    const capturedAtMs = Date.now();
+    return {
+      id: `snap_${capturedAtMs}_${Math.random().toString(36).slice(2, 6)}`,
+      label: `Snapshot ${new Date(capturedAtMs).toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+      })}`,
+      capturedAtMs,
+      capturedAtLabel: new Date(capturedAtMs).toLocaleString('id-ID'),
+      physicalDensity: densityInfo.physical,
+      overrideDensity: densityInfo.override,
+      physicalSize: sizeInfo.physical,
+      overrideSize: sizeInfo.override,
+      windowAnimationScale: readNum('WIN_ANIM', 0, 10),
+      transitionAnimationScale: readNum('TRANS_ANIM', 0, 10),
+      animatorDurationScale: readNum('ANIM_DUR', 0, 10),
+      userRefreshRate: readNum('USER_RR', 30, 144),
+      minRefreshRate: readNum('MIN_RR', 30, 144),
+      peakRefreshRate: readNum('PEAK_RR', 30, 144),
+      speedMode: readNum('SPEED_MODE', 0, 1),
+      privateDnsMode: dnsMode,
+      privateDnsSpecifier: dnsHost,
+      wifiScanAlwaysEnabled: readNum('WIFI_SCAN', 0, 1),
+      bleScanAlwaysEnabled: readNum('BLE_SCAN', 0, 1),
+      headsUpEnabled: readNum('HEADS_UP', 0, 1),
+      screenBrightnessMode: readNum('BRIGHT_MODE', 0, 1),
+      cachedAppsFreezer,
+      miuiExtmEnable: readNum('MIUI_EXTM', 0, 1),
+    };
+  }
+
   public async scanLargeFiles(minSizeMb = 50): Promise<LargeSdcardFile[]> {
     const safeMin = Math.max(5, Math.min(2048, Math.round(minSizeMb)));
     const out = await this.shell(
@@ -4332,3 +4578,159 @@ const INSPECTED_APP_OPS: Array<{ op: string; label: string }> = [
 ];
 
 const ALLOWED_APP_OPS_SET = new Set(INSPECTED_APP_OPS.map((item) => item.op));
+
+export interface ChargingTelemetrySample {
+  level: number | null;
+  batteryTempC: number | null;
+  voltageMv: number | null;
+  currentMa: number | null;
+  wattageW: number | null;
+  isCharging: boolean;
+  statusText: string;
+  chargeProtocol: string;
+  usbTypeRaw: string;
+  estimatedFullMah: number | null;
+  designCapacityMah: number;
+  healthPercent: number | null;
+  cycleCount: number | null;
+  capturedAtMs: number;
+  timestamp: string;
+}
+
+export interface SystemSettingsSnapshot {
+  id: string;
+  label: string;
+  capturedAtMs: number;
+  capturedAtLabel: string;
+  physicalDensity: number | null;
+  overrideDensity: number | null;
+  physicalSize: string | null;
+  overrideSize: string | null;
+  windowAnimationScale: number | null;
+  transitionAnimationScale: number | null;
+  animatorDurationScale: number | null;
+  userRefreshRate: number | null;
+  minRefreshRate: number | null;
+  peakRefreshRate: number | null;
+  speedMode: number | null;
+  privateDnsMode: 'off' | 'opportunistic' | 'hostname' | null;
+  privateDnsSpecifier: string | null;
+  wifiScanAlwaysEnabled: number | null;
+  bleScanAlwaysEnabled: number | null;
+  headsUpEnabled: number | null;
+  screenBrightnessMode: number | null;
+  cachedAppsFreezer: 'enabled' | 'disabled' | 'default' | null;
+  miuiExtmEnable: number | null;
+}
+
+export function buildRestoreCommandsFromSnapshot(
+  snap: SystemSettingsSnapshot
+): string[] {
+  const cmds: string[] = [];
+
+  if (
+    snap.overrideDensity !== null &&
+    Number.isInteger(snap.overrideDensity) &&
+    snap.overrideDensity >= 200 &&
+    snap.overrideDensity <= 640
+  ) {
+    cmds.push(`wm density ${snap.overrideDensity}`);
+  } else {
+    cmds.push('wm density reset');
+  }
+
+  if (snap.overrideSize && /^\d{3,4}x\d{3,4}$/.test(snap.overrideSize.trim())) {
+    cmds.push(`wm size ${snap.overrideSize.trim()}`);
+  } else {
+    cmds.push('wm size reset');
+  }
+
+  const safeScale = (val: number | null): number | null =>
+    typeof val === 'number' && Number.isFinite(val) && val >= 0 && val <= 10
+      ? Math.round(val * 100) / 100
+      : null;
+
+  const winAnim = safeScale(snap.windowAnimationScale);
+  const transAnim = safeScale(snap.transitionAnimationScale);
+  const animDur = safeScale(snap.animatorDurationScale);
+  if (winAnim !== null) cmds.push(`settings put global window_animation_scale ${winAnim}`);
+  if (transAnim !== null) cmds.push(`settings put global transition_animation_scale ${transAnim}`);
+  if (animDur !== null) cmds.push(`settings put global animator_duration_scale ${animDur}`);
+
+  const safeRr = (val: number | null): number | null =>
+    typeof val === 'number' && Number.isFinite(val) && val >= 30 && val <= 144
+      ? Math.round(val)
+      : null;
+
+  const userRr = safeRr(snap.userRefreshRate);
+  const minRr = safeRr(snap.minRefreshRate);
+  const peakRr = safeRr(snap.peakRefreshRate);
+  if (userRr !== null) {
+    cmds.push(`settings put system user_refresh_rate ${userRr}`);
+  } else {
+    cmds.push('settings delete system user_refresh_rate');
+  }
+  if (minRr !== null) {
+    cmds.push(`settings put system min_refresh_rate ${minRr}`);
+  } else {
+    cmds.push('settings delete system min_refresh_rate');
+  }
+  if (peakRr !== null) {
+    cmds.push(`settings put system peak_refresh_rate ${peakRr}`);
+  } else {
+    cmds.push('settings delete system peak_refresh_rate');
+  }
+
+  if (snap.speedMode === 0 || snap.speedMode === 1) {
+    cmds.push(`settings put system speed_mode ${snap.speedMode}`);
+  }
+
+  if (snap.privateDnsMode === 'off' || snap.privateDnsMode === 'opportunistic') {
+    cmds.push(`settings put global private_dns_mode ${snap.privateDnsMode}`);
+  } else if (
+    snap.privateDnsMode === 'hostname' &&
+    snap.privateDnsSpecifier &&
+    isValidDnsHostname(snap.privateDnsSpecifier)
+  ) {
+    cmds.push('settings put global private_dns_mode hostname');
+    cmds.push(
+      `settings put global private_dns_specifier ${snap.privateDnsSpecifier.trim()}`
+    );
+  }
+
+  if (snap.wifiScanAlwaysEnabled === 0 || snap.wifiScanAlwaysEnabled === 1) {
+    cmds.push(`settings put global wifi_scan_always_enabled ${snap.wifiScanAlwaysEnabled}`);
+  }
+  if (snap.bleScanAlwaysEnabled === 0 || snap.bleScanAlwaysEnabled === 1) {
+    cmds.push(`settings put global ble_scan_always_enabled ${snap.bleScanAlwaysEnabled}`);
+  }
+  if (snap.headsUpEnabled === 0 || snap.headsUpEnabled === 1) {
+    cmds.push(
+      `settings put global heads_up_notifications_enabled ${snap.headsUpEnabled}`
+    );
+  }
+  if (snap.screenBrightnessMode === 0 || snap.screenBrightnessMode === 1) {
+    cmds.push(`settings put system screen_brightness_mode ${snap.screenBrightnessMode}`);
+  }
+  if (
+    snap.cachedAppsFreezer === 'enabled' ||
+    snap.cachedAppsFreezer === 'disabled' ||
+    snap.cachedAppsFreezer === 'default'
+  ) {
+    cmds.push(`settings put global cached_apps_freezer ${snap.cachedAppsFreezer}`);
+  } else {
+    cmds.push('settings delete global cached_apps_freezer');
+  }
+  if (snap.miuiExtmEnable === 0 || snap.miuiExtmEnable === 1) {
+    cmds.push(`settings put global persist.sys.miui.extm.enable ${snap.miuiExtmEnable}`);
+  }
+
+  // Always reset fixed performance mode & schedutil governor when rolling back
+  cmds.push(
+    'cmd power set-fixed-performance-mode-enabled false',
+    'cmd notification set_dnd off',
+    'for g in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do echo schedutil > "$g" 2>/dev/null || true; done'
+  );
+
+  return cmds;
+}

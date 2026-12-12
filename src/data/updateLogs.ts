@@ -27,6 +27,22 @@ export const UPDATE_CATEGORIES: Array<'Semua' | UpdateCategory> = [
 ];
 
 export const UPDATE_LOGS: UpdateLogItem[] = [
+  // === v2.22 ===
+  {
+    id: 'v2.22-gaming-pipeline-throttling-charging-snapshot',
+    version: 'v2.22',
+    batchTitle: 'Pipeline Pra-Gaming 1-Klik, Laporan Throttling, Grafik Charging 33W & Snapshot Sistem',
+    category: 'Optimasi & Layar',
+    title: 'Alur Otomatis Pra-Gaming, Analisis Throttling Gaming, Monitor 33W & Rollback Snapshot',
+    description:
+      'Menghadirkan empat peningkatan besar berbasis ADB WebUSB: Pipeline Pra-Gaming 1-Klik, Laporan Sesi Gaming beserta Deteksi Throttling CPU & perbandingan Sebelum-vs-Sesudah, Grafik Kecepatan Pengisian Daya 33W Turbo Charge (Recharts), serta Snapshot & Restore Pengaturan Sistem.',
+    highlights: [
+      'Pipeline Pra-Gaming 1-Klik menjalankan nonaktif sementara background MIUI aman, menerapkan Gaming Booster preset pilihan, opsional ambil snapshot sistem, dan otomatis membuka Floating FPS Gaming HUD',
+      'Laporan Sesi Gaming merekam durasi main, Avg/Min/1% Low FPS, kenaikan suhu SoC/baterai, penurunan clock CPU, mendeteksi Thermal Throttling otomatis, serta mendukung ekspor CSV & komparasi dua sesi',
+      'Monitor Pengisian Daya 33W menampilkan kurva Watt, mA, Volt, level baterai, dan suhu secara real-time dengan penanda target 33W Turbo / 18W Fast',
+      'Snapshot & Restore Sistem mencadangkan DPI, resolusi, refresh rate, animasi, Speed Mode, dan Private DNS untuk pemulihan instan via USB maupun skrip .bat/.sh',
+    ],
+  },
   // === v2.21 ===
   {
     id: 'v2.21-gaming-background-miui-debloat-preset',

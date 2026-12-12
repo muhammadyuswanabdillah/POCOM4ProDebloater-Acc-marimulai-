@@ -16,6 +16,11 @@ import {
   FloatingFpsOverlay,
 } from './components/FloatingFpsOverlay';
 import { APP_SNAPSHOTS_STORAGE_KEY } from './components/AppDiffTracker';
+import { GAMING_SESSION_REPORTS_STORAGE_KEY } from './components/GamingSessionReportPanel';
+import {
+  SYSTEM_SNAPSHOTS_STORAGE_KEY,
+  saveSystemSnapshotEntry,
+} from './components/SystemSnapshotPanel';
 import {
   UsbConnectionModalState,
   UsbConnectionStepsModal,
@@ -64,6 +69,7 @@ import {
   AppOpEntry,
   AudioBluetoothState,
   BatteryDiagnosticsData,
+  ChargingTelemetrySample,
   ContactBackupResult,
   CustomRomReadinessInfo,
   DefaultRoleInfo,
@@ -82,6 +88,7 @@ import {
   ShizukuStatusInfo,
   SpecialAccessEntry,
   SurfaceFlingerFloatingSample,
+  SystemSettingsSnapshot,
   ThermalFpsSnapshot,
   WarrantyImeiInfo,
   WebAdbClient,
@@ -109,6 +116,7 @@ const STORAGE_KEYS = {
   adChecklist: 'poco_debloat_ad_steps_v1',
   autoBackup: 'poco_debloat_autobackup_v1',
   thermalHistory30m: 'poco_thermal_history_30m_v1',
+  chargingHistory30m: 'poco_charging_history_30m_v1',
 };
 
 const THERMAL_RETENTION_MS = 30 * 60 * 1000;
@@ -140,6 +148,37 @@ function loadSavedThermalHistory30m(): ThermalFpsSnapshot[] {
         typeof item.timestamp === 'string'
     );
     return pruneThermalHistory30m(valid);
+  } catch {
+    return [];
+  }
+}
+
+function pruneChargingHistory30m(
+  items: ChargingTelemetrySample[],
+  nowMs = Date.now()
+): ChargingTelemetrySample[] {
+  const cutoffMs = nowMs - THERMAL_RETENTION_MS;
+  return items
+    .filter(
+      (item) =>
+        typeof item.capturedAtMs !== 'number' || item.capturedAtMs >= cutoffMs
+    )
+    .slice(-MAX_THERMAL_HISTORY_SAMPLES);
+}
+
+function loadSavedChargingHistory30m(): ChargingTelemetrySample[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.chargingHistory30m);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const valid = parsed.filter(
+      (item): item is ChargingTelemetrySample =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof item.timestamp === 'string'
+    );
+    return pruneChargingHistory30m(valid);
   } catch {
     return [];
   }
@@ -307,6 +346,27 @@ function AppContent() {
       // Ignore storage quota errors
     }
   }, [thermalHistory]);
+
+  const [chargingSample, setChargingSample] =
+    useState<ChargingTelemetrySample | null>(null);
+  const [chargingHistory, setChargingHistory] = useState<
+    ChargingTelemetrySample[]
+  >(() => loadSavedChargingHistory30m());
+
+  useEffect(() => {
+    try {
+      if (chargingHistory.length === 0) {
+        localStorage.removeItem(STORAGE_KEYS.chargingHistory30m);
+      } else {
+        localStorage.setItem(
+          STORAGE_KEYS.chargingHistory30m,
+          JSON.stringify(pruneChargingHistory30m(chargingHistory))
+        );
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [chargingHistory]);
   const [foregroundActivity, setForegroundActivity] =
     useState<ForegroundActivityInfo | null>(null);
   const [largeFiles, setLargeFiles] = useState<LargeSdcardFile[] | null>(null);
@@ -626,6 +686,8 @@ function AppContent() {
     setPingOutput(null);
     setThermalFps(null);
     setThermalHistory([]);
+    setChargingSample(null);
+    setChargingHistory([]);
     setForegroundActivity(null);
     setLargeFiles(null);
     setSpecialAccessEntries(null);
@@ -2709,6 +2771,8 @@ function AppContent() {
       try {
         localStorage.removeItem('poco_debloater_adb_rsa_v1');
         localStorage.removeItem(APP_SNAPSHOTS_STORAGE_KEY);
+        localStorage.removeItem(GAMING_SESSION_REPORTS_STORAGE_KEY);
+        localStorage.removeItem(SYSTEM_SNAPSHOTS_STORAGE_KEY);
       } catch {
         // Ignore
       }
@@ -3028,6 +3092,97 @@ function AppContent() {
         }
       } finally {
         if (!silent) setIsExecuting(false);
+      }
+    },
+    [finishProcess, startProcess]
+  );
+
+  const handleSampleCharging = useCallback(
+    async (silent = false) => {
+      const client = adbRef.current;
+      if (!client || !client.isConnected()) return;
+
+      const nId = silent
+        ? null
+        : startProcess(
+            'Ukur Daya Pengisian 33W',
+            'Membaca sensor arus, tegangan, watt & suhu baterai...'
+          );
+      if (!silent) setIsExecuting(true);
+      try {
+        if (!silent) await waitBriefUiBeat(70);
+        const snap = await client.getChargingTelemetrySample();
+        setChargingSample(snap);
+        setChargingHistory((prev) => {
+          const next =
+            prev.length > 0 &&
+            prev[prev.length - 1].timestamp === snap.timestamp
+              ? [...prev.slice(0, -1), snap]
+              : [...prev, snap];
+          return pruneChargingHistory30m(next, snap.capturedAtMs);
+        });
+        if (nId) {
+          const msg = `${snap.wattageW !== null ? `${snap.wattageW.toFixed(1)}W` : '-'} · ${snap.currentMa ?? '-'} mA · ${snap.level ?? '-'}% (${snap.chargeProtocol})`;
+          appendLog('charging 33W sample', msg, 'info');
+          finishProcess(nId, 'success', msg);
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Gagal membaca telemetri pengisian daya.';
+        if (nId) {
+          appendLog('charging telemetry', msg, 'error');
+          finishProcess(nId, 'error', msg);
+        }
+      } finally {
+        if (!silent) setIsExecuting(false);
+      }
+    },
+    [finishProcess, startProcess]
+  );
+
+  const handleResetChargingHistory = useCallback(() => {
+    setChargingHistory([]);
+    setChargingSample(null);
+    try {
+      localStorage.removeItem(STORAGE_KEYS.chargingHistory30m);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const handleCaptureSystemSnapshot = useCallback(
+    async (customLabel?: string): Promise<SystemSettingsSnapshot | null> => {
+      const client = adbRef.current;
+      if (!client || !client.isConnected()) return null;
+
+      const nId = startProcess(
+        'Ambil Snapshot Pengaturan Sistem',
+        'Membaca DPI, resolusi, refresh rate, animasi, dan DNS...'
+      );
+      setIsExecuting(true);
+      try {
+        await waitBriefUiBeat(80);
+        const rawSnap = await client.captureSystemSettingsSnapshot();
+        const snap: SystemSettingsSnapshot = customLabel?.trim()
+          ? { ...rawSnap, label: customLabel.trim() }
+          : rawSnap;
+        saveSystemSnapshotEntry(snap);
+        const msg = `Snapshot "${snap.label}" tersimpan (DPI ${snap.overrideDensity ?? snap.physicalDensity ?? 'Bawaan'}, ${snap.peakRefreshRate ?? snap.userRefreshRate ?? 'Auto'}Hz).`;
+        appendLog('capture system snapshot', msg, 'info');
+        finishProcess(nId, 'success', msg);
+        return snap;
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Gagal mengambil snapshot pengaturan sistem.';
+        appendLog('capture system snapshot', msg, 'error');
+        finishProcess(nId, 'error', msg);
+        return null;
+      } finally {
+        setIsExecuting(false);
       }
     },
     [finishProcess, startProcess]
@@ -4930,6 +5085,11 @@ function AppContent() {
                       setFloatingFpsSample(null);
                     }}
                     onTogglePhoneRefreshOverlay={handleTogglePhoneRefreshOverlay}
+                    chargingSample={chargingSample}
+                    chargingHistory={chargingHistory}
+                    onSampleCharging={handleSampleCharging}
+                    onResetChargingHistory={handleResetChargingHistory}
+                    onCaptureSystemSnapshot={handleCaptureSystemSnapshot}
                   />
                 )}
 
