@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Header, ActiveTab } from './components/Header';
 import { PackageManager } from './components/PackageManager';
 import { ExecutionSidebar, LogEntry } from './components/ExecutionSidebar';
@@ -72,6 +72,8 @@ import {
   ChargingTelemetrySample,
   ContactBackupResult,
   CustomRomReadinessInfo,
+  DebloatSessionTelemetryPoint,
+  DebloatTelemetryEventKind,
   DefaultRoleInfo,
   DeviceUserProfile,
   FocusReadabilityState,
@@ -117,6 +119,7 @@ const STORAGE_KEYS = {
   autoBackup: 'poco_debloat_autobackup_v1',
   thermalHistory30m: 'poco_thermal_history_30m_v1',
   chargingHistory30m: 'poco_charging_history_30m_v1',
+  debloatRamSoc30m: 'poco_debloat_ram_soc_history_v1',
 };
 
 const THERMAL_RETENTION_MS = 30 * 60 * 1000;
@@ -184,6 +187,39 @@ function loadSavedChargingHistory30m(): ChargingTelemetrySample[] {
   }
 }
 
+function pruneDebloatTelemetry30m(
+  items: DebloatSessionTelemetryPoint[],
+  nowMs = Date.now()
+): DebloatSessionTelemetryPoint[] {
+  const cutoffMs = nowMs - THERMAL_RETENTION_MS;
+  return items
+    .filter(
+      (item) =>
+        typeof item.capturedAtMs !== 'number' || item.capturedAtMs >= cutoffMs
+    )
+    .slice(-MAX_THERMAL_HISTORY_SAMPLES);
+}
+
+function loadSavedDebloatTelemetry30m(): DebloatSessionTelemetryPoint[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.debloatRamSoc30m);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const valid = parsed.filter(
+      (item): item is DebloatSessionTelemetryPoint =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof item.id === 'string' &&
+        typeof item.timestamp === 'string' &&
+        typeof item.capturedAtMs === 'number'
+    );
+    return pruneDebloatTelemetry30m(valid);
+  } catch {
+    return [];
+  }
+}
+
 function getPresetIds(preset: PresetId, model: DeviceModel): string[] {
   return POCO_PACKAGES.filter(
     (pkg) =>
@@ -203,6 +239,45 @@ function nowTimeLabel(): string {
   });
 }
 
+const MAIN_TAB_ORDER: ActiveTab[] = [
+  'packages',
+  'backup',
+  'ads',
+  'performance',
+  'security',
+  'guide',
+  'changelog',
+];
+
+const MAIN_TAB_VARIANTS = {
+  enter: (dir: number) => ({
+    opacity: 0,
+    x: dir === 0 ? 0 : dir > 0 ? 18 : -18,
+    y: 3,
+    scale: 0.994,
+  }),
+  center: {
+    opacity: 1,
+    x: 0,
+    y: 0,
+    scale: 1,
+    transition: {
+      duration: 0.22,
+      ease: [0.16, 1, 0.3, 1] as const,
+    },
+  },
+  exit: (dir: number) => ({
+    opacity: 0,
+    x: dir === 0 ? 0 : dir > 0 ? -14 : 14,
+    y: -2,
+    scale: 0.996,
+    transition: {
+      duration: 0.14,
+      ease: [0.4, 0, 1, 1] as const,
+    },
+  }),
+};
+
 function AppContent() {
   const {
     startProcess,
@@ -211,7 +286,21 @@ function AppContent() {
     notifyQuickProcess,
     confirmAction,
   } = useProcessNotification();
-  const [activeTab, setActiveTab] = useState<ActiveTab>('packages');
+  const [activeTab, setActiveTabState] = useState<ActiveTab>('packages');
+  const [tabDirection, setTabDirection] = useState<number>(1);
+
+  const setActiveTab = useCallback(
+    (nextTab: ActiveTab) => {
+      setActiveTabState((prev) => {
+        if (prev === nextTab) return prev;
+        const prevIdx = MAIN_TAB_ORDER.indexOf(prev);
+        const nextIdx = MAIN_TAB_ORDER.indexOf(nextTab);
+        setTabDirection(nextIdx >= prevIdx ? 1 : -1);
+        return nextTab;
+      });
+    },
+    []
+  );
 
   const [model, setModel] = useState<DeviceModel>(() => {
     try {
@@ -367,6 +456,63 @@ function AppContent() {
       // Ignore storage quota errors
     }
   }, [chargingHistory]);
+
+  const [debloatTelemetryHistory, setDebloatTelemetryHistory] = useState<
+    DebloatSessionTelemetryPoint[]
+  >(() => loadSavedDebloatTelemetry30m());
+
+  useEffect(() => {
+    try {
+      if (debloatTelemetryHistory.length === 0) {
+        localStorage.removeItem(STORAGE_KEYS.debloatRamSoc30m);
+      } else {
+        localStorage.setItem(
+          STORAGE_KEYS.debloatRamSoc30m,
+          JSON.stringify(pruneDebloatTelemetry30m(debloatTelemetryHistory))
+        );
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [debloatTelemetryHistory]);
+
+  const recordDebloatTelemetryPoint = useCallback(
+    async (
+      client: WebAdbClient,
+      meta?: {
+        eventKind?: DebloatTelemetryEventKind;
+        eventLabel?: string;
+        packagesAffected?: number;
+      }
+    ): Promise<DebloatSessionTelemetryPoint | null> => {
+      try {
+        const snap = await client.getThermalAndFpsTelemetry();
+        const nowMs = snap.capturedAtMs ?? Date.now();
+        const point: DebloatSessionTelemetryPoint = {
+          id: `${nowMs}-${Math.random().toString(36).slice(2, 7)}`,
+          timestamp: snap.timestamp,
+          capturedAtMs: nowMs,
+          memTotalMb: snap.memTotalMb ?? null,
+          memAvailableMb: snap.memAvailableMb ?? null,
+          memUsedMb: snap.memUsedMb ?? null,
+          memUsedPct: snap.memUsedPct ?? null,
+          socTempC: snap.socTempC ?? null,
+          batteryTempC: snap.batteryTempC ?? null,
+          cpuBigMhz: snap.cpuBigMhz ?? null,
+          eventKind: meta?.eventKind ?? 'sample',
+          eventLabel: meta?.eventLabel,
+          packagesAffected: meta?.packagesAffected,
+        };
+        setDebloatTelemetryHistory((prev) =>
+          pruneDebloatTelemetry30m([...prev, point], nowMs)
+        );
+        return point;
+      } catch {
+        return null;
+      }
+    },
+    []
+  );
   const [foregroundActivity, setForegroundActivity] =
     useState<ForegroundActivityInfo | null>(null);
   const [largeFiles, setLargeFiles] = useState<LargeSdcardFile[] | null>(null);
@@ -1706,6 +1852,16 @@ function AppContent() {
 
     try {
       await waitBriefUiBeat();
+      const shortModeLabel =
+        mode === 'uninstall'
+          ? 'Debloat'
+          : mode === 'disable'
+          ? 'Disable'
+          : 'Restore';
+      await recordDebloatTelemetryPoint(client, {
+        eventKind: 'baseline',
+        eventLabel: `Pra-${shortModeLabel}`,
+      });
       for (let i = 0; i < selectedIds.length; i++) {
         const pkgId = selectedIds[i];
         const pkg = allPackages.find((p) => p.id === pkgId);
@@ -1766,6 +1922,16 @@ function AppContent() {
       progressProcess(nId, 'Menyinkronkan daftar paket terbaru...', 95);
       await reloadBackups();
       await scanInstalledPackages(client);
+      await recordDebloatTelemetryPoint(client, {
+        eventKind:
+          mode === 'uninstall'
+            ? 'debloat'
+            : mode === 'disable'
+            ? 'disable'
+            : 'restore',
+        eventLabel: `Pasca-${shortModeLabel}`,
+        packagesAffected: successCount,
+      });
       finishProcess(
         nId,
         failCount > 0 && successCount === 0 ? 'error' : 'success',
@@ -1813,6 +1979,10 @@ function AppContent() {
         const out = await client.shell(cmd);
         appendLog(cmd, out || `${title}: diterapkan`, 'ok');
       }
+      await recordDebloatTelemetryPoint(client, {
+        eventKind: 'tweak',
+        eventLabel: title.slice(0, 28),
+      });
       finishProcess(
         nId,
         'success',
@@ -2783,6 +2953,7 @@ function AppContent() {
       setCustomPackages([]);
       setSelectedIds(getPresetIds('recommended', model));
       setCompletedAdSteps([]);
+      setDebloatTelemetryHistory([]);
       setLogs([]);
 
       finishProcess(
@@ -3096,6 +3267,51 @@ function AppContent() {
     },
     [finishProcess, startProcess]
   );
+
+  const handleSampleDebloatTelemetry = useCallback(
+    async (silent = false) => {
+      const client = adbRef.current;
+      if (!client || !client.isConnected()) return;
+
+      const nId = silent
+        ? null
+        : startProcess(
+            'Ukur RAM & Suhu SoC Debloat',
+            'Membaca /proc/meminfo dan sensor suhu SoC via WebUSB ADB...'
+          );
+      if (!silent) setIsExecuting(true);
+      try {
+        if (!silent) await waitBriefUiBeat(70);
+        const point = await recordDebloatTelemetryPoint(client, {
+          eventKind: 'sample',
+        });
+        if (!point) {
+          throw new Error('Sensor RAM / SoC tidak merespons.');
+        }
+        if (nId) {
+          const msg = `RAM: ${point.memUsedMb ?? '-'} / ${point.memTotalMb ?? '-'} MB (${point.memUsedPct ?? '-'}%) · SoC: ${point.socTempC ?? '-'}°C`;
+          appendLog('/proc/meminfo & thermal_zone', msg, 'info');
+          finishProcess(nId, 'success', msg);
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Gagal membaca telemetri RAM & SoC.';
+        if (nId) {
+          appendLog('debloat ram/soc telemetry', msg, 'error');
+          finishProcess(nId, 'error', msg);
+        }
+      } finally {
+        if (!silent) setIsExecuting(false);
+      }
+    },
+    [finishProcess, recordDebloatTelemetryPoint, startProcess]
+  );
+
+  const handleResetDebloatTelemetry = useCallback(() => {
+    setDebloatTelemetryHistory([]);
+  }, []);
 
   const handleSampleCharging = useCallback(
     async (silent = false) => {
@@ -4846,14 +5062,16 @@ function AppContent() {
 
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
         <div className="grid grid-cols-1 xl:grid-cols-[1fr_380px] gap-6 items-start">
-          <div className="min-w-0">
-            <AnimatePresence mode="wait">
+          <div className="min-w-0 relative overflow-x-clip">
+            <AnimatePresence mode="popLayout" initial={false} custom={tabDirection}>
               <motion.div
                 key={activeTab}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
+                custom={tabDirection}
+                variants={MAIN_TAB_VARIANTS}
+                initial="enter"
+                animate="center"
+                exit="exit"
+                className="w-full will-change-transform"
               >
                 {activeTab === 'packages' && (
                   <PackageManager
@@ -5090,6 +5308,9 @@ function AppContent() {
                     onSampleCharging={handleSampleCharging}
                     onResetChargingHistory={handleResetChargingHistory}
                     onCaptureSystemSnapshot={handleCaptureSystemSnapshot}
+                    debloatTelemetryHistory={debloatTelemetryHistory}
+                    onSampleDebloatTelemetry={handleSampleDebloatTelemetry}
+                    onResetDebloatTelemetry={handleResetDebloatTelemetry}
                   />
                 )}
 
@@ -5178,8 +5399,10 @@ function AppContent() {
 
 export default function App() {
   return (
-    <ProcessNotificationProvider>
-      <AppContent />
-    </ProcessNotificationProvider>
+    <MotionConfig reducedMotion="user">
+      <ProcessNotificationProvider>
+        <AppContent />
+      </ProcessNotificationProvider>
+    </MotionConfig>
   );
 }

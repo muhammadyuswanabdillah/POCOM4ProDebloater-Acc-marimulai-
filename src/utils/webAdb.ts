@@ -1907,7 +1907,7 @@ export class WebAdbClient {
   }
 
   public async getThermalAndFpsTelemetry(): Promise<ThermalFpsSnapshot> {
-    const [battRaw, thermalRaw, freqRaw, sfRaw, hzRaw] = await Promise.all([
+    const [battRaw, thermalRaw, freqRaw, sfRaw, hzRaw, memRaw] = await Promise.all([
       this.shell('dumpsys battery | grep temperature | head -n 2'),
       this.shell(
         'for z in /sys/class/thermal/thermal_zone*; do t=$(cat "$z/type" 2>/dev/null); v=$(cat "$z/temp" 2>/dev/null); [ -n "$t" ] && [ -n "$v" ] && echo "$t|$v"; done | head -n 30'
@@ -1919,7 +1919,32 @@ export class WebAdbClient {
       this.shell(
         'echo "PEAK=$(settings get system peak_refresh_rate)"; echo "USER=$(settings get system user_refresh_rate)"; dumpsys display 2>/dev/null | grep -E "mRefreshRate|renderFrameRate" | head -n 3'
       ),
+      this.shell('head -n 8 /proc/meminfo'),
     ]);
+
+    const memNum = (re: RegExp): number | null => {
+      const m = memRaw.match(re);
+      if (!m) return null;
+      const n = Number(m[1]);
+      return Number.isFinite(n) ? n : null;
+    };
+    const memTotalKb = memNum(/MemTotal:\s*(\d+)/i);
+    const memAvailKb =
+      memNum(/MemAvailable:\s*(\d+)/i) ?? memNum(/MemFree:\s*(\d+)/i);
+    const memTotalMb =
+      memTotalKb !== null && memTotalKb > 0 ? Math.round(memTotalKb / 1024) : null;
+    const memAvailableMb =
+      memAvailKb !== null && memAvailKb >= 0
+        ? Math.round(memAvailKb / 1024)
+        : null;
+    const memUsedMb =
+      memTotalMb !== null && memAvailableMb !== null
+        ? Math.max(0, memTotalMb - memAvailableMb)
+        : null;
+    const memUsedPct =
+      memTotalMb !== null && memUsedMb !== null && memTotalMb > 0
+        ? Math.round((memUsedMb / memTotalMb) * 1000) / 10
+        : null;
 
     const battMatch = battRaw.match(/temperature:\s*(\d+)/i);
     const batteryTempC = battMatch ? Number(battMatch[1]) / 10 : null;
@@ -2013,6 +2038,10 @@ export class WebAdbClient {
       socTempC,
       cpuLittleMhz,
       cpuBigMhz,
+      memTotalMb,
+      memAvailableMb,
+      memUsedMb,
+      memUsedPct,
       thermalZones: thermalZones.slice(0, 8),
       capturedAtMs: Date.now(),
       timestamp: new Date().toLocaleTimeString('id-ID', {
@@ -4478,9 +4507,37 @@ export interface ThermalFpsSnapshot {
   socTempC: number | null;
   cpuLittleMhz: number | null;
   cpuBigMhz: number | null;
+  memTotalMb?: number | null;
+  memAvailableMb?: number | null;
+  memUsedMb?: number | null;
+  memUsedPct?: number | null;
   thermalZones: Array<{ name: string; tempC: number }>;
   capturedAtMs?: number;
   timestamp: string;
+}
+
+export type DebloatTelemetryEventKind =
+  | 'baseline'
+  | 'debloat'
+  | 'disable'
+  | 'restore'
+  | 'tweak'
+  | 'sample';
+
+export interface DebloatSessionTelemetryPoint {
+  id: string;
+  capturedAtMs: number;
+  timestamp: string;
+  memTotalMb: number | null;
+  memUsedMb: number | null;
+  memAvailableMb: number | null;
+  memUsedPct: number | null;
+  socTempC: number | null;
+  batteryTempC: number | null;
+  cpuBigMhz: number | null;
+  eventKind?: DebloatTelemetryEventKind;
+  eventLabel?: string;
+  packagesAffected?: number;
 }
 
 export interface SurfaceFlingerFloatingSample {

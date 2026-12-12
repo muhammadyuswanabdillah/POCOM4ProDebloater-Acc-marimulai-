@@ -176,20 +176,26 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
       recommended: calc('recommended'),
       'gaming-background': calc('gaming-background'),
       gaming: calc('gaming'),
+      'gaming-extreme': calc('gaming-extreme'),
+      'battery-max': calc('battery-max'),
     };
   }, [packages, model]);
 
   const handlePresetClick = async (preset: PresetId, label: string) => {
     const isDisablePreset = preset === 'gaming-background';
+    const isExtremePreset = preset === 'gaming-extreme';
     const stats = presetStats[preset];
     const confirmed = await confirmAction({
       title: `Terapkan Profil "${label}"?`,
       message: isDisablePreset
         ? `Sebanyak ${stats.count} layanan & aplikasi background MIUI yang aman akan otomatis dipilih untuk dinonaktifkan (Mode Disable) guna menstabilkan frame rate POCO M4 Pro.`
+        : isExtremePreset
+        ? `Sebanyak ${stats.count} paket bloatware & layanan opsional (termasuk Joyose, Scanner, System Apps Updater, SIM Activate, dan MIUI Wallpaper) akan otomatis dipilih ke mode Uninstall untuk ruang RAM & FPS maksimal.`
         : `Pilihan paket Anda saat ini akan diganti dengan ${stats.count} paket kurasi dari profil ini dan mode diatur ke Uninstall.`,
       confirmLabel: isDisablePreset
         ? 'Pilih & Mode Nonaktifkan'
         : 'Terapkan Profil',
+      tone: isExtremePreset ? 'danger' : 'default',
     });
     if (!confirmed) return;
     setActivePreset(preset);
@@ -312,7 +318,7 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
           <div className="text-xs font-semibold text-slate-300 mb-3">
             Profil Pembersihan Cepat
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             <button
               type="button"
               onClick={() =>
@@ -375,6 +381,38 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
               type="button"
               onClick={() =>
                 handlePresetClick(
+                  'battery-max',
+                  'Hemat Baterai Maksimal'
+                )
+              }
+              className={`text-left p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
+                activePreset === 'battery-max'
+                  ? 'border-sky-400 bg-sky-400/10'
+                  : 'border-slate-800 bg-[#0D1018] hover:border-sky-500/60'
+              }`}
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-slate-100">
+                    Hemat Baterai Maksimal
+                  </span>
+                  {activePreset === 'battery-max' && (
+                    <Check className="w-4 h-4 text-sky-400 shrink-0" />
+                  )}
+                </div>
+                <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
+                  Membersihkan layanan pemicu wakelock: Digital Wellbeing, Cuaca, Mi Health, scanner printer Wi-Fi, analitik, serta logger GNSS/MTK tanpa menyentuh fitur harian aman.
+                </p>
+              </div>
+              <div className="mt-3 pt-2 border-t border-slate-800/70 text-[11px] font-mono text-sky-300 tabular-nums">
+                {presetStats['battery-max'].count} paket aman · ~{presetStats['battery-max'].ramMb} MB · Uninstall
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                handlePresetClick(
                   'gaming-background',
                   'Gaming Background MIUI (Aman)'
                 )
@@ -424,11 +462,40 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
                   )}
                 </div>
                 <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
-                  Pembersihan paling agresif termasuk aplikasi sekunder &amp; Joyose untuk memaksimalkan sisa RAM bebas.
+                  Pembersihan agresif termasuk aplikasi sekunder &amp; Joyose untuk memaksimalkan sisa RAM bebas tanpa menyentuh wallpaper atau updater sistem.
                 </p>
               </div>
               <div className="mt-3 pt-2 border-t border-slate-800/70 text-[11px] font-mono text-slate-400 tabular-nums">
                 {presetStats.gaming.count} paket · ~{presetStats.gaming.ramMb} MB · Uninstall
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                handlePresetClick('gaming-extreme', 'Gaming Ekstrem')
+              }
+              className={`text-left p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
+                activePreset === 'gaming-extreme'
+                  ? 'border-rose-400 bg-rose-400/10'
+                  : 'border-slate-800 bg-[#0D1018] hover:border-rose-500/60'
+              }`}
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-slate-100">
+                    Gaming Ekstrem
+                  </span>
+                  {activePreset === 'gaming-extreme' && (
+                    <Check className="w-4 h-4 text-rose-400 shrink-0" />
+                  )}
+                </div>
+                <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
+                  Profil paling ekstrem untuk turnamen &amp; game berat: membersihkan seluruh bloatware, Joyose, Scanner, System Apps Updater, SIM Activate, dan MIUI Wallpaper.
+                </p>
+              </div>
+              <div className="mt-3 pt-2 border-t border-slate-800/70 text-[11px] font-mono text-rose-300 tabular-nums">
+                {presetStats['gaming-extreme'].count} paket · ~{presetStats['gaming-extreme'].ramMb} MB · Uninstall
               </div>
             </button>
           </div>

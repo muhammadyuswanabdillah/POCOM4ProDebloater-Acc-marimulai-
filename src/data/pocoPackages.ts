@@ -8,7 +8,9 @@ export type PresetId =
   | 'ads-only'
   | 'recommended'
   | 'gaming-background'
-  | 'gaming';
+  | 'gaming'
+  | 'gaming-extreme'
+  | 'battery-max';
 
 export interface PocoPackage {
   id: string;
@@ -91,7 +93,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 48,
     description: 'Mesin utama penampil iklan di aplikasi bawaan POCO/Xiaomi seperti File Manager, Music, Cleaner, dan folder aplikasi.',
-    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.miui.analytics',
@@ -101,7 +103,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 36,
     description: 'Layanan pelacakan aktivitas pengguna di latar belakang untuk keperluan analitik dan penargetan iklan.',
-    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.miui.daemon',
@@ -111,7 +113,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 42,
     description: 'Proses sistem yang terus mengumpulkan data diagnostik dan mengirim log secara berkala, memakan RAM dan baterai.',
-    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.miui.hybrid',
@@ -121,7 +123,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 34,
     description: 'Layanan aplikasi instan tanpa instalasi yang sering memicu pop-up iklan dari browser atau GetApps.',
-    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.miui.hybrid.accessory',
@@ -131,7 +133,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 18,
     description: 'Komponen pendukung untuk layanan Quick Apps.',
-    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.xiaomi.mipicks',
@@ -142,7 +144,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     ramImpactMb: 55,
     description: 'Toko aplikasi bawaan Xiaomi yang sering menampilkan notifikasi promo dan memperbarui aplikasi secara diam-diam.',
     sideEffect: 'Gunakan Google Play Store untuk semua pembaruan aplikasi.',
-    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.mi.globalminusscreen',
@@ -153,7 +155,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     ramImpactMb: 52,
     description: 'Halaman paling kiri di layar utama POCO Launcher yang memuat berita, widget belanja, dan rekomendasi aplikasi.',
     sideEffect: 'Anda bisa mengaktifkan Google Discover atau menonaktifkan Layar -1 di setelan POCO Launcher.',
-    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.miui.android.fashiongallery',
@@ -163,7 +165,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 40,
     description: 'Menampilkan berita bersponsor dan iklan artikel di layar kunci setiap kali layar dinyalakan.',
-    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.mfashiongallery.emag',
@@ -173,7 +175,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 35,
     description: 'Paket varian lain dari layanan iklan layar kunci Wallpaper Carousel pada ROM Global/Indonesia.',
-    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.xiaomi.glgm',
@@ -183,7 +185,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 45,
     description: 'Portal game bawaan yang sering mengirim notifikasi iklan dan promosi game kasual.',
-    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.miui.miservice',
@@ -193,7 +195,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 22,
     description: 'Aplikasi umpan balik dan pelaporan isu MIUI yang jarang digunakan pengguna harian.',
-    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.miui.bugreport',
@@ -203,7 +205,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 20,
     description: 'Layanan pengirim log crash ke server Xiaomi.',
-    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.miui.yellowpage',
@@ -213,7 +215,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 24,
     description: 'Direktori nomor layanan komersial yang terintegrasi dengan aplikasi telepon lama MIUI.',
-    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.xiaomi.ab',
@@ -223,7 +225,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 14,
     description: 'Layanan eksperimen dan pengumpulan metrik penggunaan fitur oleh Xiaomi.',
-    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.miui.systemAdSolution',
@@ -233,7 +235,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 28,
     description: 'Komponen iklan sistem tambahan yang hadir pada beberapa build MIUI 13/14.',
-    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.facebook.services',
@@ -243,7 +245,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 32,
     description: 'Layanan latar belakang Facebook bawaan pabrik yang tetap aktif meski aplikasi Facebook tidak terpasang.',
-    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.facebook.system',
@@ -253,7 +255,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 18,
     description: 'Layanan pembaru otomatis aplikasi keluarga Meta di latar belakang.',
-    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.facebook.appmanager',
@@ -263,7 +265,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 24,
     description: 'Manajer pembaruan latar belakang milik Facebook bawaan ROM.',
-    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.xiaomi.joyose',
@@ -274,7 +276,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     ramImpactMb: 44,
     description: 'Layanan sinkronisasi & manajemen profil Game Turbo serta komponen promosi bawaan.',
     sideEffect: 'Menghapus Joyose dapat menghilangkan pembatasan termal ringan (throttling) di game, namun beberapa fitur overlay Game Turbo bisa ikut nonaktif.',
-    presets: ['gaming'],
+    presets: ['gaming', 'gaming-extreme'],
   },
 
   // === BLOATWARE XIAOMI / POCO ===
@@ -286,7 +288,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 68,
     description: 'Browser bawaan Xiaomi yang penuh tab berita dan notifikasi iklan. Ganti dengan Chrome, Brave, atau Firefox.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.miui.videoplayer',
@@ -296,7 +298,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 54,
     description: 'Pemutar video bawaan dengan tab streaming dan iklan pop-up. Disarankan ganti ke VLC atau MX Player.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.miui.player',
@@ -306,7 +308,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 46,
     description: 'Pemutar musik bawaan dengan banyak banner iklan. Gunakan Musicolet atau Poweramp sebagai pengganti ringan.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.miui.cleanmaster',
@@ -317,7 +319,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     ramImpactMb: 38,
     description: 'Pembersih file sampah yang sering menampilkan iklan setelah selesai memindai.',
     sideEffect: 'Tombol "Pembersih" di aplikasi Keamanan tidak akan berfungsi; gunakan Files by Google untuk membersihkan sampah.',
-    presets: ['recommended', 'gaming-background', 'gaming'],
+    presets: ['recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.xiaomi.midrop',
@@ -327,7 +329,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 28,
     description: 'Aplikasi transfer file lokal Xiaomi. Aman dihapus jika Anda menggunakan Quick Share bawaan Android.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming', 'gaming-extreme'],
   },
   {
     id: 'com.mi.health',
@@ -338,7 +340,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     ramImpactMb: 34,
     description: 'Penghitung langkah dan kebugaran bawaan Xiaomi.',
     sideEffect: 'Jangan hapus jika Anda menghubungkan Mi Band / Redmi Watch ke aplikasi ini.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.miui.notes',
@@ -348,7 +350,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 26,
     description: 'Aplikasi catatan bawaan. Aman dihapus jika Anda menyimpan catatan di Google Keep atau Notion.',
-    presets: ['gaming'],
+    presets: ['gaming', 'gaming-extreme'],
   },
   {
     id: 'com.miui.compass',
@@ -358,7 +360,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 12,
     description: 'Aplikasi kompas standar bawaan MIUI.',
-    presets: ['gaming'],
+    presets: ['gaming', 'gaming-extreme'],
   },
   {
     id: 'com.miui.fm',
@@ -368,7 +370,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: '4g',
     ramImpactMb: 16,
     description: 'Aplikasi Radio FM bawaan pada POCO M4 Pro 4G (butuh headset kabel sebagai antena).',
-    presets: ['gaming'],
+    presets: ['gaming', 'gaming-extreme'],
   },
   {
     id: 'com.miui.fmservice',
@@ -378,7 +380,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: '4g',
     ramImpactMb: 12,
     description: 'Layanan latar belakang untuk Radio FM di POCO M4 Pro 4G.',
-    presets: ['gaming'],
+    presets: ['gaming', 'gaming-extreme'],
   },
   {
     id: 'com.xiaomi.payment',
@@ -388,7 +390,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 22,
     description: 'Sistem pembayaran virtual Xiaomi untuk layanan tema/konten berbayar di region tertentu.',
-    presets: ['recommended', 'gaming-background', 'gaming'],
+    presets: ['recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.mipay.wallet.in',
@@ -398,7 +400,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 20,
     description: 'Dompet digital Xiaomi yang tidak aktif digunakan di Indonesia.',
-    presets: ['recommended', 'gaming-background', 'gaming'],
+    presets: ['recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.miui.phrase',
@@ -408,7 +410,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 12,
     description: 'Fitur frasa teks cepat yang jarang dipakai pada keyboard.',
-    presets: ['recommended', 'gaming-background', 'gaming'],
+    presets: ['recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.miui.translation.kingsoft',
@@ -418,7 +420,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 15,
     description: 'Mesin terjemahan pihak ketiga bawaan Mi Browser dan Galeri.',
-    presets: ['recommended', 'gaming-background', 'gaming'],
+    presets: ['recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.miui.translation.youdao',
@@ -428,7 +430,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 15,
     description: 'Layanan kamus/terjemahan Cina bawaan sistem MIUI.',
-    presets: ['recommended', 'gaming-background', 'gaming'],
+    presets: ['recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.miui.translationservice',
@@ -438,7 +440,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 14,
     description: 'Layanan perantara terjemahan teks bawaan MIUI.',
-    presets: ['recommended', 'gaming-background', 'gaming'],
+    presets: ['recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.miui.touchassistant',
@@ -449,7 +451,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     ramImpactMb: 18,
     description: 'Tombol navigasi melayang di tepi layar.',
     sideEffect: 'Jangan hapus jika Anda terbiasa memakai fitur Bola Pintas MIUI.',
-    presets: ['gaming'],
+    presets: ['gaming', 'gaming-extreme'],
   },
   {
     id: 'com.miui.userguide',
@@ -459,7 +461,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 10,
     description: 'Pintasan buku panduan pengguna bawaan.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.mi.globalTrendNews',
@@ -469,7 +471,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 28,
     description: 'Layanan umpan berita harian yang muncul di browser dan App Vault.',
-    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming'],
+    presets: ['ads-only', 'recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.xiaomi.scanner',
@@ -480,7 +482,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     ramImpactMb: 22,
     description: 'Pemindai kode QR dan dokumen bawaan.',
     sideEffect: 'Pemindai QR di Control Center tidak berfungsi jika dihapus; gunakan kamera Google Lens.',
-    presets: [],
+    presets: ['gaming-extreme'],
   },
   {
     id: 'com.miui.weather2',
@@ -491,7 +493,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     ramImpactMb: 28,
     description: 'Aplikasi dan widget cuaca bawaan yang melakukan sinkronisasi lokasi berkala.',
     sideEffect: 'Widget cuaca bawaan di homescreen akan hilang.',
-    presets: ['gaming'],
+    presets: ['gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.amazon.appmanager',
@@ -501,7 +503,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 16,
     description: 'Layanan partner Amazon bawaan pabrik.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.netflix.partner.activation',
@@ -512,7 +514,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     ramImpactMb: 12,
     description: 'Modul aktivasi bawaan untuk promosi pra-instal Netflix.',
     sideEffect: 'Aplikasi Netflix yang diunduh dari Play Store tetap berjalan normal tanpa paket ini.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.xiaomi.discover',
@@ -523,7 +525,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     ramImpactMb: 26,
     description: 'Memperbarui aplikasi sistem Xiaomi (Kamera, Galeri, Launcher) melalui Setelan.',
     sideEffect: 'Jika dihapus, menu "Pembaru Aplikasi Sistem" di Pengaturan tidak bisa mengecek update aplikasi bawaan Xiaomi.',
-    presets: [],
+    presets: ['gaming-extreme'],
   },
   {
     id: 'com.miui.miwallpaper',
@@ -534,7 +536,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     ramImpactMb: 30,
     description: 'Pengelola wallpaper statis dan dinamis bawaan MIUI.',
     sideEffect: 'Pada beberapa versi MIUI 14/HyperOS, menghapus paket ini membuat wallpaper layar kunci tidak bisa diganti.',
-    presets: [],
+    presets: ['gaming-extreme'],
   },
 
   // === APLIKASI GOOGLE OPSIONAL ===
@@ -547,7 +549,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     ramImpactMb: 44,
     description: 'Mencatat statistik penggunaan aplikasi dan durasi layar secara terus-menerus di latar belakang.',
     sideEffect: 'Menu "Kesehatan Digital & Kontrol Orang Tua" di Pengaturan akan kosong/tidak aktif.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.google.android.apps.tachyon',
@@ -557,7 +559,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 42,
     description: 'Aplikasi panggilan video bawaan Google.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming', 'gaming-extreme'],
   },
   {
     id: 'com.google.android.videos',
@@ -567,7 +569,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 34,
     description: 'Aplikasi sewa/nonton film Google Play Movies & TV.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming', 'gaming-extreme'],
   },
   {
     id: 'com.google.android.apps.youtube.music',
@@ -578,7 +580,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     ramImpactMb: 48,
     description: 'Aplikasi streaming musik bawaan Google.',
     sideEffect: 'Lewati paket ini jika Anda pelanggan aktif YouTube Music.',
-    presets: ['gaming'],
+    presets: ['gaming', 'gaming-extreme'],
   },
   {
     id: 'com.google.android.apps.magazines',
@@ -588,7 +590,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 32,
     description: 'Agregasi berita Google bawaan.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.google.android.apps.podcasts',
@@ -598,7 +600,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 24,
     description: 'Aplikasi podcast Google yang sudah dihentikan layanannya.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.google.android.apps.subscriptions.red',
@@ -608,7 +610,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 24,
     description: 'Aplikasi manajemen langganan penyimpanan Google Cloud.',
-    presets: ['gaming'],
+    presets: ['gaming', 'gaming-extreme'],
   },
   {
     id: 'com.google.android.projection.gearhead',
@@ -619,7 +621,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     ramImpactMb: 46,
     description: 'Layanan integrasi HP ke layar head unit mobil.',
     sideEffect: 'Jangan hapus jika Anda menggunakan Android Auto di mobil.',
-    presets: ['gaming'],
+    presets: ['gaming', 'gaming-extreme'],
   },
   {
     id: 'com.google.android.feedback',
@@ -629,7 +631,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 14,
     description: 'Mengirim laporan crash aplikasi ke Google Play.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.google.android.printservice.recommendation',
@@ -639,7 +641,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 12,
     description: 'Mencari plugin printer nirkabel secara otomatis.',
-    presets: ['gaming'],
+    presets: ['gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.android.bips',
@@ -650,7 +652,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     ramImpactMb: 14,
     description: 'Layanan cetak dokumen Wi-Fi bawaan Android.',
     sideEffect: 'Jangan hapus jika sering mencetak dokumen langsung dari HP ke printer Wi-Fi.',
-    presets: ['gaming'],
+    presets: ['gaming', 'gaming-extreme'],
   },
   {
     id: 'com.google.mainline.telemetry',
@@ -660,7 +662,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 16,
     description: 'Telemetri pembaruan komponen sistem Google Project Mainline.',
-    presets: ['recommended', 'gaming'],
+    presets: ['recommended', 'gaming', 'gaming-extreme', 'battery-max'],
   },
 
   // === MEDIATEK & SISTEM TAMBAHAN ===
@@ -672,7 +674,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 16,
     description: 'Alat pencatat debug GPS khusus chipset MediaTek (Helio G96 & Dimensity 810).',
-    presets: ['recommended', 'gaming-background', 'gaming'],
+    presets: ['recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.debug.loggerui',
@@ -682,7 +684,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 20,
     description: 'Utilitas logging teknisi MediaTek yang tidak diperlukan pengguna umum.',
-    presets: ['recommended', 'gaming-background', 'gaming'],
+    presets: ['recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.bsp.catchlog',
@@ -692,7 +694,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 18,
     description: 'Penangkap log kernel & hardware di latar belakang.',
-    presets: ['recommended', 'gaming-background', 'gaming'],
+    presets: ['recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.tencent.soter.soterserver',
@@ -702,7 +704,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 22,
     description: 'Layanan autentikasi sidik jari khusus WeChat Pay / Alipay di Tiongkok.',
-    presets: ['recommended', 'gaming-background', 'gaming'],
+    presets: ['recommended', 'gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.miui.wmsvc',
@@ -712,7 +714,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     models: 'both',
     ramImpactMb: 12,
     description: 'Layanan verifikasi aktivasi latar belakang Xiaomi.',
-    presets: ['gaming-background', 'gaming'],
+    presets: ['gaming-background', 'gaming', 'gaming-extreme', 'battery-max'],
   },
   {
     id: 'com.xiaomi.simactivate.service',
@@ -723,7 +725,7 @@ export const POCO_PACKAGES: PocoPackage[] = [
     ramImpactMb: 20,
     description: 'Mengaktifkan kartu SIM untuk sinkronisasi SMS dan Riwayat Panggilan ke Mi Cloud.',
     sideEffect: 'Jika Anda tidak memakai sinkronisasi SMS Mi Cloud, menghapus ini justru menghentikan pesan pop-up "Aktifkan Kartu SIM" yang mengganggu.',
-    presets: [],
+    presets: ['gaming-extreme'],
   },
   {
     id: 'com.xiaomi.xmsf',

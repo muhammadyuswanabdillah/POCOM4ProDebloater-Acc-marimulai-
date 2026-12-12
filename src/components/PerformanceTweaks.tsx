@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Play,
   Copy,
@@ -52,6 +53,7 @@ import {
   BatteryDiagnosticsData,
   ChargingTelemetrySample,
   CustomRomReadinessInfo,
+  DebloatSessionTelemetryPoint,
   DefaultRoleInfo,
   DeviceUserProfile,
   FocusReadabilityState,
@@ -90,6 +92,7 @@ import { CustomRomAndThemePanel } from './CustomRomAndThemePanel';
 import { UtilitiesAndConnectivityPanel } from './UtilitiesAndConnectivityPanel';
 import { WarrantyImeiPanel } from './WarrantyImeiPanel';
 import { SocThermalHistoryPanel } from './SocThermalHistoryPanel';
+import { DebloatRamThermalChartPanel } from './DebloatRamThermalChartPanel';
 import { SystemSnapshotPanel } from './SystemSnapshotPanel';
 import { CustomFpsTarget } from './FloatingFpsOverlay';
 import { useProcessNotification } from './ProcessNotificationContext';
@@ -106,6 +109,46 @@ type OptimSubTab =
   | 'rom_theme'
   | 'utilities'
   | 'warranty';
+
+const SUBTAB_ORDER: OptimSubTab[] = [
+  'tweaks',
+  'background',
+  'permissions',
+  'monitor',
+  'logcat',
+  'cleaner',
+  'remote',
+  'diagnostics',
+  'rom_theme',
+  'utilities',
+  'warranty',
+];
+
+const SUBTAB_VARIANTS = {
+  enter: (dir: number) => ({
+    opacity: 0,
+    x: dir === 0 ? 0 : dir > 0 ? 16 : -16,
+    y: 2,
+  }),
+  center: {
+    opacity: 1,
+    x: 0,
+    y: 0,
+    transition: {
+      duration: 0.2,
+      ease: [0.16, 1, 0.3, 1] as const,
+    },
+  },
+  exit: (dir: number) => ({
+    opacity: 0,
+    x: dir === 0 ? 0 : dir > 0 ? -12 : 12,
+    y: -2,
+    transition: {
+      duration: 0.13,
+      ease: [0.4, 0, 1, 1] as const,
+    },
+  }),
+};
 
 interface PerformanceTweaksProps {
   model: DeviceModel;
@@ -266,6 +309,9 @@ interface PerformanceTweaksProps {
   onCaptureSystemSnapshot?: (
     customLabel?: string
   ) => Promise<SystemSettingsSnapshot | null>;
+  debloatTelemetryHistory?: DebloatSessionTelemetryPoint[];
+  onSampleDebloatTelemetry?: (silent?: boolean) => Promise<void> | void;
+  onResetDebloatTelemetry?: () => void;
 }
 
 export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
@@ -392,9 +438,22 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   onSampleCharging,
   onResetChargingHistory,
   onCaptureSystemSnapshot,
+  debloatTelemetryHistory = [],
+  onSampleDebloatTelemetry,
+  onResetDebloatTelemetry,
 }) => {
   const { notifyQuickProcess, confirmAction } = useProcessNotification();
-  const [subTab, setSubTab] = useState<OptimSubTab>('tweaks');
+  const [subTab, setSubTabState] = useState<OptimSubTab>('tweaks');
+  const [subTabDirection, setSubTabDirection] = useState<number>(1);
+  const setSubTab = (next: OptimSubTab) => {
+    setSubTabState((prev) => {
+      if (prev === next) return prev;
+      const prevIdx = SUBTAB_ORDER.indexOf(prev);
+      const nextIdx = SUBTAB_ORDER.indexOf(next);
+      setSubTabDirection(nextIdx >= prevIdx ? 1 : -1);
+      return next;
+    });
+  };
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [sourceFilter, setSourceFilter] = useState<
     'all' | 'sideload' | 'getapps' | 'play_store'
@@ -793,141 +852,64 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
           </div>
 
           <div className="flex flex-wrap gap-1 p-1 bg-[#0B0E15] border border-slate-800 rounded-lg self-start">
-            <button
-              type="button"
-              onClick={() => setSubTab('tweaks')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                subTab === 'tweaks'
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'text-slate-400 hover:text-slate-100'
-              }`}
-            >
-              <Gauge className="w-3.5 h-3.5 shrink-0" />
-              <span>Performa, 90Hz &amp; DPI</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('background')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                subTab === 'background'
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'text-slate-400 hover:text-slate-100'
-              }`}
-            >
-              <Moon className="w-3.5 h-3.5 shrink-0" />
-              <span>Pembatas Background</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('permissions')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                subTab === 'permissions'
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'text-slate-400 hover:text-slate-100'
-              }`}
-            >
-              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-              <span>Pembersih Izin Massal</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('monitor')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                subTab === 'monitor'
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'text-slate-400 hover:text-slate-100'
-              }`}
-            >
-              <Activity className="w-3.5 h-3.5 shrink-0" />
-              <span>Monitor HP &amp; Baterai</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('logcat')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                subTab === 'logcat'
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'text-slate-400 hover:text-slate-100'
-              }`}
-            >
-              <FileWarning className="w-3.5 h-3.5 shrink-0" />
-              <span>Live Logcat &amp; Crash</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('cleaner')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                subTab === 'cleaner'
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'text-slate-400 hover:text-slate-100'
-              }`}
-            >
-              <Trash2 className="w-3.5 h-3.5 shrink-0" />
-              <span>Log &amp; Sideloader</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('remote')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                subTab === 'remote'
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'text-slate-400 hover:text-slate-100'
-              }`}
-            >
-              <Terminal className="w-3.5 h-3.5 shrink-0" />
-              <span>Kontrol &amp; Terminal</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('diagnostics')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                subTab === 'diagnostics'
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'text-slate-400 hover:text-slate-100'
-              }`}
-            >
-              <Compass className="w-3.5 h-3.5 shrink-0" />
-              <span>Menu Rahasia &amp; Wi-Fi ADB</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('rom_theme')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                subTab === 'rom_theme'
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'text-slate-400 hover:text-slate-100'
-              }`}
-            >
-              <Palette className="w-3.5 h-3.5 shrink-0" />
-              <span>Custom ROM &amp; Tema</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('utilities')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                subTab === 'utilities'
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'text-slate-400 hover:text-slate-100'
-              }`}
-            >
-              <Radio className="w-3.5 h-3.5 shrink-0" />
-              <span>Jaringan, Audio &amp; Utilitas</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab('warranty')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                subTab === 'warranty'
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'text-slate-400 hover:text-slate-100'
-              }`}
-            >
-              <BadgeCheck className="w-3.5 h-3.5 shrink-0" />
-              <span>Cek Garansi &amp; IMEI</span>
-            </button>
+            {(
+              [
+                { id: 'tweaks', label: 'Performa, 90Hz & DPI', Icon: Gauge },
+                { id: 'background', label: 'Pembatas Background', Icon: Moon },
+                { id: 'permissions', label: 'Pembersih Izin Massal', Icon: ShieldCheck },
+                { id: 'monitor', label: 'Monitor HP & Baterai', Icon: Activity },
+                { id: 'logcat', label: 'Live Logcat & Crash', Icon: FileWarning },
+                { id: 'cleaner', label: 'Log & Sideloader', Icon: Trash2 },
+                { id: 'remote', label: 'Kontrol & Terminal', Icon: Terminal },
+                { id: 'diagnostics', label: 'Menu Rahasia & Wi-Fi ADB', Icon: Compass },
+                { id: 'rom_theme', label: 'Custom ROM & Tema', Icon: Palette },
+                { id: 'utilities', label: 'Jaringan, Audio & Utilitas', Icon: Radio },
+                { id: 'warranty', label: 'Cek Garansi & IMEI', Icon: BadgeCheck },
+              ] as const
+            ).map(({ id, label, Icon }) => {
+              const isActive = subTab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setSubTab(id)}
+                  className={`relative inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    isActive
+                      ? 'text-slate-950'
+                      : 'text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="optim-subtab-pill"
+                      transition={{
+                        type: 'spring',
+                        stiffness: 520,
+                        damping: 38,
+                        mass: 0.7,
+                      }}
+                      className="absolute inset-0 rounded-md bg-amber-400"
+                    />
+                  )}
+                  <Icon className="relative z-10 w-3.5 h-3.5 shrink-0" />
+                  <span className="relative z-10">{label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
+        <div className="relative overflow-x-clip">
+          <AnimatePresence mode="popLayout" initial={false} custom={subTabDirection}>
+            <motion.div
+              key={subTab}
+              custom={subTabDirection}
+              variants={SUBTAB_VARIANTS}
+              initial="enter"
+              animate="center"
+              exit="exit"
+              className="w-full will-change-transform"
+            >
         {/* === SUB-TAB 1: TWEAKS, 90HZ, SCENARIOS & DPI === */}
         {subTab === 'tweaks' && (
           <div className="pt-5 space-y-6">
@@ -1423,6 +1405,20 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                 })}
               </div>
             </div>
+
+            {/* Debloat Session RAM Usage & SoC Temperature Recharts Visualization */}
+            <DebloatRamThermalChartPanel
+              isUsbConnected={isUsbConnected}
+              isExecuting={isExecuting}
+              telemetryHistory={debloatTelemetryHistory}
+              onConnectUsb={onConnectUsb}
+              onSampleTelemetry={
+                onSampleDebloatTelemetry ?? (() => undefined)
+              }
+              onResetTelemetryHistory={
+                onResetDebloatTelemetry ?? (() => undefined)
+              }
+            />
 
             {/* Real-time MediaTek SoC Temperature History Recharts Panel */}
             <SocThermalHistoryPanel
@@ -3018,6 +3014,9 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             onOpenDialerImei={onOpenDialerImei}
           />
         )}
+            </motion.div>
+          </AnimatePresence>
+        </div>
       </div>
     </div>
   );

@@ -27,6 +27,21 @@ export const UPDATE_CATEGORIES: Array<'Semua' | UpdateCategory> = [
 ];
 
 export const UPDATE_LOGS: UpdateLogItem[] = [
+  // === v2.23 ===
+  {
+    id: 'v2.23-debloat-ram-soc-recharts-and-motion',
+    version: 'v2.23',
+    batchTitle: 'Grafik Histori RAM & Suhu SoC (Recharts), Ringkasan Selisih % & Preset Baru',
+    category: 'Optimasi & Layar',
+    title: 'Visualisasi Histori RAM & Suhu SoC, Kartu Selisih % Pra/Pasca Debloat & Preset Ekstrem/Baterai',
+    description:
+      'Menambahkan grafik interaktif dual-axis Recharts beserta kartu ringkasan persentase penurunan suhu SoC dan penghematan RAM sebelum vs sesudah debloat di tab Optimasi, preset baru "Gaming Ekstrem" dan "Hemat Baterai Maksimal" di Daftar Paket, serta transisi Framer Motion yang lebih halus.',
+    highlights: [
+      'Kartu ringkasan selisih % penurunan suhu SoC dan % penghematan RAM otomatis membandingkan titik Pra-Debloat dan Pasca-Debloat tepat di atas grafik Recharts',
+      'Preset baru "Hemat Baterai Maksimal" (fokus wakelock, sensor langkah, cuaca, scanner, & logger MTK/GNSS) serta "Gaming Ekstrem" (pembersihan penuh RAM & throttling untuk game kompetitif)',
+      'Transisi antar tab dan sub-tab memakai Framer Motion spring layoutId & transisi directional yang responsif dengan dukungan reduced-motion sistem',
+    ],
+  },
   // === v2.22 ===
   {
     id: 'v2.22-gaming-pipeline-throttling-charging-snapshot',
