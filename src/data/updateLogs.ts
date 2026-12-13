@@ -27,19 +27,64 @@ export const UPDATE_CATEGORIES: Array<'Semua' | UpdateCategory> = [
 ];
 
 export const UPDATE_LOGS: UpdateLogItem[] = [
+  // === v2.26 ===
+  {
+    id: 'v2.26-extreme-gaming-governor-script',
+    version: 'v2.26',
+    batchTitle: 'Skrip Preset Gaming Ekstrem (Kill Background & Lock CPU Governor)',
+    category: 'Optimasi & Layar',
+    title: 'Preset Gaming Ekstrem Overdrive dengan Pembatas Proses & Kunci Governor Performance',
+    description:
+      'Menambahkan skrip preset gaming ekstrem baru di Panel PerformanceTweaks (POCO M4 Pro Gaming Booster Presets & Profil 1-Klik) yang otomatis mematikan background service berlebih, membatasi proses latar belakang, serta mengunci CPU governor ke mode performa tinggi via ADB.',
+    highlights: [
+      'Mematikan paksa (force-stop), memblokir RUN_ANY_IN_BACKGROUND & WAKE_LOCK pada 17 layanan berat serta menetapkan background_process_limit = 2 dan App Freezer',
+      'Mengunci CPU governor ke performance (scaling_governor=performance), mendorong scaling_min_freq, mengaktifkan Fixed Performance Mode + MIUI Speed Mode 1, dan mengunci 90Hz',
+      'Dilengkapi tombol ekspor langsung ke skrip .BAT (Windows) dan .SH (Linux/macOS), salin perintah ADB, serta pemulihan penuh ke governor schedutil di Mode Harian',
+    ],
+  },
+  // === v2.25 ===
+  {
+    id: 'v2.25-wakelock-standby-bucket-guard',
+    version: 'v2.25',
+    batchTitle: 'Audit Wake-Lock & Penjaga Standby Bucket (Deep Sleep Guard)',
+    category: 'Optimasi & Layar',
+    title: 'Inspeksi Real-Time WAKE_LOCK & Standby Bucket + Blokir Medsos/MIUI Boros',
+    description:
+      'Memperbarui sub-tab Pembatas Background menjadi Audit Wake-Lock & Deep Sleep Guard yang memindai langsung status Standby Bucket (Active/Working Set/Restricted) serta izin WAKE_LOCK aplikasi via WebUSB ADB lengkap dengan grafik Recharts.',
+    highlights: [
+      'Memindai status Standby Bucket (am get-standby-bucket) serta izin WAKE_LOCK dan RUN_ANY_IN_BACKGROUND secara real-time di perangkat',
+      'Profil target cepat 1-klik untuk Medsos & E-Commerce boros baterai (TikTok, Instagram, Facebook, Shopee, Tokopedia, Lazada — WhatsApp tetap aman) serta layanan telemetri MIUI',
+      'Mendukung opsi blokir WAKE_LOCK, START_FOREGROUND, am force-stop seketika, tombol Pulihkan Normal per aplikasi, salin ADB, dan ekspor skrip .BAT / .SH',
+    ],
+  },
+  // === v2.24 ===
+  {
+    id: 'v2.24-art-compiler-dexopt-studio',
+    version: 'v2.24',
+    batchTitle: 'Studio Akselerasi ART & Kompilasi Aplikasi (Dexopt Speed Studio)',
+    category: 'Optimasi & Layar',
+    title: 'Inspeksi Status ART (dumpsys dexopt), Grafik Recharts & Kompilasi Speed/Speed-Profile',
+    description:
+      'Menghadirkan sub-tab baru "Akselerasi ART" di menu Optimasi untuk memindai status kompilasi bytecode Android Runtime (speed, speed-profile, verify, quicken) secara real-time dan mengompilasi ulang MIUI Launcher, SystemUI, serta game agar lebih responsif tanpa root.',
+    highlights: [
+      'Memindai status kompilasi ART asli dari perangkat via WebUSB ADB lengkap dengan grafik distribusi Recharts dan metrik paket yang belum optimal',
+      'Preset cepat 1-klik: Antarmuka MIUI & Sistem Inti (speed-profile), Game Populer & Launcher (speed AOT penuh), serta pilih otomatis semua aplikasi yang masih berstatus verify/quicken',
+      'Mendukung eksekusi langsung via USB (termasuk cmd package bg-dexopt-job), salin perintah ADB satuan/batch, dan ekspor skrip .BAT / .SH untuk dijalankan offline',
+    ],
+  },
   // === v2.23 ===
   {
     id: 'v2.23-debloat-ram-soc-recharts-and-motion',
     version: 'v2.23',
-    batchTitle: 'Grafik Histori RAM & Suhu SoC (Recharts), Ringkasan Selisih % & Preset Baru',
+    batchTitle: 'Grafik Histori RAM & Suhu SoC, Preset Baru & Kustomisasi Antarmuka Tema Studio',
     category: 'Optimasi & Layar',
-    title: 'Visualisasi Histori RAM & Suhu SoC, Kartu Selisih % Pra/Pasca Debloat & Preset Ekstrem/Baterai',
+    title: 'Visualisasi RAM & Suhu SoC, Preset Ekstrem/Baterai & Custom Interface Builder (.MTZ + ADB)',
     description:
-      'Menambahkan grafik interaktif dual-axis Recharts beserta kartu ringkasan persentase penurunan suhu SoC dan penghematan RAM sebelum vs sesudah debloat di tab Optimasi, preset baru "Gaming Ekstrem" dan "Hemat Baterai Maksimal" di Daftar Paket, serta transisi Framer Motion yang lebih halus.',
+      'Menambahkan grafik interaktif Recharts beserta kartu selisih % penurunan suhu SoC dan penghematan RAM sebelum vs sesudah debloat, preset "Gaming Ekstrem" dan "Hemat Baterai Maksimal", serta Langkah 5 Custom Interface di Tema Studio untuk mengatur gaya Control Center, Lockscreen, Dock Launcher, dan Status Bar.',
     highlights: [
       'Kartu ringkasan selisih % penurunan suhu SoC dan % penghematan RAM otomatis membandingkan titik Pra-Debloat dan Pasca-Debloat tepat di atas grafik Recharts',
-      'Preset baru "Hemat Baterai Maksimal" (fokus wakelock, sensor langkah, cuaca, scanner, & logger MTK/GNSS) serta "Gaming Ekstrem" (pembersihan penuh RAM & throttling untuk game kompetitif)',
-      'Transisi antar tab dan sub-tab memakai Framer Motion spring layoutId & transisi directional yang responsif dengan dukungan reduced-motion sistem',
+      'Preset baru "Hemat Baterai Maksimal" dan "Gaming Ekstrem" di Daftar Paket untuk memilih paket bloatware spesifik sesuai target efisiensi atau frame rate',
+      'Tema Generator Studio kini mendukung Custom Interface: pilih preset HyperOS Glass / Minimal Pure OLED / Gaming Clean HUD / MIUI Klasik, atur bentuk tile QS, gaya jam Lockscreen, Dock & Grid Launcher, lalu ekspor ke .MTZ atau terapkan langsung via WebUSB ADB tanpa root',
     ],
   },
   // === v2.22 ===

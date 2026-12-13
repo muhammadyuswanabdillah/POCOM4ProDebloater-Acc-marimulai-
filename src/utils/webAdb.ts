@@ -3565,6 +3565,126 @@ export class WebAdbClient {
     return `Paket tema dikirim ke ${remotePath} dan aplikasi Tema MIUI dibuka.`;
   }
 
+  public async scanArtDexoptStatus(): Promise<ArtDexoptEntry[]> {
+    const raw = await this.shell(
+      "dumpsys package dexopt 2>/dev/null | grep -E '^[[:space:]]*\\[[a-zA-Z0-9_]+\\.|\\[status=' | head -n 1800"
+    );
+
+    const priorityUiSet = new Set([
+      'com.miui.home',
+      'com.android.systemui',
+      'com.android.settings',
+      'com.miui.securitycenter',
+      'com.android.vending',
+      'com.google.android.gms',
+      'com.miui.gallery',
+      'com.android.camera',
+      'com.xiaomi.joyose',
+      'com.miui.powerkeeper',
+    ]);
+
+    const entries: ArtDexoptEntry[] = [];
+    const seen = new Set<string>();
+    let currentPkg: string | null = null;
+
+    for (const rawLine of raw.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+
+      const pkgMatch = line.match(/^\[([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)\]$/);
+      if (pkgMatch) {
+        currentPkg = pkgMatch[1];
+        continue;
+      }
+
+      if (currentPkg && line.includes('[status=')) {
+        const statusMatch = line.match(/\[status=([^\]]+)\]/);
+        const reasonMatch = line.match(/\[reason=([^\]]+)\]/);
+        const abiMatch = line.match(/^([a-zA-Z0-9_-]+):/);
+
+        if (!seen.has(currentPkg)) {
+          seen.add(currentPkg);
+          entries.push({
+            packageId: currentPkg,
+            abi: abiMatch ? abiMatch[1] : 'arm64',
+            status: statusMatch ? statusMatch[1].trim().toLowerCase() : 'unknown',
+            reason: reasonMatch ? reasonMatch[1].trim() : '-',
+            isPriorityUi: priorityUiSet.has(currentPkg),
+          });
+        }
+        currentPkg = null;
+      }
+    }
+
+    return entries.sort((a, b) => {
+      if (a.isPriorityUi !== b.isPriorityUi) return a.isPriorityUi ? -1 : 1;
+      return a.packageId.localeCompare(b.packageId);
+    });
+  }
+
+  public async scanBackgroundWakelockAudit(): Promise<
+    BackgroundWakelockEntry[]
+  > {
+    const raw = await this.shell(
+      [
+        'PKGS="$(pm list packages -3 2>/dev/null | sed \'s/package://\' | head -n 55) com.miui.analytics com.miui.daemon com.miui.msa.global com.xiaomi.mipicks com.miui.gallery com.android.fileexplorer com.android.thememanager com.miui.player com.miui.videoplayer com.miui.weather2"',
+        'for p in $PKGS; do b=$(am get-standby-bucket "$p" 2>/dev/null | head -n 1 | tr -dc \'0-9\'); ops=$(cmd appops get "$p" 2>/dev/null | grep -E \'WAKE_LOCK|RUN_ANY_IN_BACKGROUND|START_FOREGROUND\' | tr \'\\n\' \'|\'); echo "$p::$b::$ops"; done',
+      ].join('; ')
+    );
+
+    const bucketFromCode = (
+      code: number | null
+    ): BackgroundWakelockEntry['standbyBucket'] => {
+      if (code === null || Number.isNaN(code)) return 'unknown';
+      if (code <= 5) return 'exempted';
+      if (code <= 10) return 'active';
+      if (code <= 20) return 'working_set';
+      if (code <= 30) return 'frequent';
+      if (code <= 40) return 'rare';
+      return 'restricted';
+    };
+
+    const parseOpMode = (
+      opsStr: string,
+      opName: string
+    ): 'allow' | 'ignore' | 'deny' | 'default' => {
+      const m = opsStr.match(
+        new RegExp(`${opName}:\\s*(allow|ignore|deny|default)`, 'i')
+      );
+      if (!m) return 'default';
+      const val = m[1].toLowerCase();
+      if (val === 'allow' || val === 'ignore' || val === 'deny') return val;
+      return 'default';
+    };
+
+    const seen = new Set<string>();
+    const results: BackgroundWakelockEntry[] = [];
+
+    for (const rawLine of raw.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line.includes('::')) continue;
+      const [pkgRaw, bucketRaw = '', opsRaw = ''] = line.split('::');
+      const pkg = pkgRaw.trim();
+      if (!pkg || !isValidPackageId(pkg) || seen.has(pkg)) continue;
+      seen.add(pkg);
+
+      const parsedCode = bucketRaw.trim() ? Number(bucketRaw.trim()) : null;
+      const standbyBucketCode =
+        parsedCode !== null && Number.isFinite(parsedCode) ? parsedCode : null;
+
+      results.push({
+        packageId: pkg,
+        standbyBucket: bucketFromCode(standbyBucketCode),
+        standbyBucketCode,
+        wakeLockMode: parseOpMode(opsRaw, 'WAKE_LOCK'),
+        runAnyBgMode: parseOpMode(opsRaw, 'RUN_ANY_IN_BACKGROUND'),
+        startFgMode: parseOpMode(opsRaw, 'START_FOREGROUND'),
+      });
+    }
+
+    return results.sort((a, b) => a.packageId.localeCompare(b.packageId));
+  }
+
   public async getNetworkSignalAndUsage(): Promise<NetworkSignalUsageInfo> {
     const raw = await this.shell(
       [
@@ -4300,6 +4420,30 @@ export interface MonetThemeState {
   themeStyle: string | null;
   rawJson: string;
   darkMode: 'yes' | 'no' | 'auto';
+}
+
+export interface ArtDexoptEntry {
+  packageId: string;
+  abi: string;
+  status: string;
+  reason: string;
+  isPriorityUi: boolean;
+}
+
+export interface BackgroundWakelockEntry {
+  packageId: string;
+  standbyBucket:
+    | 'exempted'
+    | 'active'
+    | 'working_set'
+    | 'frequent'
+    | 'rare'
+    | 'restricted'
+    | 'unknown';
+  standbyBucketCode: number | null;
+  wakeLockMode: 'allow' | 'ignore' | 'deny' | 'default';
+  runAnyBgMode: 'allow' | 'ignore' | 'deny' | 'default';
+  startFgMode: 'allow' | 'ignore' | 'deny' | 'default';
 }
 
 const ALLOWED_MONET_STYLES = new Set<string>([

@@ -1147,6 +1147,7 @@ export const PERMISSION_RULES: PermissionRule[] = [
 export interface OneClickScenario {
   id:
     | 'poco-max-gaming-pro'
+    | 'gaming-extreme-governor-script'
     | 'extreme-gaming-optimization'
     | 'thermal-throttle-guard'
     | 'gaming-tournament'
@@ -1180,7 +1181,12 @@ export const POPULAR_POCO_GAMES: PopularPocoGame[] = [
 ];
 
 export interface GamingOptimizationProfile {
-  id: 'esport-90hz-ping' | 'heavy-rpg-gpu' | 'stream-record-fhd' | 'gaming-reset-daily';
+  id:
+    | 'esport-90hz-ping'
+    | 'heavy-rpg-gpu'
+    | 'stream-record-fhd'
+    | 'extreme-governor-overdrive'
+    | 'gaming-reset-daily';
   title: string;
   badge: string;
   recommendedFor: string;
@@ -1193,6 +1199,7 @@ export interface GamingOptimizationProfile {
     ramAndUfsBoost: boolean;
     use720pGpuBoost: boolean;
     gameModeApi: boolean;
+    extremeBgAndGovernorLock: boolean;
   };
   highlights: string[];
 }
@@ -1213,6 +1220,7 @@ export const GAMING_OPTIMIZATION_PROFILES: GamingOptimizationProfile[] = [
       ramAndUfsBoost: true,
       use720pGpuBoost: false,
       gameModeApi: true,
+      extremeBgAndGovernorLock: false,
     },
     highlights: [
       '90Hz konsisten + Animasi 0.5x + Wi-Fi/BLE Scan OFF',
@@ -1235,6 +1243,7 @@ export const GAMING_OPTIMIZATION_PROFILES: GamingOptimizationProfile[] = [
       ramAndUfsBoost: true,
       use720pGpuBoost: true,
       gameModeApi: true,
+      extremeBgAndGovernorLock: false,
     },
     highlights: [
       'Resolusi 720×1600 (beban piksel GPU turun ~55%) + 90Hz',
@@ -1257,6 +1266,7 @@ export const GAMING_OPTIMIZATION_PROFILES: GamingOptimizationProfile[] = [
       ramAndUfsBoost: true,
       use720pGpuBoost: false,
       gameModeApi: true,
+      extremeBgAndGovernorLock: false,
     },
     highlights: [
       'Resolusi native 1080×2400 FHD+ tetap tajam + Kunci 90Hz',
@@ -1265,12 +1275,35 @@ export const GAMING_OPTIMIZATION_PROFILES: GamingOptimizationProfile[] = [
     ],
   },
   {
+    id: 'extreme-governor-overdrive',
+    title: 'Gaming Ekstrem (Kill Background & Kunci CPU Governor)',
+    badge: 'Ekstrem · Agresif Background + Lock Governor',
+    recommendedFor: 'Push rank turnamen, Genshin/MLBB/PUBG berat, anti-drop FPS maksimal',
+    summary:
+      'Mematikan paksa layanan background berlebih (sosmed, e-commerce, telemetri MIUI, WAKE_LOCK, batas proses background = 2) serta mengunci CPU governor ke performance & frekuensi minimum tinggi via ADB.',
+    tone: 'amber',
+    defaults: {
+      lock90Hz: true,
+      perfCpuMode: true,
+      focusAntiLag: true,
+      ramAndUfsBoost: true,
+      use720pGpuBoost: false,
+      gameModeApi: true,
+      extremeBgAndGovernorLock: true,
+    },
+    highlights: [
+      'Kill paksa 17+ background service berlebih + batasi background_process_limit = 2',
+      'Kunci CPU governor ke performance & dorong scaling_min_freq + Fixed Performance Mode',
+      'Blokir WAKE_LOCK/RUN_ANY_IN_BACKGROUND + Kunci 90Hz + Game Mode Performance',
+    ],
+  },
+  {
     id: 'gaming-reset-daily',
     title: 'Pulihkan Mode Harian (Selesai Gaming)',
     badge: 'Reset Aman Pasca Main',
     recommendedFor: 'Mengembalikan layar, notifikasi, governor, dan scan sensor ke setelan normal',
     summary:
-      'Mengembalikan resolusi FHD+ bawaan, mematikan Fixed Performance/Speed Mode, memulihkan governor schedutil, menyalakan kembali notifikasi normal & kecerahan otomatis setelah selesai bermain.',
+      'Mengembalikan resolusi FHD+ bawaan, mematikan Fixed Performance/Speed Mode, memulihkan governor schedutil & batas proses normal, serta menyalakan kembali notifikasi & kecerahan otomatis.',
     tone: 'danger',
     defaults: {
       lock90Hz: false,
@@ -1279,11 +1312,12 @@ export const GAMING_OPTIMIZATION_PROFILES: GamingOptimizationProfile[] = [
       ramAndUfsBoost: false,
       use720pGpuBoost: false,
       gameModeApi: false,
+      extremeBgAndGovernorLock: false,
     },
     highlights: [
       'Reset resolusi FHD+ & pulihkan refresh rate adaptif',
-      'Matikan Fixed Performance, Speed Mode & pulihkan schedutil',
-      'Aktifkan lagi notifikasi normal, DND Off & kecerahan otomatis',
+      'Matikan Fixed Performance, Speed Mode & pulihkan governor schedutil',
+      'Pulihkan batas proses background, notifikasi normal & kecerahan otomatis',
     ],
   },
 ];
@@ -1324,6 +1358,41 @@ export const ONE_CLICK_SCENARIOS: OneClickScenario[] = [
       'settings put global send_action_app_error 0',
       'for g in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do echo performance > "$g" 2>/dev/null || true; done',
       'for gm in com.mobile.legends com.tencent.ig com.dts.freefireth com.garena.game.codm com.miHoYo.GenshinImpact com.HoYoverse.hkrpgoversea com.levelinfinite.sgameGlobal jp.konami.pesam; do cmd game mode performance "$gm" 2>/dev/null || true; done',
+      'pm trim-caches 999G',
+      'sm fstrim',
+    ],
+  },
+  {
+    id: 'gaming-extreme-governor-script',
+    title: 'Gaming Ekstrem: Kill Background + Kunci CPU Governor',
+    badge: 'Skrip Agresif · CPU Performance Lock',
+    summary:
+      'Skrip ADB khusus untuk mematikan paksa background service berlebih (sosmed, marketplace, layanan & analitik MIUI), membatasi proses latar belakang maksimal 2, serta mengunci CPU governor ke mode performance untuk stabilitas FPS tinggi.',
+    impact: 'RAM background bersih maksimal & CPU tetap di clock performa tinggi',
+    tone: 'amber',
+    highlights: [
+      'Force-stop, blokir RUN_ANY_IN_BACKGROUND & WAKE_LOCK pada 17 layanan berat + background_process_limit 2',
+      'Kunci CPU governor (scaling_governor=performance) + scaling_min_freq maksimal + Fixed Performance Mode',
+      'Aktifkan MIUI Speed Mode 1, App Freezer, 90Hz Lock & nonaktifkan Memory Extension UFS',
+    ],
+    commands: [
+      'am kill-all',
+      'for p in com.zhiliaoapp.musically com.ss.android.ugc.trill com.instagram.android com.facebook.katana com.facebook.orca com.shopee.id com.tokopedia.tkpd com.lazada.android com.miui.analytics com.miui.daemon com.miui.msa.global com.xiaomi.mipicks com.xiaomi.joyose com.miui.gallery com.miui.player com.miui.videoplayer com.miui.weather2; do am force-stop "$p" 2>/dev/null; cmd appops set "$p" RUN_IN_BACKGROUND ignore 2>/dev/null; cmd appops set "$p" RUN_ANY_IN_BACKGROUND ignore 2>/dev/null; cmd appops set "$p" WAKE_LOCK ignore 2>/dev/null; am set-standby-bucket "$p" restricted 2>/dev/null; done; true',
+      'settings put global background_process_limit 2',
+      'settings put global cached_apps_freezer enabled',
+      'settings put global wifi_scan_always_enabled 0',
+      'settings put global ble_scan_always_enabled 0',
+      'settings put system user_refresh_rate 90',
+      'settings put system min_refresh_rate 90',
+      'settings put system peak_refresh_rate 90',
+      'settings put global window_animation_scale 0.25',
+      'settings put global transition_animation_scale 0.25',
+      'settings put global animator_duration_scale 0.25',
+      'cmd power set-fixed-performance-mode-enabled true',
+      'settings put system speed_mode 1',
+      'settings put global persist.sys.miui.extm.enable 0',
+      'for g in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do echo performance > "$g" 2>/dev/null || true; done',
+      'for p in /sys/devices/system/cpu/cpufreq/policy*; do max=$(cat "$p/cpuinfo_max_freq" 2>/dev/null); [ -n "$max" ] && echo "$max" > "$p/scaling_min_freq" 2>/dev/null || true; done; true',
       'pm trim-caches 999G',
       'sm fstrim',
     ],

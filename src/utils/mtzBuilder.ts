@@ -1,6 +1,11 @@
-// Pure TypeScript uncompressed (STORE) ZIP & MIUI .MTZ archive builder
-// Generates standard .mtz bundles locally in the browser without external dependencies.
-import { deriveMaterialTones, IconMaskShape, sanitizeHex } from './themeStudio';
+import {
+  CustomInterfaceConfig,
+  DEFAULT_CUSTOM_INTERFACE,
+  deriveMaterialTones,
+  hexWithAlpha,
+  IconMaskShape,
+  sanitizeHex,
+} from './themeStudio';
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -137,6 +142,7 @@ export interface MtzThemeMeta {
   surfaceHex: string;
   uiVersion?: '14' | '15';
   iconShape?: IconMaskShape;
+  customInterface?: CustomInterfaceConfig;
   wallpaperPng: Uint8Array;
   lockscreenWallpaperPng?: Uint8Array;
   previewPng: Uint8Array;
@@ -160,6 +166,7 @@ export function buildMtzXmlPreviews(
   frameworkValuesXml: string;
   systemUiValuesXml: string;
   launcherValuesXml: string;
+  lockscreenValuesXml: string;
   iconsTransformXml: string;
 } {
   const safeTitle = escapeXml(meta.title.trim() || 'POCO AMOLED Theme');
@@ -169,6 +176,7 @@ export function buildMtzXmlPreviews(
   const safeSurface = sanitizeHex(meta.surfaceHex, '#05070B');
   const uiVersion = meta.uiVersion === '15' ? '15' : '14';
   const tones = deriveMaterialTones(safeAccent, safeSecondary, safeSurface);
+  const iface = meta.customInterface ?? DEFAULT_CUSTOM_INTERFACE;
   const iconShape = meta.iconShape ?? 'squircle';
   const radiusDp =
     iconShape === 'circle'
@@ -179,16 +187,42 @@ export function buildMtzXmlPreviews(
       ? '16'
       : '0';
 
+  const qsTileRadiusDp =
+    iface.qsTileShape === 'pill'
+      ? '28dp'
+      : iface.qsTileShape === 'rounded'
+      ? '18dp'
+      : iface.qsTileShape === 'squircle'
+      ? '12dp'
+      : '6dp';
+
+  const dockRadiusDp =
+    iface.dockStyle === 'floating_pill'
+      ? '24dp'
+      : iface.dockStyle === 'glass_bar'
+      ? '16dp'
+      : '0dp';
+
+  const dockBgColor =
+    iface.dockStyle === 'minimal_transparent'
+      ? '#00000000'
+      : hexWithAlpha(tones.surfaceBase, iface.panelOpacity);
+
+  const panelBgColor = hexWithAlpha(tones.surfaceBase, iface.panelOpacity);
+  const folderBgColor = hexWithAlpha(tones.surfaceElevated, Math.min(96, iface.panelOpacity + 6));
+
   const descriptionXml = `<?xml version="1.0" encoding="utf-8"?>
 <MIUI-Theme>
   <title>${safeTitle}</title>
   <designer>${safeAuthor}</designer>
   <author>${safeAuthor}</author>
-  <version>2.1</version>
+  <version>2.2</version>
   <uiVersion>${uiVersion}</uiVersion>
-  <description>Paket tema AMOLED Material You (${safeAccent}) dibuat dari POCO M4 Pro Tema Studio${
+  <description>Paket tema &amp; custom interface AMOLED (${safeAccent}) dibuat dari POCO M4 Pro Tema Studio: ${
+    iface.controlCenterStyle === 'hyperos_cards' ? 'Control Center HyperOS' : 'Panel Klasik'
+  }, Lockscreen ${iface.lockscreenClockStyle}, Grid ${iface.homeGridCols} kolom${
     meta.customIconCount && meta.customIconCount > 0
-      ? ` dengan ${meta.customIconCount} ikon menu kustom`
+      ? `, dan ${meta.customIconCount} ikon menu kustom`
       : ''
   }.</description>
 </MIUI-Theme>
@@ -204,6 +238,7 @@ export function buildMtzXmlPreviews(
   <color name="system_accent1_500">${tones.accent500}</color>
   <color name="system_accent1_700">${tones.accent700}</color>
   <color name="system_accent2_500">${tones.secondary500}</color>
+  <dimen name="config_dialogCornerRadius">${iface.dialogCornerRadiusDp}dp</dimen>
 </MIUI_Theme_Values>
 `;
 
@@ -211,16 +246,36 @@ export function buildMtzXmlPreviews(
 <MIUI_Theme_Values>
   <color name="qs_tile_active_bg_color">${tones.accent500}</color>
   <color name="qs_tile_active_icon_color">${tones.onAccent}</color>
-  <color name="qs_panel_background_color">${tones.surfaceBase}</color>
+  <color name="qs_tile_secondary_bg_color">${tones.secondary500}</color>
+  <color name="qs_panel_background_color">${panelBgColor}</color>
   <color name="brightness_bar_progress_color">${tones.accent200}</color>
   <color name="notification_panel_header_accent">${tones.secondary500}</color>
+  <dimen name="qs_tile_corner_radius">${qsTileRadiusDp}</dimen>
+  <dimen name="brightness_slider_corner_radius">${qsTileRadiusDp}</dimen>
+  <dimen name="notification_card_corner_radius">${iface.dialogCornerRadiusDp}dp</dimen>
+  <bool name="config_use_control_panel">${iface.controlCenterStyle === 'hyperos_cards'}</bool>
+  <bool name="status_bar_show_network_speed">${iface.showNetSpeed}</bool>
 </MIUI_Theme_Values>
 `;
 
   const launcherValuesXml = `<?xml version="1.0" encoding="utf-8"?>
 <MIUI_Theme_Values>
-  <color name="folder_background_color_dark">${tones.surfaceElevated}</color>
+  <color name="folder_background_color_dark">${folderBgColor}</color>
+  <color name="hotseat_background_color">${dockBgColor}</color>
   <color name="hotseat_accent_indicator">${tones.accent500}</color>
+  <dimen name="hotseat_background_corner_radius">${dockRadiusDp}</dimen>
+  <dimen name="folder_background_corner_radius">${iface.dialogCornerRadiusDp}dp</dimen>
+  <integer name="desktop_column_count">${iface.homeGridCols}</integer>
+  <bool name="icon_title_visibility">${iface.showIconLabels}</bool>
+</MIUI_Theme_Values>
+`;
+
+  const lockscreenValuesXml = `<?xml version="1.0" encoding="utf-8"?>
+<MIUI_Theme_Values>
+  <string name="lockscreen_clock_style">${iface.lockscreenClockStyle}</string>
+  <color name="lockscreen_clock_accent_color">${tones.accent200}</color>
+  <color name="lockscreen_widget_bg_color">${panelBgColor}</color>
+  <dimen name="lockscreen_card_corner_radius">${iface.dialogCornerRadiusDp}dp</dimen>
 </MIUI_Theme_Values>
 `;
 
@@ -238,6 +293,7 @@ export function buildMtzXmlPreviews(
     frameworkValuesXml,
     systemUiValuesXml,
     launcherValuesXml,
+    lockscreenValuesXml,
     iconsTransformXml,
   };
 }
@@ -246,12 +302,14 @@ export function buildMtzThemePackage(meta: MtzThemeMeta): Uint8Array {
   const encoder = new TextEncoder();
   const safeAccent = sanitizeHex(meta.accentHex, '#F59E0B');
   const safeSecondary = sanitizeHex(meta.secondaryHex ?? '#0EA5E9', '#0EA5E9');
+  const iface = meta.customInterface ?? DEFAULT_CUSTOM_INTERFACE;
   const customIcons = meta.customIcons ?? [];
   const {
     descriptionXml,
     frameworkValuesXml,
     systemUiValuesXml,
     launcherValuesXml,
+    lockscreenValuesXml,
     iconsTransformXml,
   } = buildMtzXmlPreviews({
     ...meta,
@@ -265,17 +323,24 @@ export function buildMtzThemePackage(meta: MtzThemeMeta): Uint8Array {
           .join('\n')
       : '  (Belum ada ikon menu kustom yang diunggah)';
 
-  const readmeTxt = `Paket Tema MIUI / HyperOS (.mtz)
-Judul    : ${meta.title}
-Desainer : ${meta.author}
-Target UI: ${meta.uiVersion === '15' ? 'HyperOS (uiVersion 15)' : 'MIUI 14 (uiVersion 14)'}
-Aksen    : ${safeAccent} / Sekunder ${safeSecondary}
+  const readmeTxt = `Paket Tema & Custom Interface MIUI / HyperOS (.mtz)
+Judul     : ${meta.title}
+Desainer  : ${meta.author}
+Target UI : ${meta.uiVersion === '15' ? 'HyperOS (uiVersion 15)' : 'MIUI 14 (uiVersion 14)'}
+Aksen     : ${safeAccent} / Sekunder ${safeSecondary}
+
+Konfigurasi Custom Interface:
+- Control Center : ${iface.controlCenterStyle} (Bentuk Tile: ${iface.qsTileShape}, Opasitas Panel: ${iface.panelOpacity}%)
+- Lockscreen Jam : ${iface.lockscreenClockStyle}
+- Homescreen     : Dock ${iface.dockStyle}, Grid ${iface.homeGridCols} kolom, Label Ikon ${iface.showIconLabels ? 'Tampil' : 'Tersembunyi'}
+- Sudut Dialog   : ${iface.dialogCornerRadiusDp}dp
 
 Isi Paket:
 - description.xml
-- framework-res/theme_values.xml (Palet Material You Monet)
-- com.android.systemui/theme_values.xml (Control Center & Brightness)
-- com.miui.home/theme_values.xml (Launcher Dark Surface)
+- framework-res/theme_values.xml (Palet Material You Monet & Radius Sistem)
+- com.android.systemui/theme_values.xml (Control Center, QS Tile & Brightness)
+- com.miui.home/theme_values.xml (Launcher Dock, Folder & Grid)
+- lockscreen/theme_values.xml (Gaya Jam & Kartu Lockscreen)
 - wallpaper/default_wallpaper.png (1080x2400 Homescreen)
 - wallpaper/default_lock_wallpaper.png (1080x2400 Lockscreen${
     meta.lockscreenWallpaperPng ? ' Kustom' : ''
@@ -286,7 +351,7 @@ ${iconManifestLines}
 Cara pakai:
 1. Salin file .mtz ini ke /sdcard/MIUI/theme/
 2. Buka aplikasi Tema (MIUI Themes) -> Profil -> Tema -> Impor.
-Catatan: Jika memakai MIUI/HyperOS resmi terkunci tanpa akun Theme Designer, gunakan tombol "Terapkan Monet + Wallpaper via USB" untuk penerapan langsung tanpa root.
+Catatan: Jika memakai MIUI/HyperOS resmi terkunci tanpa akun Theme Designer, gunakan tombol "Terapkan Monet + Wallpaper via USB" serta "Terapkan Interface ADB" di aplikasi untuk penerapan langsung tanpa root.
 `;
 
   const entries: ZipEntryInput[] = [
@@ -294,6 +359,7 @@ Catatan: Jika memakai MIUI/HyperOS resmi terkunci tanpa akun Theme Designer, gun
     { name: 'framework-res/theme_values.xml', data: encoder.encode(frameworkValuesXml) },
     { name: 'com.android.systemui/theme_values.xml', data: encoder.encode(systemUiValuesXml) },
     { name: 'com.miui.home/theme_values.xml', data: encoder.encode(launcherValuesXml) },
+    { name: 'lockscreen/theme_values.xml', data: encoder.encode(lockscreenValuesXml) },
     { name: 'wallpaper/default_wallpaper.png', data: meta.wallpaperPng },
     {
       name: 'wallpaper/default_lock_wallpaper.png',
@@ -329,4 +395,5 @@ Catatan: Jika memakai MIUI/HyperOS resmi terkunci tanpa akun Theme Designer, gun
 
   return buildZipArchive(entries);
 }
+
 

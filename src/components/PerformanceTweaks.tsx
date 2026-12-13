@@ -28,6 +28,7 @@ import {
   Palette,
   Radio,
   BadgeCheck,
+  Zap,
 } from 'lucide-react';
 import {
   COMMON_BACKGROUND_TARGETS,
@@ -44,12 +45,13 @@ import {
 } from '../data/pocoPackages';
 import {
   downloadTextFile,
-  generateBackgroundLimitScript,
   generatePermissionScript,
 } from '../utils/scriptGenerator';
 import {
   AppOpEntry,
+  ArtDexoptEntry,
   AudioBluetoothState,
+  BackgroundWakelockEntry,
   BatteryDiagnosticsData,
   ChargingTelemetrySample,
   CustomRomReadinessInfo,
@@ -94,11 +96,14 @@ import { WarrantyImeiPanel } from './WarrantyImeiPanel';
 import { SocThermalHistoryPanel } from './SocThermalHistoryPanel';
 import { DebloatRamThermalChartPanel } from './DebloatRamThermalChartPanel';
 import { SystemSnapshotPanel } from './SystemSnapshotPanel';
+import { ArtCompilerPanel } from './ArtCompilerPanel';
+import { BackgroundWakelockAuditPanel } from './BackgroundWakelockAuditPanel';
 import { CustomFpsTarget } from './FloatingFpsOverlay';
 import { useProcessNotification } from './ProcessNotificationContext';
 
 type OptimSubTab =
   | 'tweaks'
+  | 'art_compiler'
   | 'background'
   | 'permissions'
   | 'monitor'
@@ -112,6 +117,7 @@ type OptimSubTab =
 
 const SUBTAB_ORDER: OptimSubTab[] = [
   'tweaks',
+  'art_compiler',
   'background',
   'permissions',
   'monitor',
@@ -312,6 +318,10 @@ interface PerformanceTweaksProps {
   debloatTelemetryHistory?: DebloatSessionTelemetryPoint[];
   onSampleDebloatTelemetry?: (silent?: boolean) => Promise<void> | void;
   onResetDebloatTelemetry?: () => void;
+  artEntries?: ArtDexoptEntry[] | null;
+  onScanArtDexopt?: () => Promise<void> | void;
+  backgroundAuditEntries?: BackgroundWakelockEntry[] | null;
+  onScanBackgroundAudit?: () => Promise<void> | void;
 }
 
 export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
@@ -441,6 +451,10 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   debloatTelemetryHistory = [],
   onSampleDebloatTelemetry,
   onResetDebloatTelemetry,
+  artEntries = null,
+  onScanArtDexopt,
+  backgroundAuditEntries = null,
+  onScanBackgroundAudit,
 }) => {
   const { notifyQuickProcess, confirmAction } = useProcessNotification();
   const [subTab, setSubTabState] = useState<OptimSubTab>('tweaks');
@@ -469,7 +483,6 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
     'com.facebook.katana',
     'com.shopee.id',
   ]);
-  const [customBgPkg, setCustomBgPkg] = useState('');
 
   // Mass Permission Revoker state
   const [permSelectedApps, setPermSelectedApps] = useState<string[]>([
@@ -540,10 +553,15 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
         'settings delete system min_refresh_rate',
         'settings delete system peak_refresh_rate',
         'settings put system user_refresh_rate 90',
+        'settings put global window_animation_scale 1.0',
+        'settings put global transition_animation_scale 1.0',
+        'settings put global animator_duration_scale 1.0',
+        'settings delete global background_process_limit',
         'cmd power set-fixed-performance-mode-enabled false',
         'settings put system speed_mode 0',
         'cmd thermalservice reset',
         'for g in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do echo schedutil > "$g" 2>/dev/null || true; done',
+        'for p in /sys/devices/system/cpu/cpufreq/policy*; do min=$(cat "$p/cpuinfo_min_freq" 2>/dev/null); [ -n "$min" ] && echo "$min" > "$p/scaling_min_freq" 2>/dev/null || true; done; true',
         'settings put global heads_up_notifications_enabled 1',
         'cmd notification set_dnd off',
         'settings put system screen_brightness_mode 1',
@@ -557,35 +575,57 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
     }
 
     const cmds: string[] = [];
-    if (gamingFlags.ramAndUfsBoost) {
-      cmds.push(
+    const pushUnique = (...items: string[]) => {
+      items.forEach((item) => {
+        if (!cmds.includes(item)) cmds.push(item);
+      });
+    };
+
+    if (gamingFlags.extremeBgAndGovernorLock) {
+      pushUnique(
+        'am kill-all',
+        'for p in com.zhiliaoapp.musically com.ss.android.ugc.trill com.instagram.android com.facebook.katana com.facebook.orca com.shopee.id com.tokopedia.tkpd com.lazada.android com.miui.analytics com.miui.daemon com.miui.msa.global com.xiaomi.mipicks com.xiaomi.joyose com.miui.gallery com.miui.player com.miui.videoplayer com.miui.weather2; do am force-stop "$p" 2>/dev/null; cmd appops set "$p" RUN_IN_BACKGROUND ignore 2>/dev/null; cmd appops set "$p" RUN_ANY_IN_BACKGROUND ignore 2>/dev/null; cmd appops set "$p" WAKE_LOCK ignore 2>/dev/null; am set-standby-bucket "$p" restricted 2>/dev/null; done; true',
+        'settings put global background_process_limit 2',
+        'settings put global cached_apps_freezer enabled'
+      );
+    } else if (gamingFlags.ramAndUfsBoost) {
+      pushUnique(
         'am kill-all',
         'for p in com.zhiliaoapp.musically com.ss.android.ugc.trill com.instagram.android com.facebook.katana com.shopee.id com.tokopedia.tkpd com.miui.analytics com.miui.daemon com.xiaomi.joyose; do am force-stop "$p" 2>/dev/null; cmd appops set "$p" RUN_ANY_IN_BACKGROUND ignore 2>/dev/null; am set-standby-bucket "$p" restricted 2>/dev/null; done; true',
         'settings put global cached_apps_freezer enabled'
       );
     }
+
     if (gamingFlags.lock90Hz) {
-      cmds.push(
+      const animScale = gamingFlags.extremeBgAndGovernorLock ? '0.25' : '0.5';
+      pushUnique(
         'settings put system user_refresh_rate 90',
         'settings put system min_refresh_rate 90',
         'settings put system peak_refresh_rate 90',
-        'settings put global window_animation_scale 0.5',
-        'settings put global transition_animation_scale 0.5',
-        'settings put global animator_duration_scale 0.5',
+        `settings put global window_animation_scale ${animScale}`,
+        `settings put global transition_animation_scale ${animScale}`,
+        `settings put global animator_duration_scale ${animScale}`,
         'settings put global wifi_scan_always_enabled 0',
         'settings put global ble_scan_always_enabled 0'
       );
     }
-    if (gamingFlags.perfCpuMode) {
-      cmds.push(
+
+    if (gamingFlags.perfCpuMode || gamingFlags.extremeBgAndGovernorLock) {
+      pushUnique(
         'cmd power set-fixed-performance-mode-enabled true',
         'settings put system speed_mode 1',
         'settings put global persist.sys.miui.extm.enable 0',
         'for g in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do echo performance > "$g" 2>/dev/null || true; done'
       );
+      if (gamingFlags.extremeBgAndGovernorLock) {
+        pushUnique(
+          'for p in /sys/devices/system/cpu/cpufreq/policy*; do max=$(cat "$p/cpuinfo_max_freq" 2>/dev/null); [ -n "$max" ] && echo "$max" > "$p/scaling_min_freq" 2>/dev/null || true; done; true'
+        );
+      }
     }
+
     if (gamingFlags.focusAntiLag) {
-      cmds.push(
+      pushUnique(
         'settings put global heads_up_notifications_enabled 0',
         'cmd notification set_dnd priority',
         'settings put system screen_brightness_mode 0',
@@ -594,15 +634,15 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
       );
     }
     if (gamingFlags.use720pGpuBoost) {
-      cmds.push('wm size 720x1600');
+      pushUnique('wm size 720x1600');
     } else if (activeGamingProfileId === 'stream-record-fhd') {
-      cmds.push('wm size reset');
+      pushUnique('wm size reset');
     }
     if (gamingFlags.gameModeApi && hasValidGamePkg) {
-      cmds.push(`cmd game mode performance ${cleanGamePkg} 2>/dev/null || true`);
+      pushUnique(`cmd game mode performance ${cleanGamePkg} 2>/dev/null || true`);
     }
-    if (gamingFlags.ramAndUfsBoost) {
-      cmds.push('pm trim-caches 999G', 'sm fstrim');
+    if (gamingFlags.ramAndUfsBoost || gamingFlags.extremeBgAndGovernorLock) {
+      pushUnique('pm trim-caches 999G', 'sm fstrim');
     }
     return cmds;
   }, [activeGamingProfileId, gamingFlags, targetGamePkg]);
@@ -786,29 +826,6 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
     );
   };
 
-  const handleApplyBackgroundLimit = async (action: 'limit' | 'restore') => {
-    if (bgSelected.length === 0) return;
-    const cmds: string[] = [];
-    bgSelected.forEach((pkg) => {
-      if (action === 'limit') {
-        cmds.push(`cmd appops set ${pkg} RUN_IN_BACKGROUND ignore`);
-        cmds.push(`cmd appops set ${pkg} RUN_ANY_IN_BACKGROUND ignore`);
-        cmds.push(`am set-standby-bucket ${pkg} restricted`);
-        cmds.push(`am force-stop ${pkg}`);
-      } else {
-        cmds.push(`cmd appops set ${pkg} RUN_IN_BACKGROUND allow`);
-        cmds.push(`cmd appops set ${pkg} RUN_ANY_IN_BACKGROUND allow`);
-        cmds.push(`am set-standby-bucket ${pkg} active`);
-      }
-    });
-    await onRunCommands(
-      action === 'limit'
-        ? `Batasi Background (${bgSelected.length} Aplikasi)`
-        : `Pulihkan Background (${bgSelected.length} Aplikasi)`,
-      cmds
-    );
-  };
-
   const buildPermCommands = (
     pkg: string,
     action: 'revoke' | 'restore'
@@ -855,7 +872,8 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             {(
               [
                 { id: 'tweaks', label: 'Performa, 90Hz & DPI', Icon: Gauge },
-                { id: 'background', label: 'Pembatas Background', Icon: Moon },
+                { id: 'art_compiler', label: 'Akselerasi ART', Icon: Zap },
+                { id: 'background', label: 'Background & Wakelock', Icon: Moon },
                 { id: 'permissions', label: 'Pembersih Izin Massal', Icon: ShieldCheck },
                 { id: 'monitor', label: 'Monitor HP & Baterai', Icon: Activity },
                 { id: 'logcat', label: 'Live Logcat & Crash', Icon: FileWarning },
@@ -980,10 +998,46 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                       </>
                     )}
                   </button>
+                  <button
+                    type="button"
+                    disabled={gamingPresetCommands.length === 0}
+                    onClick={() =>
+                      handleDownloadTweakScript(
+                        `Skrip Gaming (${selectedGamingProfile.title})`,
+                        `poco-m4-pro-${model}-${activeGamingProfileId}.bat`,
+                        `@echo off\necho === POCO M4 Pro (${model.toUpperCase()}) ${selectedGamingProfile.title} ===\n${gamingPresetCommands
+                          .map((c) => `adb shell ${c}`)
+                          .join('\n')}\necho Selesai!\npause\n`,
+                        gamingPresetCommands.length
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>.BAT</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={gamingPresetCommands.length === 0}
+                    onClick={() =>
+                      handleDownloadTweakScript(
+                        `Skrip Gaming (${selectedGamingProfile.title})`,
+                        `poco-m4-pro-${model}-${activeGamingProfileId}.sh`,
+                        `#!/usr/bin/env bash\nset -e\necho "=== POCO M4 Pro (${model.toUpperCase()}) ${selectedGamingProfile.title} ==="\n${gamingPresetCommands
+                          .map((c) => `adb shell ${c}`)
+                          .join('\n')}\necho "Selesai!"\n`,
+                        gamingPresetCommands.length
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>.SH</span>
+                  </button>
                 </div>
               </div>
 
-              {/* 4 Curated Gaming Presets */}
+              {/* Curated Gaming Presets */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {GAMING_OPTIMIZATION_PROFILES.map((profile) => {
                   const isActive = activeGamingProfileId === profile.id;
@@ -1002,6 +1056,8 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                       type="button"
                       onClick={() => handleSelectGamingProfile(profile)}
                       className={`text-left rounded-xl border p-3.5 transition-colors cursor-pointer space-y-2 ${
+                        profile.id === 'gaming-reset-daily' ? 'md:col-span-2' : ''
+                      } ${
                         isActive
                           ? activeRing
                           : 'border-slate-800 bg-[#0B0E15] hover:border-slate-600'
@@ -1118,6 +1174,10 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                           {
                             key: 'gameModeApi',
                             label: 'Aktifkan Android Game Mode Performance',
+                          },
+                          {
+                            key: 'extremeBgAndGovernorLock',
+                            label: 'Matikan Background Berlebih (Limit=2) + Kunci CPU Governor Performance',
                           },
                         ] as const
                       ).map((opt) => (
@@ -2120,142 +2180,19 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
           </div>
         )}
 
-        {/* === SUB-TAB 2: BACKGROUND & BATTERY LIMITER === */}
+        {/* === SUB-TAB 2: BACKGROUND, WAKELOCK & STANDBY GUARD === */}
         {subTab === 'background' && (
-          <div className="pt-5 space-y-5">
-            <div className="p-4 rounded-xl bg-[#0D1018] border border-slate-800 space-y-2">
-              <h2 className="text-sm font-semibold text-slate-100">
-                Pembatas Aplikasi Latar Belakang (Battery &amp; RAM Saver)
-              </h2>
-              <p className="text-xs text-slate-400 leading-relaxed max-w-3xl">
-                Cocok untuk aplikasi belanja atau media sosial yang tetap ingin Anda simpan tetapi boros RAM dan baterai di latar belakang. Perintah ini mengatur <code className="font-mono text-amber-300">RUN_IN_BACKGROUND ignore</code>, memindahkan ke <code className="font-mono text-amber-300">standby-bucket restricted</code>, dan menghentikan proses yang aktif.
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <span className="text-xs font-medium text-slate-300 tabular-nums">
-                {bgSelected.length} aplikasi dipilih untuk dibatasi
-              </span>
-              <div className="flex flex-wrap items-center gap-2">
-                {isUsbConnected && (
-                  <>
-                    <button
-                      type="button"
-                      disabled={bgSelected.length === 0 || isExecuting}
-                      onClick={() => handleApplyBackgroundLimit('limit')}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
-                    >
-                      <Play className="w-3.5 h-3.5" />
-                      <span>Batasi Terpilih via USB</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={bgSelected.length === 0 || isExecuting}
-                      onClick={() => handleApplyBackgroundLimit('restore')}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Pulihkan Normal</span>
-                    </button>
-                  </>
-                )}
-                <button
-                  type="button"
-                  disabled={bgSelected.length === 0}
-                  onClick={() =>
-                    handleDownloadTweakScript(
-                      'Skrip Pembatas Background (.BAT)',
-                      'poco-m4-pro-batasi-background.bat',
-                      generateBackgroundLimitScript(bgSelected, 'limit', 'bat'),
-                      bgSelected.length
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-100 text-slate-950 hover:bg-white transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Skrip (.bat)</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={bgSelected.length === 0}
-                  onClick={() =>
-                    handleDownloadTweakScript(
-                      'Skrip Pembatas Background (.SH)',
-                      'poco-m4-pro-batasi-background.sh',
-                      generateBackgroundLimitScript(bgSelected, 'limit', 'sh'),
-                      bgSelected.length
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Skrip (.sh)</span>
-                </button>
-              </div>
-            </div>
-
-            {/* App selector grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-80 overflow-y-auto pr-1">
-              {availableTargetApps.map((app) => {
-                const checked = bgSelected.includes(app.id);
-                return (
-                  <label
-                    key={app.id}
-                    className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${
-                      checked
-                        ? 'border-amber-400/70 bg-amber-400/[0.08]'
-                        : 'border-slate-800 bg-[#0D1018] hover:border-slate-700'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() =>
-                        toggleItem(bgSelected, setBgSelected, app.id)
-                      }
-                      className="mt-0.5 w-4 h-4 rounded border-slate-600 bg-[#0B0E15] accent-amber-400 cursor-pointer"
-                    />
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-slate-100 truncate">
-                        {app.name}
-                      </div>
-                      <div className="text-[11px] font-mono text-slate-400 truncate">
-                        {app.id}
-                      </div>
-                    </div>
-                  </label>
-                );
-              })}
-            </div>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleAddCustomApp(
-                  customBgPkg,
-                  setCustomBgPkg,
-                  bgSelected,
-                  setBgSelected
-                );
-              }}
-              className="flex flex-col sm:flex-row gap-2"
-            >
-              <input
-                type="text"
-                value={customBgPkg}
-                onChange={(e) => setCustomBgPkg(e.target.value)}
-                placeholder="Tambah package ID lain (contoh: com.whatsapp)..."
-                className="flex-1 px-3 py-2 text-xs font-mono bg-[#0B0E15] border border-slate-800 rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400"
-              />
-              <button
-                type="submit"
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-slate-100 text-slate-950 hover:bg-white cursor-pointer whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Tambah</span>
-              </button>
-            </form>
-          </div>
+          <BackgroundWakelockAuditPanel
+            isUsbConnected={isUsbConnected}
+            isExecuting={isExecuting}
+            userPackages={userPackages}
+            auditEntries={backgroundAuditEntries}
+            bgSelected={bgSelected}
+            onChangeBgSelected={setBgSelected}
+            onConnectUsb={onConnectUsb}
+            onScanAudit={() => onScanBackgroundAudit?.()}
+            onRunCommands={onRunCommands}
+          />
         )}
 
         {/* === SUB-TAB 3: MASS PERMISSION REVOKER === */}
@@ -2974,6 +2911,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             onSetSystemNightMode={onSetSystemNightMode}
             onPushWallpaper={onPushWallpaper}
             onPushMtzTheme={onPushMtzTheme}
+            onRunCommands={onRunCommands}
           />
         )}
 
@@ -3012,6 +2950,20 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             onConnectUsb={onConnectUsb}
             onScanWarrantyImei={onScanWarrantyImei}
             onOpenDialerImei={onOpenDialerImei}
+          />
+        )}
+
+        {/* === SUB-TAB: AKSELERASI ART & DEXOPT COMPILER STUDIO === */}
+        {subTab === 'art_compiler' && (
+          <ArtCompilerPanel
+            model={model}
+            isUsbConnected={isUsbConnected}
+            isExecuting={isExecuting}
+            userPackages={userPackages}
+            artEntries={artEntries}
+            onConnectUsb={onConnectUsb}
+            onScanArtDexopt={() => onScanArtDexopt?.()}
+            onRunCommands={onRunCommands}
           />
         )}
             </motion.div>

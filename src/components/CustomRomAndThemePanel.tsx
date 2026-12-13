@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  LayoutGrid,
+  SlidersHorizontal,
   Bookmark,
   Camera,
   Check,
@@ -41,17 +43,25 @@ import {
 } from '../utils/mtzBuilder';
 import {
   canvasToPngBytes,
+  ControlCenterStyle,
   CUSTOM_ICON_SLOTS,
   CustomIconSlotDef,
+  CustomInterfaceConfig,
+  DEFAULT_CUSTOM_INTERFACE,
   deriveMaterialTones,
+  DockStyle,
   drawThemeWallpaperToCanvas,
   extractPaletteFromImage,
   IconMaskShape,
+  INTERFACE_STYLE_PRESETS,
+  LockscreenClockStyle,
   MonogramPosition,
   processCustomIconImage,
+  QsTileShape,
   renderIconsPreviewPng,
   sanitizeHex,
   SavedCustomTheme,
+  StatusBarBatteryStyle,
   SURFACE_PRESETS,
   THEME_PRESETS,
   ThemePresetDefinition,
@@ -82,10 +92,17 @@ interface CustomRomAndThemePanelProps {
   onSetSystemNightMode: (mode: 'yes' | 'no' | 'auto') => Promise<void> | void;
   onPushWallpaper: (pngBytes: Uint8Array, fileName: string) => Promise<void> | void;
   onPushMtzTheme: (mtzBytes: Uint8Array, fileName: string) => Promise<void> | void;
+  onRunCommands?: (title: string, commands: string[]) => void;
 }
 
 type MockupOverlayMode = 'homescreen' | 'lockscreen' | 'control_center' | 'clean';
-type XmlInspectTab = 'framework' | 'systemui' | 'launcher' | 'icons' | 'description';
+type XmlInspectTab =
+  | 'framework'
+  | 'systemui'
+  | 'launcher'
+  | 'lockscreen'
+  | 'icons'
+  | 'description';
 
 const SAVED_THEMES_STORAGE_KEY = 'poco_saved_custom_themes_v1';
 
@@ -134,6 +151,7 @@ export const CustomRomAndThemePanel: React.FC<CustomRomAndThemePanelProps> = ({
   onSetSystemNightMode,
   onPushWallpaper,
   onPushMtzTheme,
+  onRunCommands,
 }) => {
   const { confirmAction, notifyQuickProcess } = useProcessNotification();
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -191,6 +209,9 @@ export const CustomRomAndThemePanel: React.FC<CustomRomAndThemePanelProps> = ({
   const [mockupMode, setMockupMode] = useState<MockupOverlayMode>('homescreen');
   const [showXmlInspector, setShowXmlInspector] = useState(false);
   const [xmlTab, setXmlTab] = useState<XmlInspectTab>('framework');
+  const [customInterface, setCustomInterface] = useState<CustomInterfaceConfig>(
+    DEFAULT_CUSTOM_INTERFACE
+  );
   const [savedThemes, setSavedThemes] = useState<SavedCustomTheme[]>(() =>
     loadSavedCustomThemes()
   );
@@ -313,6 +334,7 @@ export const CustomRomAndThemePanel: React.FC<CustomRomAndThemePanelProps> = ({
         surfaceHex,
         uiVersion,
         iconShape,
+        customInterface,
         customIconCount: uploadedIconList.length,
       }),
     [
@@ -323,9 +345,31 @@ export const CustomRomAndThemePanel: React.FC<CustomRomAndThemePanelProps> = ({
       surfaceHex,
       uiVersion,
       iconShape,
+      customInterface,
       uploadedIconList.length,
     ]
   );
+
+  const interfaceAdbCommands = useMemo(() => {
+    const batteryVal =
+      customInterface.statusBarBatteryStyle === 'percentage_inside'
+        ? 1
+        : customInterface.statusBarBatteryStyle === 'percentage_next'
+        ? 2
+        : 0;
+    return [
+      `settings put system use_control_panel ${
+        customInterface.controlCenterStyle === 'hyperos_cards' ? 1 : 0
+      }`,
+      `settings put system status_bar_show_battery_percent ${batteryVal}`,
+      `settings put system status_bar_show_network_speed ${
+        customInterface.showNetSpeed ? 1 : 0
+      }`,
+      `settings put global hide_gesture_line ${
+        customInterface.hideGesturePill ? 1 : 0
+      }`,
+    ];
+  }, [customInterface]);
 
   useEffect(() => {
     const canvas = previewCanvasRef.current;
@@ -470,6 +514,7 @@ export const CustomRomAndThemePanel: React.FC<CustomRomAndThemePanelProps> = ({
       glowIntensity,
       showEdgeFrame,
       uiVersion,
+      customInterface,
       savedAt: new Date().toLocaleTimeString('id-ID', {
         hour: '2-digit',
         minute: '2-digit',
@@ -505,6 +550,9 @@ export const CustomRomAndThemePanel: React.FC<CustomRomAndThemePanelProps> = ({
     setGlowIntensity(item.glowIntensity);
     setShowEdgeFrame(item.showEdgeFrame);
     setUiVersion(item.uiVersion);
+    if (item.customInterface) {
+      setCustomInterface(item.customInterface);
+    }
   };
 
   const handleDeleteSavedTheme = (id: string) => {
@@ -923,6 +971,7 @@ export const CustomRomAndThemePanel: React.FC<CustomRomAndThemePanelProps> = ({
       surfaceHex,
       uiVersion,
       iconShape,
+      customInterface,
       wallpaperPng,
       lockscreenWallpaperPng,
       previewPng,
@@ -1603,285 +1652,434 @@ export const CustomRomAndThemePanel: React.FC<CustomRomAndThemePanelProps> = ({
                   className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-black border border-slate-800 z-10"
                 />
 
-                {/* Homescreen Preview Overlay with Custom Menu Icons */}
-                {mockupMode === 'homescreen' && (
-                  <div className="pointer-events-none absolute inset-0 p-3 pt-6 flex flex-col justify-between select-none">
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between px-0.5 text-[9px] font-mono text-slate-200/90 tabular-nums drop-shadow">
-                        <span>09:41</span>
-                        <span>5G · 90Hz</span>
-                      </div>
+                {/* Homescreen Preview Overlay with Custom Interface Layout */}
+                {mockupMode === 'homescreen' && (() => {
+                  const gridColsClass =
+                    customInterface.homeGridCols === '5'
+                      ? 'grid-cols-5'
+                      : 'grid-cols-4';
+                  const dockOpacityAlpha = Math.round(
+                    (customInterface.panelOpacity / 100) * 255
+                  )
+                    .toString(16)
+                    .padStart(2, '0');
+                  const dockBoxClass =
+                    customInterface.dockStyle === 'floating_pill'
+                      ? 'rounded-2xl border px-2 py-1.5 backdrop-blur-md'
+                      : customInterface.dockStyle === 'glass_bar'
+                      ? 'rounded-lg border px-2 py-1.5 backdrop-blur-md'
+                      : 'px-1 py-1';
+                  const batteryBadge =
+                    customInterface.statusBarBatteryStyle === 'icon_only'
+                      ? '5G'
+                      : customInterface.statusBarBatteryStyle === 'percentage_inside'
+                      ? '5G · [88]'
+                      : '5G · 88%';
+                  const visibleHomeSlots =
+                    customInterface.homeGridCols === '5'
+                      ? allIconSlots.slice(4, 14)
+                      : allIconSlots.slice(4, 12);
 
-                      {/* Compact Clock Widget */}
-                      <div className="px-1 pt-0.5 text-left drop-shadow">
-                        <div
-                          className="text-2xl font-display font-bold tracking-tight tabular-nums leading-none"
-                          style={{ color: materialTones.accent200 }}
-                        >
-                          09:41
+                  return (
+                    <div className="pointer-events-none absolute inset-0 p-3 pt-6 flex flex-col justify-between select-none">
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between px-0.5 text-[9px] font-mono text-slate-200/90 tabular-nums drop-shadow">
+                          <span>
+                            09:41
+                            {customInterface.showNetSpeed ? ' · 1.4M/s' : ''}
+                          </span>
+                          <span>{batteryBadge}</span>
                         </div>
-                        <div className="text-[9px] text-slate-200/85 mt-0.5">
-                          Kam, 11 Des · POCO M4 Pro
-                        </div>
-                      </div>
 
-                      {/* 4x2 App/Menu Grid (slots 4..11) */}
-                      <div className="grid grid-cols-4 gap-x-1.5 gap-y-2.5 pt-2">
-                        {allIconSlots.slice(4, 12).map((slot) => {
-                          const uploaded = customIcons[slot.id];
-                          const shapeClass =
-                            iconShape === 'circle'
-                              ? 'rounded-full'
-                              : iconShape === 'rounded'
-                              ? 'rounded-lg'
-                              : iconShape === 'original'
-                              ? 'rounded-none'
-                              : 'rounded-[11px]';
-                          const FallbackGlyph =
-                            slot.id === 'settings'
-                              ? Settings
-                              : slot.id === 'gallery'
-                              ? ImageIcon
-                              : slot.id === 'files'
-                              ? Folder
-                              : slot.id === 'themes'
-                              ? Palette
-                              : slot.id === 'security'
-                              ? Shield
-                              : slot.id === 'music'
-                              ? Music
-                              : Layers;
-
-                          return (
-                            <div
-                              key={slot.id}
-                              className="flex flex-col items-center gap-0.5"
-                            >
-                              {uploaded ? (
-                                <img
-                                  src={uploaded.previewDataUrl}
-                                  alt={slot.label}
-                                  className="w-8 h-8 object-contain drop-shadow"
-                                />
-                              ) : (
-                                <div
-                                  className={`w-8 h-8 flex items-center justify-center border shadow-sm ${shapeClass}`}
-                                  style={{
-                                    backgroundColor: `${materialTones.surfaceElevated}D9`,
-                                    borderColor: `${materialTones.accent500}55`,
-                                    color: materialTones.accent200,
-                                  }}
-                                >
-                                  <FallbackGlyph className="w-4 h-4" />
-                                </div>
-                              )}
-                              <span className="text-[7px] text-slate-100/95 truncate max-w-[44px] drop-shadow">
-                                {slot.label}
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Bottom Dock (first 4 slots: Dialer, Messages, Browser, Camera) */}
-                    <div className="space-y-1.5">
-                      <div
-                        className="px-2 py-1.5 rounded-2xl border backdrop-blur-md grid grid-cols-4 gap-1.5"
-                        style={{
-                          backgroundColor: `${materialTones.surfaceBase}AA`,
-                          borderColor: `${materialTones.accent500}33`,
-                        }}
-                      >
-                        {allIconSlots.slice(0, 4).map((slot) => {
-                          const uploaded = customIcons[slot.id];
-                          const shapeClass =
-                            iconShape === 'circle'
-                              ? 'rounded-full'
-                              : iconShape === 'rounded'
-                              ? 'rounded-lg'
-                              : iconShape === 'original'
-                              ? 'rounded-none'
-                              : 'rounded-[11px]';
-                          const DockGlyph =
-                            slot.id === 'dialer'
-                              ? Phone
-                              : slot.id === 'messages'
-                              ? MessageSquare
-                              : slot.id === 'browser'
-                              ? Compass
-                              : Camera;
-                          return (
-                            <div
-                              key={slot.id}
-                              className="flex items-center justify-center"
-                            >
-                              {uploaded ? (
-                                <img
-                                  src={uploaded.previewDataUrl}
-                                  alt={slot.label}
-                                  className="w-8 h-8 object-contain drop-shadow"
-                                />
-                              ) : (
-                                <div
-                                  className={`w-8 h-8 flex items-center justify-center border ${shapeClass}`}
-                                  style={{
-                                    backgroundColor: `${materialTones.accent500}26`,
-                                    borderColor: `${materialTones.accent500}66`,
-                                    color: materialTones.accent200,
-                                  }}
-                                >
-                                  <DockGlyph className="w-4 h-4" />
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                      <div className="mx-auto w-14 h-1 rounded-full bg-white/40" />
-                    </div>
-                  </div>
-                )}
-
-                {/* Lockscreen Preview Overlay */}
-                {mockupMode === 'lockscreen' && (
-                  <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-3.5 text-center select-none">
-                    <div className="pt-4 space-y-0.5 drop-shadow">
-                      <div
-                        className="text-3xl font-display font-bold tracking-tight tabular-nums leading-none"
-                        style={{ color: materialTones.accent200 }}
-                      >
-                        09:41
-                      </div>
-                      <div className="text-[10px] font-medium text-slate-200/90">
-                        Kam, 11 Des · POCO M4 Pro
-                      </div>
-                    </div>
-
-                    <div className="space-y-2 pb-1.5">
-                      <div
-                        className="mx-auto px-2.5 py-1.5 rounded-lg backdrop-blur-md border text-left flex items-center justify-between gap-2"
-                        style={{
-                          backgroundColor: `${materialTones.surfaceElevated}CC`,
-                          borderColor: `${materialTones.accent500}55`,
-                        }}
-                      >
-                        <div className="min-w-0">
+                        {/* Compact Clock Widget */}
+                        <div className="px-1 pt-0.5 text-left drop-shadow">
                           <div
-                            className="text-[9px] font-semibold truncate"
+                            className="text-2xl font-display font-bold tracking-tight tabular-nums leading-none"
                             style={{ color: materialTones.accent200 }}
                           >
-                            {themeTitle || 'Obsidian Theme'}
+                            09:41
                           </div>
-                          <div className="text-[8px] text-slate-300/80 truncate">
-                            {lockscreenPhotoName
-                              ? `Lock: ${lockscreenPhotoName}`
-                              : `Material You ${monetStyle} · ${monetHex}`}
+                          <div className="text-[9px] text-slate-200/85 mt-0.5">
+                            Kam, 11 Des · POCO M4 Pro
                           </div>
                         </div>
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: materialTones.accent500 }}
-                        />
+
+                        {/* Dynamic 4-col or 5-col App/Menu Grid */}
+                        <div
+                          className={`grid ${gridColsClass} gap-x-1 gap-y-2.5 pt-2`}
+                        >
+                          {visibleHomeSlots.map((slot) => {
+                            const uploaded = customIcons[slot.id];
+                            const shapeClass =
+                              iconShape === 'circle'
+                                ? 'rounded-full'
+                                : iconShape === 'rounded'
+                                ? 'rounded-lg'
+                                : iconShape === 'original'
+                                ? 'rounded-none'
+                                : 'rounded-[11px]';
+                            const FallbackGlyph =
+                              slot.id === 'settings'
+                                ? Settings
+                                : slot.id === 'gallery'
+                                ? ImageIcon
+                                : slot.id === 'files'
+                                ? Folder
+                                : slot.id === 'themes'
+                                ? Palette
+                                : slot.id === 'security'
+                                ? Shield
+                                : slot.id === 'music'
+                                ? Music
+                                : Layers;
+
+                            return (
+                              <div
+                                key={slot.id}
+                                className="flex flex-col items-center gap-0.5"
+                              >
+                                {uploaded ? (
+                                  <img
+                                    src={uploaded.previewDataUrl}
+                                    alt={slot.label}
+                                    className="w-7 h-7 object-contain drop-shadow"
+                                  />
+                                ) : (
+                                  <div
+                                    className={`w-7 h-7 flex items-center justify-center border shadow-sm ${shapeClass}`}
+                                    style={{
+                                      backgroundColor: `${materialTones.surfaceElevated}D9`,
+                                      borderColor: `${materialTones.accent500}55`,
+                                      color: materialTones.accent200,
+                                    }}
+                                  >
+                                    <FallbackGlyph className="w-3.5 h-3.5" />
+                                  </div>
+                                )}
+                                {customInterface.showIconLabels && (
+                                  <span className="text-[7px] text-slate-100/95 truncate max-w-[40px] drop-shadow">
+                                    {slot.label}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
-                      <div className="mx-auto w-14 h-1 rounded-full bg-white/40" />
+
+                      {/* Bottom Dock */}
+                      <div className="space-y-1.5">
+                        <div
+                          className={`${dockBoxClass} grid grid-cols-4 gap-1.5`}
+                          style={
+                            customInterface.dockStyle === 'minimal_transparent'
+                              ? undefined
+                              : {
+                                  backgroundColor: `${materialTones.surfaceBase}${dockOpacityAlpha}`,
+                                  borderColor: `${materialTones.accent500}33`,
+                                }
+                          }
+                        >
+                          {allIconSlots.slice(0, 4).map((slot) => {
+                            const uploaded = customIcons[slot.id];
+                            const shapeClass =
+                              iconShape === 'circle'
+                                ? 'rounded-full'
+                                : iconShape === 'rounded'
+                                ? 'rounded-lg'
+                                : iconShape === 'original'
+                                ? 'rounded-none'
+                                : 'rounded-[11px]';
+                            const DockGlyph =
+                              slot.id === 'dialer'
+                                ? Phone
+                                : slot.id === 'messages'
+                                ? MessageSquare
+                                : slot.id === 'browser'
+                                ? Compass
+                                : Camera;
+                            return (
+                              <div
+                                key={slot.id}
+                                className="flex items-center justify-center"
+                              >
+                                {uploaded ? (
+                                  <img
+                                    src={uploaded.previewDataUrl}
+                                    alt={slot.label}
+                                    className="w-8 h-8 object-contain drop-shadow"
+                                  />
+                                ) : (
+                                  <div
+                                    className={`w-8 h-8 flex items-center justify-center border ${shapeClass}`}
+                                    style={{
+                                      backgroundColor: `${materialTones.accent500}26`,
+                                      borderColor: `${materialTones.accent500}66`,
+                                      color: materialTones.accent200,
+                                    }}
+                                  >
+                                    <DockGlyph className="w-4 h-4" />
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                        {!customInterface.hideGesturePill && (
+                          <div className="mx-auto w-14 h-1 rounded-full bg-white/40" />
+                        )}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
-                {/* HyperOS / Material You Control Center Overlay */}
-                {mockupMode === 'control_center' && (
-                  <div className="pointer-events-none absolute inset-0 bg-black/55 backdrop-blur-[2px] p-3 pt-7 flex flex-col justify-between select-none">
-                    <div className="space-y-2.5">
-                      <div className="flex items-center justify-between px-0.5 text-[9px] font-mono text-slate-200 tabular-nums">
-                        <span>09:41</span>
-                        <span>5G · 90Hz · 88%</span>
-                      </div>
-
-                      {/* 2x2 Big Active QS Tiles */}
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <div
-                          className="p-2 rounded-xl flex items-center gap-1.5 shadow-sm"
-                          style={{
-                            backgroundColor: materialTones.accent500,
-                            color: materialTones.onAccent,
-                          }}
-                        >
-                          <Wifi className="w-3.5 h-3.5 shrink-0" />
-                          <div className="min-w-0 text-left">
-                            <div className="text-[9px] font-bold truncate">Wi-Fi</div>
-                            <div className="text-[8px] opacity-80 truncate">5GHz Pro</div>
-                          </div>
-                        </div>
-                        <div
-                          className="p-2 rounded-xl flex items-center gap-1.5"
-                          style={{
-                            backgroundColor: materialTones.secondary500,
-                            color: '#F8FAFC',
-                          }}
-                        >
-                          <Bluetooth className="w-3.5 h-3.5 shrink-0" />
-                          <div className="min-w-0 text-left">
-                            <div className="text-[9px] font-bold truncate">Bluetooth</div>
-                            <div className="text-[8px] opacity-80 truncate">AAC Aktif</div>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Brightness Slider Mockup */}
-                      <div
-                        className="p-1.5 rounded-xl border flex items-center gap-2"
-                        style={{
-                          backgroundColor: `${materialTones.surfaceBase}E6`,
-                          borderColor: `${materialTones.accent500}40`,
-                        }}
-                      >
-                        <Sun
-                          className="w-3 h-3 shrink-0 ml-0.5"
-                          style={{ color: materialTones.accent200 }}
-                        />
-                        <div className="flex-1 h-2 rounded-full bg-slate-800 overflow-hidden">
+                {/* Lockscreen Preview Overlay */}
+                {mockupMode === 'lockscreen' && (() => {
+                  const cardRadiusClass =
+                    customInterface.dialogCornerRadiusDp === 24
+                      ? 'rounded-2xl'
+                      : customInterface.dialogCornerRadiusDp === 8
+                      ? 'rounded-md'
+                      : 'rounded-lg';
+                  return (
+                    <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-3.5 select-none">
+                      {customInterface.lockscreenClockStyle === 'editorial' ? (
+                        <div className="pt-5 text-center space-y-0.5 drop-shadow">
                           <div
-                            className="h-full w-3/4 rounded-full"
-                            style={{ backgroundColor: materialTones.accent200 }}
+                            className="text-4xl font-display font-bold tracking-tight tabular-nums leading-[0.9]"
+                            style={{ color: materialTones.accent200 }}
+                          >
+                            09
+                          </div>
+                          <div className="text-4xl font-display font-bold tracking-tight tabular-nums leading-[0.9] text-slate-100">
+                            41
+                          </div>
+                          <div className="text-[10px] font-medium text-slate-200/90 pt-1">
+                            Kam, 11 Des · POCO M4 Pro
+                          </div>
+                        </div>
+                      ) : customInterface.lockscreenClockStyle === 'compact_left' ? (
+                        <div className="pt-4 text-left px-1 space-y-0.5 drop-shadow">
+                          <div className="text-[9px] font-mono uppercase tracking-wider text-slate-300">
+                            Kam, 11 Des
+                          </div>
+                          <div
+                            className="text-3xl font-display font-bold tracking-tight tabular-nums leading-none"
+                            style={{ color: materialTones.accent200 }}
+                          >
+                            09:41
+                          </div>
+                          <div className="text-[9px] text-slate-300/85">
+                            {customInterface.showNetSpeed ? '1.4 MB/s · ' : ''}POCO M4 Pro
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="pt-4 text-center space-y-0.5 drop-shadow">
+                          <div
+                            className="text-3xl font-display font-bold tracking-tight tabular-nums leading-none"
+                            style={{ color: materialTones.accent200 }}
+                          >
+                            09:41
+                          </div>
+                          <div className="text-[10px] font-medium text-slate-200/90">
+                            Kam, 11 Des · POCO M4 Pro
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="space-y-2 pb-1.5">
+                        <div
+                          className={`mx-auto px-2.5 py-1.5 ${cardRadiusClass} backdrop-blur-md border text-left flex items-center justify-between gap-2`}
+                          style={{
+                            backgroundColor: `${materialTones.surfaceElevated}CC`,
+                            borderColor: `${materialTones.accent500}55`,
+                          }}
+                        >
+                          <div className="min-w-0">
+                            <div
+                              className="text-[9px] font-semibold truncate"
+                              style={{ color: materialTones.accent200 }}
+                            >
+                              {themeTitle || 'Obsidian Theme'}
+                            </div>
+                            <div className="text-[8px] text-slate-300/80 truncate">
+                              {lockscreenPhotoName
+                                ? `Lock: ${lockscreenPhotoName}`
+                                : `${customInterface.lockscreenClockStyle} · ${monetHex}`}
+                            </div>
+                          </div>
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: materialTones.accent500 }}
                           />
+                        </div>
+                        {!customInterface.hideGesturePill && (
+                          <div className="mx-auto w-14 h-1 rounded-full bg-white/40" />
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* HyperOS / MIUI Control Center Overlay */}
+                {mockupMode === 'control_center' && (() => {
+                  const tileRadiusClass =
+                    customInterface.qsTileShape === 'pill'
+                      ? 'rounded-full'
+                      : customInterface.qsTileShape === 'rounded'
+                      ? 'rounded-xl'
+                      : customInterface.qsTileShape === 'squircle'
+                      ? 'rounded-lg'
+                      : 'rounded';
+                  const panelAlphaHex = Math.round(
+                    (customInterface.panelOpacity / 100) * 255
+                  )
+                    .toString(16)
+                    .padStart(2, '0');
+                  return (
+                    <div
+                      className="pointer-events-none absolute inset-0 backdrop-blur-[2px] p-3 pt-7 flex flex-col justify-between select-none"
+                      style={{
+                        backgroundColor: `${materialTones.surfaceBase}${panelAlphaHex}`,
+                      }}
+                    >
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between px-0.5 text-[9px] font-mono text-slate-200 tabular-nums">
+                          <span>
+                            09:41
+                            {customInterface.showNetSpeed ? ' · 1.4M/s' : ''}
+                          </span>
+                          <span>
+                            {customInterface.statusBarBatteryStyle === 'icon_only'
+                              ? '5G · 90Hz'
+                              : '90Hz · 88%'}
+                          </span>
+                        </div>
+
+                        {customInterface.controlCenterStyle === 'hyperos_cards' ? (
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <div
+                              className={`p-2 ${tileRadiusClass} flex items-center gap-1.5 shadow-sm`}
+                              style={{
+                                backgroundColor: materialTones.accent500,
+                                color: materialTones.onAccent,
+                              }}
+                            >
+                              <Wifi className="w-3.5 h-3.5 shrink-0" />
+                              <div className="min-w-0 text-left">
+                                <div className="text-[9px] font-bold truncate">Wi-Fi</div>
+                                <div className="text-[8px] opacity-80 truncate">5GHz Pro</div>
+                              </div>
+                            </div>
+                            <div
+                              className={`p-2 ${tileRadiusClass} flex items-center gap-1.5`}
+                              style={{
+                                backgroundColor: materialTones.secondary500,
+                                color: '#F8FAFC',
+                              }}
+                            >
+                              <Bluetooth className="w-3.5 h-3.5 shrink-0" />
+                              <div className="min-w-0 text-left">
+                                <div className="text-[9px] font-bold truncate">Bluetooth</div>
+                                <div className="text-[8px] opacity-80 truncate">AAC Aktif</div>
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-4 gap-1.5">
+                            {[
+                              { label: 'Wi-Fi', active: true, Icon: Wifi },
+                              { label: 'BT', active: true, Icon: Bluetooth },
+                              { label: '90Hz', active: false, Icon: Zap },
+                              { label: 'Dark', active: true, Icon: Moon },
+                            ].map((t) => (
+                              <div
+                                key={t.label}
+                                className="flex flex-col items-center gap-0.5"
+                              >
+                                <div
+                                  className={`w-9 h-9 ${tileRadiusClass} flex items-center justify-center border`}
+                                  style={
+                                    t.active
+                                      ? {
+                                          backgroundColor: materialTones.accent500,
+                                          borderColor: materialTones.accent200,
+                                          color: materialTones.onAccent,
+                                        }
+                                      : {
+                                          backgroundColor: `${materialTones.surfaceElevated}`,
+                                          borderColor: `${materialTones.accent500}33`,
+                                          color: '#94A3B8',
+                                        }
+                                  }
+                                >
+                                  <t.Icon className="w-3.5 h-3.5" />
+                                </div>
+                                <span className="text-[7px] text-slate-300">
+                                  {t.label}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {/* Brightness Slider Mockup */}
+                        <div
+                          className={`p-1.5 ${tileRadiusClass} border flex items-center gap-2`}
+                          style={{
+                            backgroundColor: `${materialTones.surfaceBase}E6`,
+                            borderColor: `${materialTones.accent500}40`,
+                          }}
+                        >
+                          <Sun
+                            className="w-3 h-3 shrink-0 ml-0.5"
+                            style={{ color: materialTones.accent200 }}
+                          />
+                          <div className="flex-1 h-2 rounded-full bg-slate-800 overflow-hidden">
+                            <div
+                              className="h-full w-3/4 rounded-full"
+                              style={{ backgroundColor: materialTones.accent200 }}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Quick Mode Card */}
+                        <div
+                          className={`px-2.5 py-2 ${tileRadiusClass} border flex items-center justify-between text-[9px]`}
+                          style={{
+                            backgroundColor: `${materialTones.surfaceElevated}E6`,
+                            borderColor: `${materialTones.accent500}35`,
+                          }}
+                        >
+                          <span className="inline-flex items-center gap-1 font-semibold text-slate-100">
+                            <Zap
+                              className="w-3 h-3"
+                              style={{ color: materialTones.accent500 }}
+                            />
+                            <span>Mode Performa</span>
+                          </span>
+                          <span
+                            className="font-mono font-bold"
+                            style={{ color: materialTones.accent200 }}
+                          >
+                            ON
+                          </span>
                         </div>
                       </div>
 
-                      {/* Quick Mode Pill */}
-                      <div
-                        className="px-2.5 py-2 rounded-xl border flex items-center justify-between text-[9px]"
-                        style={{
-                          backgroundColor: `${materialTones.surfaceElevated}E6`,
-                          borderColor: `${materialTones.accent500}35`,
-                        }}
-                      >
-                        <span className="inline-flex items-center gap-1 font-semibold text-slate-100">
-                          <Zap
-                            className="w-3 h-3"
-                            style={{ color: materialTones.accent500 }}
-                          />
-                          <span>Mode Performa</span>
-                        </span>
-                        <span
-                          className="font-mono font-bold"
-                          style={{ color: materialTones.accent200 }}
-                        >
-                          ON
-                        </span>
-                      </div>
+                      {!customInterface.hideGesturePill && (
+                        <div className="mx-auto w-14 h-1 rounded-full bg-white/40 mb-1" />
+                      )}
                     </div>
-
-                    <div className="mx-auto w-14 h-1 rounded-full bg-white/40 mb-1" />
-                  </div>
-                )}
+                  );
+                })()}
               </div>
             </div>
 
             <div className="text-[10px] text-slate-400 text-center font-mono">
               {uploadedIconList.length > 0
-                ? `${uploadedIconList.length} ikon kustom aktif di Homescreen`
-                : 'Klik slot ikon di bawah untuk unggah ikon kustom'}
+                ? `${uploadedIconList.length} ikon kustom · ${customInterface.homeGridCols} kolom`
+                : `Grid ${customInterface.homeGridCols} kolom · ${customInterface.qsTileShape} tiles`}
             </div>
           </div>
 
@@ -2489,6 +2687,343 @@ export const CustomRomAndThemePanel: React.FC<CustomRomAndThemePanelProps> = ({
               </div>
             </div>
 
+            {/* Step 5: Custom Interface & SystemUI Studio (.MTZ + ADB Tanpa Root) */}
+            <div className="space-y-3.5 pb-4 border-b border-slate-800/80">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-semibold text-slate-200 flex items-center gap-2">
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-amber-400" />
+                    <span>
+                      5. Kustomisasi Antarmuka (Custom Interface · SystemUI, Launcher &amp; Lockscreen)
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Atur bentuk Control Center, dock Homescreen, gaya jam Lockscreen, grid ikon, dan Status Bar. Semua perubahan langsung tampil di pratinjau HP, masuk ke XML paket <code className="font-mono text-amber-300">.mtz</code>, serta dapat diterapkan sebagian langsung via WebUSB ADB tanpa root.
+                  </p>
+                </div>
+              </div>
+
+              {/* 1-Click Interface Style Presets */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                {INTERFACE_STYLE_PRESETS.map((preset) => {
+                  const isActive =
+                    customInterface.controlCenterStyle ===
+                      preset.config.controlCenterStyle &&
+                    customInterface.qsTileShape === preset.config.qsTileShape &&
+                    customInterface.lockscreenClockStyle ===
+                      preset.config.lockscreenClockStyle &&
+                    customInterface.dockStyle === preset.config.dockStyle;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => {
+                        setCustomInterface(preset.config);
+                        setMockupMode('control_center');
+                      }}
+                      className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer space-y-1 ${
+                        isActive
+                          ? 'border-amber-400 bg-amber-400/10'
+                          : 'border-slate-800 bg-[#0B0E15] hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-[11px] font-semibold text-slate-100 truncate">
+                          {preset.label}
+                        </span>
+                        {isActive && (
+                          <Check className="w-3 h-3 text-amber-400 shrink-0" />
+                        )}
+                      </div>
+                      <p className="text-[10px] text-slate-400 leading-snug">
+                        {preset.summary}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Detailed Custom Interface Controls Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 text-xs">
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">
+                    Gaya Control Center (.MTZ + ADB)
+                  </label>
+                  <select
+                    value={customInterface.controlCenterStyle}
+                    onChange={(e) => {
+                      setCustomInterface((prev) => ({
+                        ...prev,
+                        controlCenterStyle: e.target.value as ControlCenterStyle,
+                      }));
+                      setMockupMode('control_center');
+                    }}
+                    className="w-full px-3 py-2 bg-[#0B0E15] border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  >
+                    <option value="hyperos_cards">Control Center HyperOS (Kartu 2×2)</option>
+                    <option value="miui_classic">Panel Notifikasi Klasik MIUI</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">
+                    Bentuk Tile Quick Settings (.MTZ)
+                  </label>
+                  <select
+                    value={customInterface.qsTileShape}
+                    onChange={(e) => {
+                      setCustomInterface((prev) => ({
+                        ...prev,
+                        qsTileShape: e.target.value as QsTileShape,
+                      }));
+                      setMockupMode('control_center');
+                    }}
+                    className="w-full px-3 py-2 bg-[#0B0E15] border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  >
+                    <option value="squircle">Squircle HyperOS (12dp)</option>
+                    <option value="rounded">Rounded Modern (18dp)</option>
+                    <option value="pill">Kapsul Penuh (28dp)</option>
+                    <option value="sharp">Tegas Minimal (6dp)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">
+                    Gaya Jam Lockscreen (.MTZ)
+                  </label>
+                  <select
+                    value={customInterface.lockscreenClockStyle}
+                    onChange={(e) => {
+                      setCustomInterface((prev) => ({
+                        ...prev,
+                        lockscreenClockStyle: e.target
+                          .value as LockscreenClockStyle,
+                      }));
+                      setMockupMode('lockscreen');
+                    }}
+                    className="w-full px-3 py-2 bg-[#0B0E15] border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  >
+                    <option value="editorial">Editorial Bertumpuk (HyperOS)</option>
+                    <option value="centered">Tengah Klasik MIUI</option>
+                    <option value="compact_left">Rapat Kiri Minimalis</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">
+                    Gaya Dock Homescreen (.MTZ)
+                  </label>
+                  <select
+                    value={customInterface.dockStyle}
+                    onChange={(e) => {
+                      setCustomInterface((prev) => ({
+                        ...prev,
+                        dockStyle: e.target.value as DockStyle,
+                      }));
+                      setMockupMode('homescreen');
+                    }}
+                    className="w-full px-3 py-2 bg-[#0B0E15] border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  >
+                    <option value="floating_pill">Floating Pill Dock (24dp)</option>
+                    <option value="glass_bar">Glass Bar Dock (16dp)</option>
+                    <option value="minimal_transparent">Transparan Tanpa Kotak</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">
+                    Indikator Baterai Status Bar (ADB)
+                  </label>
+                  <select
+                    value={customInterface.statusBarBatteryStyle}
+                    onChange={(e) =>
+                      setCustomInterface((prev) => ({
+                        ...prev,
+                        statusBarBatteryStyle: e.target
+                          .value as StatusBarBatteryStyle,
+                      }))
+                    }
+                    className="w-full px-3 py-2 bg-[#0B0E15] border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                  >
+                    <option value="percentage_next">Persentase di Samping Ikon</option>
+                    <option value="percentage_inside">Persentase di Dalam Ikon</option>
+                    <option value="icon_only">Ikon Bersih Tanpa Angka</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-slate-400">Opasitas Panel &amp; Dock</span>
+                    <span className="font-mono text-amber-300 tabular-nums">
+                      {customInterface.panelOpacity}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Atur opasitas panel dan dock"
+                    min={55}
+                    max={98}
+                    step={1}
+                    value={customInterface.panelOpacity}
+                    onChange={(e) =>
+                      setCustomInterface((prev) => ({
+                        ...prev,
+                        panelOpacity: Number(e.target.value),
+                      }))
+                    }
+                    className="w-full h-1.5 rounded-lg bg-slate-800 accent-amber-400 cursor-pointer mt-2"
+                  />
+                </div>
+              </div>
+
+              {/* Grid Columns, Dialog Radius & Status Bar Toggles */}
+              <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg bg-[#0B0E15] border border-slate-800 text-[11px]">
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="inline-flex items-center gap-1.5">
+                    <LayoutGrid className="w-3.5 h-3.5 text-slate-400" />
+                    <span className="text-slate-400">Grid:</span>
+                    {(['4', '5'] as const).map((cols) => (
+                      <button
+                        key={cols}
+                        type="button"
+                        onClick={() => {
+                          setCustomInterface((prev) => ({
+                            ...prev,
+                            homeGridCols: cols,
+                          }));
+                          setMockupMode('homescreen');
+                        }}
+                        className={`px-2 py-0.5 rounded border font-mono cursor-pointer ${
+                          customInterface.homeGridCols === cols
+                            ? 'border-amber-400 bg-amber-400/15 text-amber-300'
+                            : 'border-slate-800 bg-[#07090D] text-slate-400'
+                        }`}
+                      >
+                        {cols}×6
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="inline-flex items-center gap-1.5">
+                    <span className="text-slate-400">Sudut Kartu:</span>
+                    {([8, 16, 24] as const).map((dp) => (
+                      <button
+                        key={dp}
+                        type="button"
+                        onClick={() =>
+                          setCustomInterface((prev) => ({
+                            ...prev,
+                            dialogCornerRadiusDp: dp,
+                          }))
+                        }
+                        className={`px-2 py-0.5 rounded border font-mono cursor-pointer ${
+                          customInterface.dialogCornerRadiusDp === dp
+                            ? 'border-amber-400 bg-amber-400/15 text-amber-300'
+                            : 'border-slate-800 bg-[#07090D] text-slate-400'
+                        }`}
+                      >
+                        {dp}dp
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 text-slate-300">
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={customInterface.showIconLabels}
+                      onChange={(e) => {
+                        setCustomInterface((prev) => ({
+                          ...prev,
+                          showIconLabels: e.target.checked,
+                        }));
+                        setMockupMode('homescreen');
+                      }}
+                      className="w-3.5 h-3.5 rounded border-slate-600 bg-[#07090D] accent-amber-400"
+                    />
+                    <span>Label Ikon</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={customInterface.showNetSpeed}
+                      onChange={(e) =>
+                        setCustomInterface((prev) => ({
+                          ...prev,
+                          showNetSpeed: e.target.checked,
+                        }))
+                      }
+                      className="w-3.5 h-3.5 rounded border-slate-600 bg-[#07090D] accent-amber-400"
+                    />
+                    <span>Kecepatan Internet Status Bar</span>
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={customInterface.hideGesturePill}
+                      onChange={(e) =>
+                        setCustomInterface((prev) => ({
+                          ...prev,
+                          hideGesturePill: e.target.checked,
+                        }))
+                      }
+                      className="w-3.5 h-3.5 rounded border-slate-600 bg-[#07090D] accent-amber-400"
+                    />
+                    <span>Sembunyikan Bar Gestur</span>
+                  </label>
+                </div>
+              </div>
+
+              {/* Direct ADB Interface Apply & Copy */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-400">
+                  Tanpa root: kontrol Status Bar, bar gestur &amp; gaya Control Center bisa langsung diterapkan via WebUSB ADB.
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {isUsbConnected && onRunCommands && (
+                    <button
+                      type="button"
+                      disabled={isExecuting}
+                      onClick={() =>
+                        onRunCommands(
+                          'Terapkan Custom Interface SystemUI',
+                          interfaceAdbCommands
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold rounded-lg border border-sky-400/60 bg-sky-400/12 text-sky-300 hover:bg-sky-400/20 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                    >
+                      <SlidersHorizontal className="w-3 h-3" />
+                      <span>Terapkan Interface ADB</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopyText(
+                        'interface-adb',
+                        'Perintah ADB Custom Interface',
+                        interfaceAdbCommands.map((c) => `adb shell ${c}`).join('\n')
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    {copiedKey === 'interface-adb' ? (
+                      <>
+                        <Check className="w-3 h-3 text-emerald-400" />
+                        <span>Tersalin</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        <span>Salin ADB Interface</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+
             {/* Export & USB Apply Actions */}
             <div className="flex flex-wrap items-center gap-2 pt-1">
               {isUsbConnected && (
@@ -2565,6 +3100,7 @@ export const CustomRomAndThemePanel: React.FC<CustomRomAndThemePanelProps> = ({
                         { id: 'framework', label: 'framework-res/theme_values.xml' },
                         { id: 'systemui', label: 'com.android.systemui/theme_values.xml' },
                         { id: 'launcher', label: 'com.miui.home/theme_values.xml' },
+                        { id: 'lockscreen', label: 'lockscreen/theme_values.xml' },
                         { id: 'icons', label: `icons/transform_config.xml (${uploadedIconList.length})` },
                         { id: 'description', label: 'description.xml' },
                       ] as const
@@ -2591,6 +3127,8 @@ export const CustomRomAndThemePanel: React.FC<CustomRomAndThemePanelProps> = ({
                     ? xmlPreviews.systemUiValuesXml
                     : xmlTab === 'launcher'
                     ? xmlPreviews.launcherValuesXml
+                    : xmlTab === 'lockscreen'
+                    ? xmlPreviews.lockscreenValuesXml
                     : xmlTab === 'icons'
                     ? `${xmlPreviews.iconsTransformXml}${
                         uploadedIconList.length > 0

@@ -10,6 +10,123 @@ export type MonogramPosition = 'top' | 'center' | 'bottom';
 export type IconMaskShape = 'squircle' | 'rounded' | 'circle' | 'original';
 export type WallpaperPhotoFit = 'cover' | 'contain';
 
+export type ControlCenterStyle = 'hyperos_cards' | 'miui_classic';
+export type QsTileShape = 'rounded' | 'pill' | 'squircle' | 'sharp';
+export type LockscreenClockStyle = 'editorial' | 'centered' | 'compact_left';
+export type DockStyle = 'floating_pill' | 'glass_bar' | 'minimal_transparent';
+export type StatusBarBatteryStyle =
+  | 'percentage_inside'
+  | 'percentage_next'
+  | 'icon_only';
+
+export interface CustomInterfaceConfig {
+  controlCenterStyle: ControlCenterStyle;
+  qsTileShape: QsTileShape;
+  panelOpacity: number; // 55 - 98
+  lockscreenClockStyle: LockscreenClockStyle;
+  dockStyle: DockStyle;
+  homeGridCols: '4' | '5';
+  showIconLabels: boolean;
+  statusBarBatteryStyle: StatusBarBatteryStyle;
+  showNetSpeed: boolean;
+  hideGesturePill: boolean;
+  dialogCornerRadiusDp: 8 | 16 | 24;
+}
+
+export const DEFAULT_CUSTOM_INTERFACE: CustomInterfaceConfig = {
+  controlCenterStyle: 'hyperos_cards',
+  qsTileShape: 'squircle',
+  panelOpacity: 82,
+  lockscreenClockStyle: 'editorial',
+  dockStyle: 'floating_pill',
+  homeGridCols: '4',
+  showIconLabels: true,
+  statusBarBatteryStyle: 'percentage_next',
+  showNetSpeed: true,
+  hideGesturePill: false,
+  dialogCornerRadiusDp: 16,
+};
+
+export const INTERFACE_STYLE_PRESETS: Array<{
+  id: string;
+  label: string;
+  summary: string;
+  config: CustomInterfaceConfig;
+}> = [
+  {
+    id: 'hyperos-glass',
+    label: 'HyperOS Glass',
+    summary: 'Control Center 2×2 modern, dock melayang, jam lockscreen editorial',
+    config: {
+      controlCenterStyle: 'hyperos_cards',
+      qsTileShape: 'squircle',
+      panelOpacity: 76,
+      lockscreenClockStyle: 'editorial',
+      dockStyle: 'floating_pill',
+      homeGridCols: '4',
+      showIconLabels: true,
+      statusBarBatteryStyle: 'percentage_next',
+      showNetSpeed: true,
+      hideGesturePill: false,
+      dialogCornerRadiusDp: 24,
+    },
+  },
+  {
+    id: 'minimal-oled',
+    label: 'Minimal Pure OLED',
+    summary: 'Dock transparan tanpa label, grid padat 5 kolom, panel gelap pekat',
+    config: {
+      controlCenterStyle: 'hyperos_cards',
+      qsTileShape: 'rounded',
+      panelOpacity: 95,
+      lockscreenClockStyle: 'compact_left',
+      dockStyle: 'minimal_transparent',
+      homeGridCols: '5',
+      showIconLabels: false,
+      statusBarBatteryStyle: 'icon_only',
+      showNetSpeed: false,
+      hideGesturePill: true,
+      dialogCornerRadiusDp: 16,
+    },
+  },
+  {
+    id: 'gaming-hud',
+    label: 'Gaming Clean HUD',
+    summary: 'Indikator net speed aktif, bar gestur tersembunyi, tile kapsul tegas',
+    config: {
+      controlCenterStyle: 'hyperos_cards',
+      qsTileShape: 'pill',
+      panelOpacity: 88,
+      lockscreenClockStyle: 'compact_left',
+      dockStyle: 'glass_bar',
+      homeGridCols: '4',
+      showIconLabels: true,
+      statusBarBatteryStyle: 'percentage_next',
+      showNetSpeed: true,
+      hideGesturePill: true,
+      dialogCornerRadiusDp: 8,
+    },
+  },
+  {
+    id: 'classic-miui',
+    label: 'MIUI Klasik',
+    summary: 'Panel notifikasi klasik, jam lockscreen tengah, dock penuh',
+    config: {
+      controlCenterStyle: 'miui_classic',
+      qsTileShape: 'rounded',
+      panelOpacity: 84,
+      lockscreenClockStyle: 'centered',
+      dockStyle: 'glass_bar',
+      homeGridCols: '4',
+      showIconLabels: true,
+      statusBarBatteryStyle: 'percentage_inside',
+      showNetSpeed: false,
+      hideGesturePill: false,
+      dialogCornerRadiusDp: 16,
+    },
+  },
+];
+
 export interface CustomIconSlotDef {
   id: string;
   label: string;
@@ -110,6 +227,7 @@ export interface SavedCustomTheme {
   showEdgeFrame: boolean;
   uiVersion: '14' | '15';
   savedAt: string;
+  customInterface?: CustomInterfaceConfig;
 }
 
 export interface MaterialTones {
@@ -257,6 +375,16 @@ export function getContrastTextHex(bgHex: string): '#090B10' | '#F8FAFC' {
   const { r, g, b } = hexToRgb(bgHex);
   const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
   return luminance > 0.58 ? '#090B10' : '#F8FAFC';
+}
+
+export function hexWithAlpha(hex: string, opacityPct: number): string {
+  const clean = sanitizeHex(hex, '#05070B').slice(1);
+  const clamped = Math.max(0, Math.min(100, opacityPct));
+  const alphaByte = Math.round((clamped / 100) * 255)
+    .toString(16)
+    .padStart(2, '0')
+    .toUpperCase();
+  return `#${alphaByte}${clean}`;
 }
 
 export function deriveMaterialTones(

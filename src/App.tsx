@@ -67,7 +67,9 @@ import {
 import {
   AdbDeviceInfo,
   AppOpEntry,
+  ArtDexoptEntry,
   AudioBluetoothState,
+  BackgroundWakelockEntry,
   BatteryDiagnosticsData,
   ChargingTelemetrySample,
   ContactBackupResult,
@@ -558,6 +560,10 @@ function AppContent() {
   const [warrantyInfo, setWarrantyInfo] = useState<WarrantyImeiInfo | null>(
     null
   );
+  const [artEntries, setArtEntries] = useState<ArtDexoptEntry[] | null>(null);
+  const [backgroundAuditEntries, setBackgroundAuditEntries] = useState<
+    BackgroundWakelockEntry[] | null
+  >(null);
   const [isFloatingFpsOpen, setIsFloatingFpsOpen] = useState(false);
   const [isFloatingFpsPolling, setIsFloatingFpsPolling] = useState(false);
   const [floatingFpsIntervalMs, setFloatingFpsIntervalMs] = useState(1500);
@@ -854,6 +860,8 @@ function AppContent() {
     setNavLockState(null);
     setShizukuStatus(null);
     setWarrantyInfo(null);
+    setArtEntries(null);
+    setBackgroundAuditEntries(null);
     setIsFloatingFpsPolling(false);
     setIsFloatingFpsOpen(false);
     setFloatingFpsSample(null);
@@ -5003,6 +5011,71 @@ function AppContent() {
     await handleLaunchAppOrIntent({ type: 'tel', value: '*#06#' });
   };
 
+  const handleScanArtDexopt = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const nId = startProcess(
+      'Pindai Status Kompilasi ART',
+      'Membaca filter dexopt (speed / speed-profile / verify) dari perangkat...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(60);
+      const entries = await client.scanArtDexoptStatus();
+      setArtEntries(entries);
+      const optimalCount = entries.filter((e) => {
+        const s = e.status.toLowerCase();
+        return s === 'speed' || s === 'speed-profile' || s === 'everything';
+      }).length;
+      const summary = `${entries.length} paket terpindai (${optimalCount} sudah optimal, ${
+        entries.length - optimalCount
+      } perlu kompilasi).`;
+      appendLog('dumpsys package dexopt', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal memindai status ART dexopt.';
+      appendLog('dumpsys package dexopt', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleScanBackgroundAudit = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const nId = startProcess(
+      'Pindai Wake-Lock & Standby Bucket',
+      'Membaca izin WAKE_LOCK, RUN_ANY_IN_BACKGROUND, dan Standby Bucket aplikasi...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(60);
+      const entries = await client.scanBackgroundWakelockAudit();
+      setBackgroundAuditEntries(entries);
+      const restrictedCount = entries.filter(
+        (e) => e.standbyBucket === 'restricted' || e.wakeLockMode === 'ignore'
+      ).length;
+      const summary = `${entries.length} paket diaudit (${restrictedCount} dibatasi, ${
+        entries.length - restrictedCount
+      } masih bebas).`;
+      appendLog('audit wakelock & standby bucket', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal memindai Wake-Lock dan Standby Bucket.';
+      appendLog('audit wakelock & standby bucket', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
   const handleToggleAdStep = (stepId: string) => {
     setCompletedAdSteps((prev) =>
       prev.includes(stepId)
@@ -5284,6 +5357,10 @@ function AppContent() {
                     warrantyInfo={warrantyInfo}
                     onScanWarrantyImei={handleScanWarrantyImei}
                     onOpenDialerImei={handleOpenDialerImei}
+                    artEntries={artEntries}
+                    onScanArtDexopt={handleScanArtDexopt}
+                    backgroundAuditEntries={backgroundAuditEntries}
+                    onScanBackgroundAudit={handleScanBackgroundAudit}
                     isFloatingFpsOpen={isFloatingFpsOpen}
                     isFloatingFpsPolling={isFloatingFpsPolling}
                     targetFpsLimit={targetFpsLimit}
