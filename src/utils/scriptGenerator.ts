@@ -942,8 +942,12 @@ export function generateAllInOneMaintenanceScript(
   return lines.join(isBat ? '\r\n' : '\n');
 }
 
-export function downloadTextFile(filename: string, content: string): void {
-  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+export function downloadTextFile(
+  filename: string,
+  content: string,
+  mime = 'text/plain;charset=utf-8'
+): void {
+  const blob = new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

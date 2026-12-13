@@ -731,6 +731,126 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
               </motion.div>
             </div>
 
+            {(() => {
+              const healthPct = batteryDiagnostics.healthPercent;
+              const estMah = batteryDiagnostics.estimatedFullMah;
+              const designMah = batteryDiagnostics.designCapacityMah;
+              const lossMah =
+                batteryDiagnostics.degradationMah ??
+                (estMah !== null ? Math.max(0, designMah - estMah) : null);
+              const lossPct =
+                batteryDiagnostics.degradationPct ??
+                (healthPct !== null ? Math.max(0, 100 - healthPct) : null);
+              const healthGrade =
+                healthPct === null
+                  ? 'Menunggu Kalibrasi'
+                  : healthPct >= 92
+                  ? 'Prima (Seperti Baru)'
+                  : healthPct >= 80
+                  ? 'Sehat & Layak Pakai'
+                  : healthPct >= 68
+                  ? 'Mulai Menurun'
+                  : 'Perlu Ganti Sel';
+              const sourceLabel =
+                batteryDiagnostics.capacitySource === 'kernel_sysfs'
+                  ? 'Kernel Sysfs'
+                  : batteryDiagnostics.capacitySource === 'batterystats_learned'
+                  ? 'Learned Batterystats'
+                  : batteryDiagnostics.capacitySource === 'charge_counter'
+                  ? 'Estimasi Charge Counter'
+                  : 'Default Pabrik';
+              const barColorClass =
+                healthPct === null
+                  ? 'bg-slate-600'
+                  : healthPct >= 85
+                  ? 'bg-emerald-400'
+                  : healthPct >= 75
+                  ? 'bg-amber-400'
+                  : 'bg-red-400';
+
+              return (
+                <div className="p-3.5 rounded-lg border border-slate-800 bg-[#0B0E15] space-y-2.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5 text-xs">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="font-semibold text-slate-100">
+                        Kapasitas Aktual vs Desain Pabrik
+                      </span>
+                      <span aria-hidden="true" className="text-slate-600">
+                        ·
+                      </span>
+                      <span
+                        className={`font-medium ${
+                          healthPct !== null && healthPct < 75
+                            ? 'text-red-300'
+                            : healthPct !== null && healthPct < 85
+                            ? 'text-amber-300'
+                            : 'text-emerald-300'
+                        }`}
+                      >
+                        {healthGrade}
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+                      Sumber: {sourceLabel}
+                    </span>
+                  </div>
+
+                  <div className="w-full h-2 rounded-full bg-slate-800/95 overflow-hidden">
+                    <motion.div
+                      className={`h-full rounded-full ${barColorClass}`}
+                      initial={{ width: 0 }}
+                      animate={{
+                        width: `${Math.min(100, Math.max(4, healthPct ?? 100))}%`,
+                      }}
+                      transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] font-mono tabular-nums text-slate-300">
+                    <span>
+                      Aktual:{' '}
+                      <strong className="text-slate-100">
+                        {estMah !== null
+                          ? `${estMah.toLocaleString('id-ID')} mAh`
+                          : 'Belum terbaca'}
+                      </strong>{' '}
+                      / Pabrik {designMah.toLocaleString('id-ID')} mAh
+                    </span>
+                    <span>
+                      {lossMah !== null && lossPct !== null
+                        ? `Degradasi: -${lossMah.toLocaleString('id-ID')} mAh (-${lossPct}%)`
+                        : 'Degradasi belum terukur'}
+                    </span>
+                  </div>
+
+                  {(batteryDiagnostics.chargeProtocol ||
+                    batteryDiagnostics.maxNegotiatedWattW !== null) && (
+                    <div className="pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span className="text-slate-400">
+                        Protokol Charger:{' '}
+                        <span
+                          className={
+                            batteryDiagnostics.isFastCharging
+                              ? 'text-amber-300 font-semibold'
+                              : 'text-slate-200 font-medium'
+                          }
+                        >
+                          {batteryDiagnostics.chargeProtocol}
+                        </span>
+                      </span>
+                      {batteryDiagnostics.maxNegotiatedWattW !== null &&
+                        batteryDiagnostics.maxNegotiatedWattW !== undefined && (
+                          <span className="font-mono tabular-nums text-sky-300">
+                            Negosiasi Adapter Maks:{' '}
+                            {batteryDiagnostics.maxNegotiatedWattW.toFixed(1)} W
+                          </span>
+                        )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {batteryDiagnostics.topDrainApps.length > 0 && (
               <div className="space-y-2">
                 <div className="text-xs font-semibold text-slate-200">

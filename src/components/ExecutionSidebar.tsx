@@ -11,6 +11,9 @@ import {
   AlertCircle,
   RefreshCw,
   Archive,
+  Gamepad2,
+  BatteryCharging,
+  FileText,
 } from 'lucide-react';
 import { DEVICE_SPECS, DeviceModel } from '../data/pocoPackages';
 import { AdbDeviceInfo } from '../utils/webAdb';
@@ -51,6 +54,9 @@ interface ExecutionSidebarProps {
   onOpenBackupTab: () => void;
   logs: LogEntry[];
   onClearLogs: () => void;
+  activeQuickMode?: 'gaming' | 'daily_eco' | null;
+  onApplyQuickMode?: (mode: 'gaming' | 'daily_eco') => void;
+  onOpenAuditReport?: () => void;
 }
 
 export const ExecutionSidebar: React.FC<ExecutionSidebarProps> = ({
@@ -73,6 +79,9 @@ export const ExecutionSidebar: React.FC<ExecutionSidebarProps> = ({
   onOpenBackupTab,
   logs,
   onClearLogs,
+  activeQuickMode = null,
+  onApplyQuickMode,
+  onOpenAuditReport,
 }) => {
   const { notifyQuickProcess, confirmAction } = useProcessNotification();
   const [copiedType, setCopiedType] = useState<'adb' | 'ladb' | null>(null);
@@ -463,6 +472,80 @@ export const ExecutionSidebar: React.FC<ExecutionSidebarProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Quick Mode Center (1-Click Gaming vs Daily Eco) + Audit Report */}
+      {(onApplyQuickMode || onOpenAuditReport) && (
+        <div className="bg-[#12161F] border border-slate-800/90 rounded-xl p-4 space-y-3">
+          {onApplyQuickMode && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-100">
+                  Mode Cepat 1-Klik
+                </span>
+                <span className="text-[10px] font-mono text-slate-400">
+                  {activeQuickMode === 'gaming'
+                    ? 'Aktif: Gaming'
+                    : activeQuickMode === 'daily_eco'
+                    ? 'Aktif: Hemat Daya'
+                    : isUsbConnected
+                    ? 'Siap ADB USB'
+                    : 'Mode Offline / Salin'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={isExecuting}
+                  onClick={() => onApplyQuickMode('gaming')}
+                  className={`flex flex-col items-start gap-1 p-2.5 rounded-lg border text-left transition-colors cursor-pointer disabled:opacity-50 ${
+                    activeQuickMode === 'gaming'
+                      ? 'bg-amber-400/15 border-amber-400/70 text-amber-200'
+                      : 'bg-[#0B0E15] border-slate-800 text-slate-200 hover:border-amber-400/60'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-semibold">
+                    <Gamepad2 className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span>Gaming Penuh</span>
+                  </div>
+                  <span className="text-[10px] text-slate-400 leading-snug">
+                    Refresh tinggi, animasi 0.5x &amp; alert 43°C
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isExecuting}
+                  onClick={() => onApplyQuickMode('daily_eco')}
+                  className={`flex flex-col items-start gap-1 p-2.5 rounded-lg border text-left transition-colors cursor-pointer disabled:opacity-50 ${
+                    activeQuickMode === 'daily_eco'
+                      ? 'bg-emerald-500/15 border-emerald-500/70 text-emerald-200'
+                      : 'bg-[#0B0E15] border-slate-800 text-slate-200 hover:border-emerald-500/60'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-semibold">
+                    <BatteryCharging className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span>Hemat Baterai</span>
+                  </div>
+                  <span className="text-[10px] text-slate-400 leading-snug">
+                    60Hz, animasi 1.0x &amp; mode Doze harian
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {onOpenAuditReport && (
+            <button
+              type="button"
+              onClick={onOpenAuditReport}
+              className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 hover:text-amber-300 transition-colors cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span>Buat Laporan Audit HP (.HTML / PDF)</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Live Command Preview */}
       <div className="bg-[#07090D] text-slate-100 border border-slate-800 rounded-xl p-4">

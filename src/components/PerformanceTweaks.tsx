@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
   Play,
@@ -109,7 +109,7 @@ import { SpywareAuditPanel } from './SpywareAuditPanel';
 import { CustomFpsTarget } from './FloatingFpsOverlay';
 import { useProcessNotification } from './ProcessNotificationContext';
 
-type OptimSubTab =
+export type OptimSubTab =
   | 'tweaks'
   | 'art_compiler'
   | 'background'
@@ -140,19 +140,19 @@ const SUBTAB_ORDER: OptimSubTab[] = [
   'utilities',
 ];
 
-interface OptimSubTabItem {
+export interface OptimSubTabItem {
   id: OptimSubTab;
   label: string;
   Icon: React.ComponentType<{ className?: string }>;
 }
 
-interface OptimSubTabGroup {
+export interface OptimSubTabGroup {
   id: string;
   title: string;
   items: ReadonlyArray<OptimSubTabItem>;
 }
 
-const OPTIM_SUBTAB_GROUPS: ReadonlyArray<OptimSubTabGroup> = [
+export const OPTIM_SUBTAB_GROUPS: ReadonlyArray<OptimSubTabGroup> = [
   {
     id: 'perf',
     title: 'Performa & Daya',
@@ -391,6 +391,7 @@ interface PerformanceTweaksProps {
   onScanDeviceSensors?: () => Promise<void> | void;
   spywareAuditEntries?: SpywareRiskEntry[] | null;
   onScanSpywareAudit?: () => Promise<void> | void;
+  requestedSubTab?: { tab: OptimSubTab; nonce: number } | null;
 }
 
 export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
@@ -531,6 +532,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   onScanDeviceSensors,
   spywareAuditEntries = null,
   onScanSpywareAudit,
+  requestedSubTab = null,
 }) => {
   const { notifyQuickProcess, confirmAction } = useProcessNotification();
   const isCrossOemNonXiaomi =
@@ -553,6 +555,12 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
       return next;
     });
   };
+
+  useEffect(() => {
+    if (requestedSubTab) {
+      setSubTab(requestedSubTab.tab);
+    }
+  }, [requestedSubTab]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [sourceFilter, setSourceFilter] = useState<
     'all' | 'sideload' | 'getapps' | 'play_store'

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Search,
   Check,
@@ -61,6 +61,7 @@ interface PackageManagerProps {
   onBackupSinglePackage: (pkg: PocoPackage) => void;
   onRestoreSinglePackage: (packageId: string) => void;
   mode: ActionMode;
+  requestedSearch?: { query: string; nonce: number } | null;
 }
 
 type FilterCategory = 'all' | PackageCategory;
@@ -98,6 +99,7 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
   onBackupSinglePackage,
   onRestoreSinglePackage,
   mode,
+  requestedSearch = null,
 }) => {
   const { confirmAction, notifyQuickProcess } = useProcessNotification();
   const [viewMode, setViewMode] = useState<'curated' | 'live' | 'diff'>('curated');
@@ -122,6 +124,22 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
     }
   });
   const packageListSectionRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!requestedSearch) return;
+    setViewMode('curated');
+    setBrandFilter('all');
+    setCategory('all');
+    setOnlyInstalled(false);
+    setSearch(requestedSearch.query);
+    const timer = window.setTimeout(() => {
+      packageListSectionRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [requestedSearch]);
 
   const selectedSet = new Set(selectedIds);
   const spec = DEVICE_SPECS[model];

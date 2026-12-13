@@ -1637,19 +1637,24 @@ export class WebAdbClient {
   }
 
   public async getBatteryDiagnostics(): Promise<BatteryDiagnosticsData> {
-    const [battRaw, sysfsRaw, uidPkgRaw, statsRaw] = await Promise.all([
+    const [battRaw, sysfsRaw, uidPkgRaw, statsRaw, learnedRaw] = await Promise.all([
       this.shell('dumpsys battery'),
       this.shell(
         [
-          'echo "CYCLE=$(cat /sys/class/power_supply/battery/cycle_count 2>/dev/null || true)"',
-          'echo "CFULL=$(cat /sys/class/power_supply/battery/charge_full 2>/dev/null || true)"',
-          'echo "CDESIGN=$(cat /sys/class/power_supply/battery/charge_full_design 2>/dev/null || true)"',
+          'echo "CYCLE=$(cat /sys/class/power_supply/battery/cycle_count /sys/class/power_supply/bms/cycle_count 2>/dev/null | head -n 1 || true)"',
+          'echo "CFULL=$(cat /sys/class/power_supply/battery/charge_full /sys/class/power_supply/bms/charge_full 2>/dev/null | head -n 1 || true)"',
+          'echo "CDESIGN=$(cat /sys/class/power_supply/battery/charge_full_design /sys/class/power_supply/bms/charge_full_design 2>/dev/null | head -n 1 || true)"',
           'echo "CURR=$(cat /sys/class/power_supply/battery/current_now 2>/dev/null || true)"',
+          'echo "USBTYPE=$(cat /sys/class/power_supply/usb/real_type /sys/class/power_supply/usb/type 2>/dev/null | head -n 1 || true)"',
+          'echo "FAST=$(cat /sys/class/power_supply/usb/fast_charger_mode 2>/dev/null || true)"',
         ].join('; ')
       ),
       this.shell('pm list packages -U'),
       this.shell(
         "dumpsys batterystats --charged 2>/dev/null | sed -n '/Estimated power use/,/All kernel wake locks\\|Per-PID Stats/p' | head -n 60"
+      ),
+      this.shell(
+        "dumpsys batterystats 2>/dev/null | grep -iE 'Capacity:|Min learned battery capacity|Max learned battery capacity|Estimated battery capacity' | head -n 12"
       ),
     ]);
 
@@ -1667,12 +1672,19 @@ export class WebAdbClient {
       return Number.isFinite(n) ? n : null;
     };
 
+    const readStrKv = (key: string): string => {
+      const m = sysfsRaw.match(new RegExp(`^${key}=(.*)$`, 'm'));
+      return m ? m[1].trim() : '';
+    };
+
     const level = numMatch(battRaw, /level:\s*(\d+)/i);
-    const tempTenths = numMatch(battRaw, /temperature:\s*(\d+)/i);
+    const tempTenths = numMatch(battRaw, /temperature:\s*(-?\d+)/i);
     const voltageMv = numMatch(battRaw, /voltage:\s*(\d+)/i);
     const statusCode = numMatch(battRaw, /status:\s*(\d+)/i);
     const healthCode = numMatch(battRaw, /health:\s*(\d+)/i);
     const chargeCounterRaw = numMatch(battRaw, /Charge counter:\s*(\d+)/i);
+    const maxChgCurrUa = numMatch(battRaw, /Max charging current:\s*(\d+)/i);
+    const maxChgVoltUv = numMatch(battRaw, /Max charging voltage:\s*(\d+)/i);
     const techMatch = battRaw.match(/technology:\s*([^\r\n]+)/i);
 
     const statusMap: Record<number, string> = {
@@ -1702,13 +1714,49 @@ export class WebAdbClient {
         ? Math.round(rawFull > 50000 ? rawFull / 1000 : rawFull)
         : null;
 
+    const learnedMin = numMatch(
+      learnedRaw,
+      /Min learned battery capacity:\s*(\d+)/i
+    );
+    const learnedMax = numMatch(
+      learnedRaw,
+      /Max learned battery capacity:\s*(\d+)/i
+    );
+    const learnedEst = numMatch(
+      learnedRaw,
+      /Estimated battery capacity:\s*(\d+)/i
+    );
+    const statsDesignRaw = numMatch(learnedRaw, /Capacity:\s*(\d+)/i);
+
     const rawDesign = readKv('CDESIGN');
     const designCapacityMah =
       rawDesign !== null && rawDesign > 1000
         ? Math.round(rawDesign > 50000 ? rawDesign / 1000 : rawDesign)
+        : statsDesignRaw !== null && statsDesignRaw > 1000
+        ? Math.round(
+            statsDesignRaw > 50000 ? statsDesignRaw / 1000 : statsDesignRaw
+          )
         : 5000;
 
     let estimatedFullMah: number | null = chargeFullMah;
+    let capacitySource: BatteryDiagnosticsData['capacitySource'] =
+      chargeFullMah !== null ? 'kernel_sysfs' : undefined;
+
+    if (estimatedFullMah === null) {
+      const learnedAvg =
+        learnedEst !== null && learnedEst > 1000
+          ? learnedEst
+          : learnedMin !== null && learnedMax !== null
+          ? Math.round((learnedMin + learnedMax) / 2)
+          : learnedMax ?? learnedMin;
+      if (learnedAvg !== null && learnedAvg > 1000) {
+        estimatedFullMah = Math.round(
+          learnedAvg > 50000 ? learnedAvg / 1000 : learnedAvg
+        );
+        capacitySource = 'batterystats_learned';
+      }
+    }
+
     if (
       estimatedFullMah === null &&
       chargeCounterMah !== null &&
@@ -1716,6 +1764,7 @@ export class WebAdbClient {
       level >= 15
     ) {
       estimatedFullMah = Math.round((chargeCounterMah / level) * 100);
+      capacitySource = 'charge_counter';
     }
 
     const healthPercent =
@@ -1725,6 +1774,13 @@ export class WebAdbClient {
             Math.min(100, Math.round((estimatedFullMah / designCapacityMah) * 100))
           )
         : null;
+
+    const degradationMah =
+      estimatedFullMah !== null && designCapacityMah > 0
+        ? Math.max(0, designCapacityMah - estimatedFullMah)
+        : null;
+    const degradationPct =
+      healthPercent !== null ? Math.max(0, 100 - healthPercent) : null;
 
     const cycleCount = readKv('CYCLE');
     const rawCurr = readKv('CURR');
@@ -1738,6 +1794,49 @@ export class WebAdbClient {
             ((Math.abs(currentMa) / 1000) * (voltageMv / 1000)) * 10
           ) / 10
         : null;
+
+    const maxNegotiatedWattW =
+      maxChgCurrUa !== null &&
+      maxChgCurrUa > 0 &&
+      maxChgVoltUv !== null &&
+      maxChgVoltUv > 0
+        ? Math.round(
+            ((maxChgCurrUa > 50000 ? maxChgCurrUa / 1000000 : maxChgCurrUa / 1000) *
+              (maxChgVoltUv > 50000 ? maxChgVoltUv / 1000000 : maxChgVoltUv / 1000)) *
+              10
+          ) / 10
+        : null;
+
+    const usbTypeRaw = readStrKv('USBTYPE');
+    const fastModeRaw = readStrKv('FAST');
+    const isCharging =
+      statusCode === 2 ||
+      statusCode === 5 ||
+      /AC powered:\s*true|USB powered:\s*true|Wireless powered:\s*true/i.test(
+        battRaw
+      );
+    const effectivePower = Math.max(wattageW ?? 0, maxNegotiatedWattW ?? 0);
+    let chargeProtocol = 'Baterai (Tidak Mengisi)';
+    let isFastCharging = false;
+    if (statusCode === 5) {
+      chargeProtocol = 'Penuh (Trickle / Stop)';
+    } else if (isCharging) {
+      if (
+        effectivePower >= 24 ||
+        /pd_pps|turbo|mi_turbo|vooc|super|warp|flash/i.test(usbTypeRaw) ||
+        fastModeRaw === '1'
+      ) {
+        chargeProtocol = 'Super Fast / Turbo / USB PD-PPS';
+        isFastCharging = true;
+      } else if (effectivePower >= 12 || /pd|dcp|hvdcp/i.test(usbTypeRaw)) {
+        chargeProtocol = 'Fast Charging (~15W–20W)';
+        isFastCharging = true;
+      } else if (/USB powered:\s*true/i.test(battRaw)) {
+        chargeProtocol = 'USB Reguler (~2.5W–7.5W)';
+      } else {
+        chargeProtocol = 'Pengisian Standar AC';
+      }
+    }
 
     // Map numeric UID -> package IDs
     const uidMap = new Map<string, string[]>();
@@ -1802,6 +1901,12 @@ export class WebAdbClient {
       statusText: (statusCode && statusMap[statusCode]) || 'Normal',
       healthText: (healthCode && healthMap[healthCode]) || 'Baik',
       topDrainApps,
+      capacitySource,
+      degradationMah,
+      degradationPct,
+      maxNegotiatedWattW,
+      chargeProtocol,
+      isFastCharging,
     };
   }
 
@@ -2412,12 +2517,12 @@ export class WebAdbClient {
       this.shell('dumpsys battery'),
       this.shell(
         [
-          'echo "CYCLE=$(cat /sys/class/power_supply/battery/cycle_count 2>/dev/null || true)"',
-          'echo "CFULL=$(cat /sys/class/power_supply/battery/charge_full 2>/dev/null || true)"',
-          'echo "CDESIGN=$(cat /sys/class/power_supply/battery/charge_full_design 2>/dev/null || true)"',
+          'echo "CYCLE=$(cat /sys/class/power_supply/battery/cycle_count /sys/class/power_supply/bms/cycle_count 2>/dev/null | head -n 1 || true)"',
+          'echo "CFULL=$(cat /sys/class/power_supply/battery/charge_full /sys/class/power_supply/bms/charge_full 2>/dev/null | head -n 1 || true)"',
+          'echo "CDESIGN=$(cat /sys/class/power_supply/battery/charge_full_design /sys/class/power_supply/bms/charge_full_design 2>/dev/null | head -n 1 || true)"',
           'echo "CURR=$(cat /sys/class/power_supply/battery/current_now 2>/dev/null || true)"',
           'echo "VOLT=$(cat /sys/class/power_supply/battery/voltage_now 2>/dev/null || true)"',
-          'echo "USBTYPE=$(cat /sys/class/power_supply/usb/real_type 2>/dev/null || cat /sys/class/power_supply/usb/type 2>/dev/null || true)"',
+          'echo "USBTYPE=$(cat /sys/class/power_supply/usb/real_type /sys/class/power_supply/usb/type 2>/dev/null | head -n 1 || true)"',
           'echo "FAST=$(cat /sys/class/power_supply/usb/fast_charger_mode 2>/dev/null || true)"',
         ].join('; ')
       ),
@@ -2520,18 +2625,36 @@ export class WebAdbClient {
     const usbTypeRaw = readStrKv('USBTYPE');
     const fastModeRaw = readStrKv('FAST');
 
+    const maxChgCurrUa = numMatch(battRaw, /Max charging current:\s*(\d+)/i);
+    const maxChgVoltUv = numMatch(battRaw, /Max charging voltage:\s*(\d+)/i);
+    const maxNegotiatedWattW =
+      maxChgCurrUa !== null &&
+      maxChgCurrUa > 0 &&
+      maxChgVoltUv !== null &&
+      maxChgVoltUv > 0
+        ? Math.round(
+            ((maxChgCurrUa > 50000 ? maxChgCurrUa / 1000000 : maxChgCurrUa / 1000) *
+              (maxChgVoltUv > 50000 ? maxChgVoltUv / 1000000 : maxChgVoltUv / 1000)) *
+              10
+          ) / 10
+        : null;
+
     let chargeProtocol = 'Baterai (Discharging)';
+    let isFastCharging = false;
     if (statusCode === 5) {
       chargeProtocol = 'Penuh (Trickle/Stop)';
     } else if (isCharging) {
+      const effectivePower = Math.max(wattageW ?? 0, maxNegotiatedWattW ?? 0);
       if (
-        (wattageW !== null && wattageW >= 24) ||
-        /pd_pps|turbo|mi_turbo|hvdcp/i.test(usbTypeRaw) ||
+        effectivePower >= 24 ||
+        /pd_pps|turbo|mi_turbo|hvdcp|vooc|super|warp|flash/i.test(usbTypeRaw) ||
         fastModeRaw === '1'
       ) {
-        chargeProtocol = 'Mi Turbo Charge / PPS (~33W)';
-      } else if ((wattageW !== null && wattageW >= 12) || /pd|dcp/i.test(usbTypeRaw)) {
-        chargeProtocol = 'Fast Charging (~15W–18W)';
+        chargeProtocol = 'Super Fast / Turbo / USB PD-PPS';
+        isFastCharging = true;
+      } else if (effectivePower >= 12 || /pd|dcp/i.test(usbTypeRaw)) {
+        chargeProtocol = 'Fast Charging (~15W–20W)';
+        isFastCharging = true;
       } else if (isUsb) {
         chargeProtocol = 'USB Data / Reguler';
       } else {
@@ -2560,6 +2683,8 @@ export class WebAdbClient {
       designCapacityMah,
       healthPercent,
       cycleCount,
+      maxNegotiatedWattW,
+      isFastCharging,
       capturedAtMs,
       timestamp,
     };
@@ -5105,6 +5230,12 @@ export interface BatteryDiagnosticsData {
   statusText: string;
   healthText: string;
   topDrainApps: BatteryDrainAppItem[];
+  capacitySource?: 'kernel_sysfs' | 'batterystats_learned' | 'charge_counter';
+  degradationMah?: number | null;
+  degradationPct?: number | null;
+  maxNegotiatedWattW?: number | null;
+  chargeProtocol?: string;
+  isFastCharging?: boolean;
 }
 
 export interface AppOpEntry {
@@ -5146,6 +5277,8 @@ export interface ChargingTelemetrySample {
   designCapacityMah: number;
   healthPercent: number | null;
   cycleCount: number | null;
+  maxNegotiatedWattW?: number | null;
+  isFastCharging?: boolean;
   capturedAtMs: number;
   timestamp: string;
 }

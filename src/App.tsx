@@ -5,7 +5,9 @@ import { PackageManager } from './components/PackageManager';
 import { ExecutionSidebar, LogEntry } from './components/ExecutionSidebar';
 import { BackupRestoreView } from './components/BackupRestoreView';
 import { AdRemovalGuide, NetworkDnsStatus } from './components/AdRemovalGuide';
-import { PerformanceTweaks } from './components/PerformanceTweaks';
+import { OptimSubTab, PerformanceTweaks } from './components/PerformanceTweaks';
+import { CommandPaletteModal } from './components/CommandPaletteModal';
+import { DeviceAuditReportModal } from './components/DeviceAuditReportModal';
 import { AdbSetupGuide } from './components/AdbSetupGuide';
 import { UpdateLogView } from './components/UpdateLogView';
 import { SecurityPanel } from './components/SecurityPanel';
@@ -314,6 +316,19 @@ function AppContent() {
     },
     []
   );
+  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [isAuditReportOpen, setIsAuditReportOpen] = useState(false);
+  const [activeQuickMode, setActiveQuickMode] = useState<
+    'gaming' | 'daily_eco' | null
+  >(null);
+  const [requestedOptimSubTab, setRequestedOptimSubTab] = useState<{
+    tab: OptimSubTab;
+    nonce: number;
+  } | null>(null);
+  const [requestedPackageSearch, setRequestedPackageSearch] = useState<{
+    query: string;
+    nonce: number;
+  } | null>(null);
 
   const [model, setModel] = useState<DeviceModel>(() => {
     try {
@@ -723,6 +738,19 @@ function AppContent() {
     securityConfig.autoLockMinutes,
     isAppLocked,
   ]);
+
+  // Global Ctrl+K / Cmd+K quick search palette shortcut (disabled while app lock is active)
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (securityConfig.enabled && isAppLocked) return;
+        setIsCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [securityConfig.enabled, isAppLocked]);
 
   // Listen to WebUSB hardware plug-in / plug-out events for paired devices
   useEffect(() => {
@@ -2130,9 +2158,12 @@ function AppContent() {
     }
   };
 
-  const handleRunRawCommands = async (title: string, commands: string[]) => {
+  const executeRawCommandsWithResult = async (
+    title: string,
+    commands: string[]
+  ): Promise<boolean> => {
     const client = adbRef.current;
-    if (!client || !client.isConnected()) return;
+    if (!client || !client.isConnected()) return false;
 
     const confirmed = await confirmAction({
       title: 'Terapkan Perintah Sistem ADB?',
@@ -2140,7 +2171,7 @@ function AppContent() {
       details: commands.join('\n'),
       confirmLabel: 'Terapkan ke HP',
     });
-    if (!confirmed) return;
+    if (!confirmed) return false;
 
     const nId = startProcess(
       title,
@@ -2168,13 +2199,135 @@ function AppContent() {
         'success',
         `${title} selesai diterapkan (${commands.length} perintah).`
       );
+      return true;
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Gagal menerapkan optimasi.';
       appendLog(title, msg, 'error');
       finishProcess(nId, 'error', msg);
+      return false;
     } finally {
       setIsExecuting(false);
+    }
+  };
+
+  const handleRunRawCommands = async (
+    title: string,
+    commands: string[]
+  ): Promise<void> => {
+    await executeRawCommandsWithResult(title, commands);
+  };
+
+  const handleNavigateOptimSubTab = useCallback(
+    (subTab: OptimSubTab) => {
+      setActiveTab('performance');
+      setRequestedOptimSubTab({ tab: subTab, nonce: Date.now() });
+    },
+    [setActiveTab]
+  );
+
+  const handleJumpToPackageFromPalette = useCallback(
+    (pkgId: string) => {
+      setActiveTab('packages');
+      if (!allPackages.some((p) => p.id === pkgId)) {
+        handleAddCustomPackage(pkgId);
+      }
+      setRequestedPackageSearch({ query: pkgId, nonce: Date.now() });
+      notifyQuickProcess(
+        'Lompat ke Paket',
+        `Membuka daftar paket untuk ${pkgId}...`,
+        'Menampilkan detail paket...',
+        `${pkgId} siap dipilih di Daftar Paket.`
+      );
+    },
+    [allPackages, setActiveTab, notifyQuickProcess]
+  );
+
+  const handleApplyQuickMode = async (targetMode: 'gaming' | 'daily_eco') => {
+    const isXiaomi =
+      deviceInfo?.isXiaomiFamily ?? (model === '4g' || model === '5g');
+
+    const safeBgTargets = COMMON_BACKGROUND_TARGETS.slice(0, 4).map((t) => t.id);
+
+    const commands =
+      targetMode === 'gaming'
+        ? [
+            'settings put global window_animation_scale 0.5',
+            'settings put global transition_animation_scale 0.5',
+            'settings put global animator_duration_scale 0.5',
+            'settings put system peak_refresh_rate 120.0',
+            'settings put system min_refresh_rate 90.0',
+            ...(isXiaomi ? ['settings put system user_refresh_rate 90'] : []),
+            'cmd power set-fixed-performance-mode-enabled true 2>/dev/null || true',
+            ...safeBgTargets.map(
+              (pkg) =>
+                `cmd appops set ${pkg} RUN_ANY_IN_BACKGROUND ignore 2>/dev/null || true`
+            ),
+            ...safeBgTargets.map(
+              (pkg) => `am force-stop ${pkg} 2>/dev/null || true`
+            ),
+          ]
+        : [
+            'settings put global window_animation_scale 1.0',
+            'settings put global transition_animation_scale 1.0',
+            'settings put global animator_duration_scale 1.0',
+            'settings put system peak_refresh_rate 60.0',
+            'settings put system min_refresh_rate 60.0',
+            ...(isXiaomi ? ['settings put system user_refresh_rate 60'] : []),
+            'cmd power set-fixed-performance-mode-enabled false 2>/dev/null || true',
+            ...safeBgTargets.map(
+              (pkg) =>
+                `cmd appops set ${pkg} RUN_ANY_IN_BACKGROUND allow 2>/dev/null || true`
+            ),
+            'dumpsys deviceidle step 2>/dev/null || true',
+            'pm trim-caches 999999999 2>/dev/null || true',
+          ];
+
+    const title =
+      targetMode === 'gaming'
+        ? 'Mode Cepat: Gaming Penuh'
+        : 'Mode Cepat: Hemat Baterai Harian';
+
+    if (targetMode === 'gaming') {
+      const currentThermal = loadThermalPulseSettings();
+      saveThermalPulseSettings({
+        ...currentThermal,
+        thresholdC: 43.0,
+        pulseEnabled: true,
+        sensorTarget: 'soc_or_battery',
+        alertChannel: 'both',
+      });
+    }
+
+    if (isUsbConnected) {
+      const ok = await executeRawCommandsWithResult(title, commands);
+      if (ok) {
+        setActiveQuickMode(targetMode);
+      }
+      return;
+    }
+
+    const adbBlock = commands.map((cmd) => `adb shell ${cmd}`).join('\n');
+    const confirmed = await confirmAction({
+      title: `${title} (Mode Offline)`,
+      message:
+        'HP belum terhubung via USB ADB. Salin daftar perintah mode cepat ini ke clipboard untuk dijalankan lewat terminal PC atau LADB?',
+      details: adbBlock,
+      confirmLabel: 'Salin Perintah Mode',
+    });
+    if (!confirmed) return;
+
+    try {
+      await navigator.clipboard.writeText(adbBlock);
+      setActiveQuickMode(targetMode);
+      notifyQuickProcess(
+        title,
+        'Menyusun perintah lintas merek Android...',
+        'Menyalin ke clipboard...',
+        `${commands.length} perintah ${title} disalin ke clipboard.`
+      );
+    } catch {
+      // Clipboard blocked
     }
   };
 
@@ -5391,6 +5544,7 @@ function AppContent() {
         onToggleUsb={handleToggleUsb}
         isPinEnabled={securityConfig.enabled}
         onLockApp={() => setIsAppLocked(true)}
+        onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
       />
 
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
@@ -5433,6 +5587,7 @@ function AppContent() {
                     }
                     onRestoreSinglePackage={handleRestoreSingleById}
                     mode={mode}
+                    requestedSearch={requestedPackageSearch}
                   />
                 )}
 
@@ -5657,6 +5812,7 @@ function AppContent() {
                     debloatTelemetryHistory={debloatTelemetryHistory}
                     onSampleDebloatTelemetry={handleSampleDebloatTelemetry}
                     onResetDebloatTelemetry={handleResetDebloatTelemetry}
+                    requestedSubTab={requestedOptimSubTab}
                   />
                 )}
 
@@ -5698,10 +5854,48 @@ function AppContent() {
               onOpenBackupTab={() => setActiveTab('backup')}
               logs={logs}
               onClearLogs={() => setLogs([])}
+              activeQuickMode={activeQuickMode}
+              onApplyQuickMode={handleApplyQuickMode}
+              onOpenAuditReport={() => setIsAuditReportOpen(true)}
             />
           </div>
         </div>
       </main>
+
+      <CommandPaletteModal
+        isOpen={isCommandPaletteOpen}
+        onClose={() => setIsCommandPaletteOpen(false)}
+        model={model}
+        isUsbConnected={isUsbConnected}
+        onSelectTab={setActiveTab}
+        onNavigateOptimSubTab={handleNavigateOptimSubTab}
+        onToggleUsb={handleToggleUsb}
+        onApplyQuickMode={handleApplyQuickMode}
+        onOpenAuditReport={() => setIsAuditReportOpen(true)}
+        onJumpToPackage={handleJumpToPackageFromPalette}
+      />
+
+      <DeviceAuditReportModal
+        isOpen={isAuditReportOpen}
+        onClose={() => setIsAuditReportOpen(false)}
+        payload={{
+          model,
+          deviceInfo,
+          isUsbConnected,
+          healthMetrics,
+          batteryDiagnostics,
+          chargingSample,
+          thermalFps,
+          thermalHistory,
+          floatingFpsHistory,
+          spywareAuditEntries,
+          selectedIds,
+          installedCount: installedPackages ? installedPackages.size : null,
+          actionMode: mode,
+          activeQuickMode,
+          thermalThresholdC: loadThermalPulseSettings().thresholdC,
+        }}
+      />
 
       <FloatingFpsOverlay
         isOpen={isFloatingFpsOpen}

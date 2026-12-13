@@ -7,6 +7,7 @@ import {
   LayoutGrid,
   Lock,
   MoreHorizontal,
+  Search,
   ShieldBan,
   ShieldCheck,
   SlidersHorizontal,
@@ -33,6 +34,7 @@ interface HeaderProps {
   onToggleUsb: () => void;
   isPinEnabled?: boolean;
   onLockApp?: () => void;
+  onOpenCommandPalette?: () => void;
 }
 
 type NavIconComponent = React.ComponentType<{
@@ -112,6 +114,7 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleUsb,
   isPinEnabled,
   onLockApp,
+  onOpenCommandPalette,
 }) => {
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
@@ -320,7 +323,22 @@ export const Header: React.FC<HeaderProps> = ({
           </nav>
 
           {/* Zone 3: Primary Action & Utility Controls */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenCommandPalette && (
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                title="Pencarian cepat fitur, menu optimasi, atau paket (Ctrl + K)"
+                className="inline-flex items-center gap-2 px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-700/90 bg-[#12161F] text-slate-300 hover:text-slate-100 hover:border-amber-400/70 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Search className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="hidden xl:inline">Cari</span>
+                <kbd className="hidden xl:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono rounded bg-[#07090D] border border-slate-700 text-slate-400">
+                  Ctrl K
+                </kbd>
+              </button>
+            )}
+
             <PWAInstallButton />
 
             {isPinEnabled && onLockApp && (

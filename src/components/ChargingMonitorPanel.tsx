@@ -437,6 +437,12 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
           <div className="text-[11px] text-slate-400 truncate">
             {latest?.chargeProtocol ?? 'Belum disampel'}
           </div>
+          {latest?.maxNegotiatedWattW !== null &&
+            latest?.maxNegotiatedWattW !== undefined && (
+              <div className="text-[10px] font-mono tabular-nums text-sky-300 truncate">
+                Maks Negosiasi: {latest.maxNegotiatedWattW.toFixed(1)} W
+              </div>
+            )}
         </motion.div>
 
         <motion.div
