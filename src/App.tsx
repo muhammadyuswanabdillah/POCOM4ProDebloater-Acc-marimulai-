@@ -77,9 +77,11 @@ import {
   DebloatSessionTelemetryPoint,
   DebloatTelemetryEventKind,
   DefaultRoleInfo,
+  DeviceSensorEntry,
   DeviceUserProfile,
   FocusReadabilityState,
   ForegroundActivityInfo,
+  GameOverlayStateEntry,
   HardwareDeepInfo,
   IdleDozeAuditData,
   LargeSdcardFile,
@@ -98,6 +100,12 @@ import {
   WebAdbClient,
   isWebUsbSupported,
 } from './utils/webAdb';
+import {
+  ThermalPulseSettings,
+  clampThermalThresholdC,
+  loadThermalPulseSettings,
+  saveThermalPulseSettings,
+} from './utils/thermalAlertSettings';
 import {
   ApkBackupFile,
   ApkBackupRecord,
@@ -122,6 +130,7 @@ const STORAGE_KEYS = {
   thermalHistory30m: 'poco_thermal_history_30m_v1',
   chargingHistory30m: 'poco_charging_history_30m_v1',
   debloatRamSoc30m: 'poco_debloat_ram_soc_history_v1',
+  savedThemes: 'poco_saved_custom_themes_v1',
 };
 
 const THERMAL_RETENTION_MS = 30 * 60 * 1000;
@@ -564,6 +573,12 @@ function AppContent() {
   const [backgroundAuditEntries, setBackgroundAuditEntries] = useState<
     BackgroundWakelockEntry[] | null
   >(null);
+  const [gameOverlayStates, setGameOverlayStates] = useState<
+    GameOverlayStateEntry[] | null
+  >(null);
+  const [deviceSensors, setDeviceSensors] = useState<
+    DeviceSensorEntry[] | null
+  >(null);
   const [isFloatingFpsOpen, setIsFloatingFpsOpen] = useState(false);
   const [isFloatingFpsPolling, setIsFloatingFpsPolling] = useState(false);
   const [floatingFpsIntervalMs, setFloatingFpsIntervalMs] = useState(1500);
@@ -862,6 +877,8 @@ function AppContent() {
     setWarrantyInfo(null);
     setArtEntries(null);
     setBackgroundAuditEntries(null);
+    setGameOverlayStates(null);
+    setDeviceSensors(null);
     setIsFloatingFpsPolling(false);
     setIsFloatingFpsOpen(false);
     setFloatingFpsSample(null);
@@ -1620,51 +1637,73 @@ function AppContent() {
   };
 
   const handleExportProfileJson = async () => {
+    const readJsonArray = (key: string): unknown[] => {
+      try {
+        const raw = localStorage.getItem(key);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    };
+
+    const savedThemes = readJsonArray(STORAGE_KEYS.savedThemes);
+    const systemSnapshots = readJsonArray(SYSTEM_SNAPSHOTS_STORAGE_KEY);
+    const appDiffSnapshots = readJsonArray(APP_SNAPSHOTS_STORAGE_KEY);
+    const gamingSessionReports = readJsonArray(GAMING_SESSION_REPORTS_STORAGE_KEY);
+    const thermalPulseSettings = loadThermalPulseSettings();
+
     const confirmed = await confirmAction({
-      title: 'Ekspor Profil Konfigurasi (.JSON)?',
+      title: 'Ekspor Bundel Konfigurasi Total (.JSON v2)?',
       message:
-        'Daftar paket pilihan, paket kustom, dan progres penghapusan iklan akan diunduh sebagai file JSON.',
-      details: `Model: POCO M4 Pro (${model.toUpperCase()})\nPaket terpilih: ${selectedIds.length} paket`,
-      confirmLabel: 'Unduh Profil JSON',
+        'Daftar paket pilihan, paket kustom, progres iklan, tema/interface kustom, snapshot sistem, laporan sesi gaming, dan pengaturan ambang suhu akan digabung ke satu file JSON.',
+      details: `Model: POCO M4 Pro (${model.toUpperCase()})\nPaket terpilih: ${selectedIds.length} paket\nTema kustom: ${savedThemes.length} · Snapshot sistem: ${systemSnapshots.length} · Laporan gaming: ${gamingSessionReports.length}`,
+      confirmLabel: 'Unduh Bundel JSON',
     });
     if (!confirmed) return;
 
     const payload = {
-      schema: 'poco-m4-pro-debloater-profile-v1',
+      schema: 'poco-m4-pro-debloater-profile-v2',
       exportedAt: new Date().toISOString(),
       model,
       selectedIds,
       customPackages,
       completedAdSteps,
       autoBackupBeforeUninstall,
+      savedThemes,
+      systemSnapshots,
+      appDiffSnapshots,
+      gamingSessionReports,
+      thermalPulseSettings,
     };
-    const filename = `poco-m4-pro-${model}-profil-debloat.json`;
+    const filename = `poco-m4-pro-${model}-bundel-konfigurasi-v2.json`;
     downloadTextFile(filename, JSON.stringify(payload, null, 2));
     notifyQuickProcess(
-      'Ekspor Profil Debloat (.JSON)',
-      `Menyiapkan konfigurasi ${selectedIds.length} paket...`,
+      'Ekspor Bundel Konfigurasi (.JSON v2)',
+      `Mengemas ${selectedIds.length} paket & ${savedThemes.length} tema kustom...`,
       `Menulis ${filename}...`,
-      `Profil ${filename} berhasil diunduh ke komputer.`
+      `Bundel ${filename} berhasil diunduh ke komputer.`
     );
   };
 
   const handleImportProfileJson = async (file: File): Promise<boolean> => {
     const confirmed = await confirmAction({
-      title: 'Pulihkan Profil dari File .JSON?',
+      title: 'Pulihkan Bundel Konfigurasi dari File .JSON?',
       message:
-        'Konfigurasi model, daftar paket pilihan, dan pengaturan aplikasi saat ini akan diganti dengan isi file profil.',
+        'Konfigurasi model, daftar paket pilihan, tema kustom, snapshot sistem, dan pengaturan aplikasi saat ini akan dipulihkan dari isi file bundel.',
       details: `${file.name} (${formatBytes(file.size)})`,
-      confirmLabel: 'Terapkan Profil',
+      confirmLabel: 'Terapkan Bundel',
     });
     if (!confirmed) return false;
 
     const nId = startProcess(
-      'Impor Profil (.JSON)',
+      'Impor Bundel (.JSON)',
       `Membaca konfigurasi dari ${file.name}...`
     );
     try {
       await waitBriefUiBeat(120);
-      progressProcess(nId, 'Memvalidasi daftar paket & pengaturan...', 60);
+      progressProcess(nId, 'Memvalidasi daftar paket, tema & snapshot...', 60);
       const text = await file.text();
       const parsed = JSON.parse(text) as {
         schema?: string;
@@ -1673,13 +1712,19 @@ function AppContent() {
         customPackages?: PocoPackage[];
         completedAdSteps?: string[];
         autoBackupBeforeUninstall?: boolean;
+        savedThemes?: unknown[];
+        systemSnapshots?: unknown[];
+        appDiffSnapshots?: unknown[];
+        gamingSessionReports?: unknown[];
+        thermalPulseSettings?: Partial<ThermalPulseSettings>;
       };
 
-      if (
-        parsed.schema !== 'poco-m4-pro-debloater-profile-v1' ||
-        !Array.isArray(parsed.selectedIds)
-      ) {
-        throw new Error('Format file profil JSON tidak valid.');
+      const isValidSchema =
+        parsed.schema === 'poco-m4-pro-debloater-profile-v1' ||
+        parsed.schema === 'poco-m4-pro-debloater-profile-v2';
+
+      if (!isValidSchema || !Array.isArray(parsed.selectedIds)) {
+        throw new Error('Format file bundel profil JSON tidak valid.');
       }
 
       if (parsed.model === '4g' || parsed.model === '5g') {
@@ -1736,6 +1781,59 @@ function AppContent() {
           )
         : null;
 
+      let restoredExtraCount = 0;
+      const writeValidatedArray = (key: string, value: unknown, maxItems = 50) => {
+        if (!Array.isArray(value)) return;
+        const clean = value
+          .filter((entry) => entry && typeof entry === 'object')
+          .slice(0, maxItems);
+        try {
+          localStorage.setItem(key, JSON.stringify(clean));
+          restoredExtraCount += clean.length;
+        } catch {
+          // Ignore storage quota errors
+        }
+      };
+
+      if (parsed.schema === 'poco-m4-pro-debloater-profile-v2') {
+        writeValidatedArray(STORAGE_KEYS.savedThemes, parsed.savedThemes, 40);
+        writeValidatedArray(SYSTEM_SNAPSHOTS_STORAGE_KEY, parsed.systemSnapshots, 40);
+        writeValidatedArray(APP_SNAPSHOTS_STORAGE_KEY, parsed.appDiffSnapshots, 40);
+        writeValidatedArray(
+          GAMING_SESSION_REPORTS_STORAGE_KEY,
+          parsed.gamingSessionReports,
+          60
+        );
+
+        if (
+          parsed.thermalPulseSettings &&
+          typeof parsed.thermalPulseSettings === 'object'
+        ) {
+          const rawThermal = parsed.thermalPulseSettings;
+          saveThermalPulseSettings({
+            thresholdC:
+              typeof rawThermal.thresholdC === 'number'
+                ? clampThermalThresholdC(rawThermal.thresholdC)
+                : 42.0,
+            pulseEnabled:
+              typeof rawThermal.pulseEnabled === 'boolean'
+                ? rawThermal.pulseEnabled
+                : true,
+            pulseSpeed:
+              rawThermal.pulseSpeed === 'calm' ||
+              rawThermal.pulseSpeed === 'normal' ||
+              rawThermal.pulseSpeed === 'intense'
+                ? rawThermal.pulseSpeed
+                : 'normal',
+            sensorTarget:
+              rawThermal.sensorTarget === 'soc' ||
+              rawThermal.sensorTarget === 'soc_or_battery'
+                ? rawThermal.sensorTarget
+                : 'soc',
+          });
+        }
+      }
+
       setCustomPackages(safeCustomPkgs);
       setSelectedIds(safeSelected);
       if (safeAdSteps) {
@@ -1747,7 +1845,9 @@ function AppContent() {
       finishProcess(
         nId,
         'success',
-        `Berhasil memulihkan ${safeSelected.length} paket pilihan tervalidasi dari ${file.name}.`
+        `Berhasil memulihkan ${safeSelected.length} paket pilihan${
+          restoredExtraCount > 0 ? ` serta ${restoredExtraCount} item tema/snapshot/laporan` : ''
+        } dari ${file.name}.`
       );
       return true;
     } catch (err) {
@@ -5076,6 +5176,60 @@ function AppContent() {
     }
   };
 
+  const handleScanGameOverlays = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const nId = startProcess(
+      'Pindai Game Overlay Studio',
+      'Membaca konfigurasi resolusi downscale & batas FPS via device_config list game_overlay...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(60);
+      const entries = await client.scanGameOverlayStates();
+      setGameOverlayStates(entries);
+      const summary = `${entries.length} entri game_overlay aktif terdeteksi di perangkat.`;
+      appendLog('device_config list game_overlay', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal membaca status Game Overlay Studio.';
+      appendLog('device_config list game_overlay', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
+  const handleScanDeviceSensors = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const nId = startProcess(
+      'Pindai Sensor Perangkat',
+      'Membaca daftar sensor aktif (Gyro, Accelerometer, Proximity, Magnetometer, Light) via dumpsys sensorservice...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(60);
+      const entries = await client.scanDeviceSensors();
+      setDeviceSensors(entries);
+      const summary = `${entries.length} modul sensor perangkat terdeteksi dari sensorservice.`;
+      appendLog('dumpsys sensorservice', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal membaca daftar sensor perangkat.';
+      appendLog('dumpsys sensorservice', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
   const handleToggleAdStep = (stepId: string) => {
     setCompletedAdSteps((prev) =>
       prev.includes(stepId)
@@ -5218,6 +5372,7 @@ function AppContent() {
                     onRestoreFilesTarToPhone={handleRestoreFilesTarToPhone}
                     contactBackup={contactBackup}
                     onScanContactsVcf={handleScanContactsVcf}
+                    onRunCommands={handleRunRawCommands}
                   />
                 )}
 
@@ -5361,6 +5516,10 @@ function AppContent() {
                     onScanArtDexopt={handleScanArtDexopt}
                     backgroundAuditEntries={backgroundAuditEntries}
                     onScanBackgroundAudit={handleScanBackgroundAudit}
+                    gameOverlayStates={gameOverlayStates}
+                    onScanGameOverlays={handleScanGameOverlays}
+                    deviceSensors={deviceSensors}
+                    onScanDeviceSensors={handleScanDeviceSensors}
                     isFloatingFpsOpen={isFloatingFpsOpen}
                     isFloatingFpsPolling={isFloatingFpsPolling}
                     targetFpsLimit={targetFpsLimit}

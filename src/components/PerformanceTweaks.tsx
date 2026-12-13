@@ -57,9 +57,11 @@ import {
   CustomRomReadinessInfo,
   DebloatSessionTelemetryPoint,
   DefaultRoleInfo,
+  DeviceSensorEntry,
   DeviceUserProfile,
   FocusReadabilityState,
   ForegroundActivityInfo,
+  GameOverlayStateEntry,
   HardwareDeepInfo,
   IdleDozeAuditData,
   LargeSdcardFile,
@@ -98,6 +100,7 @@ import { DebloatRamThermalChartPanel } from './DebloatRamThermalChartPanel';
 import { SystemSnapshotPanel } from './SystemSnapshotPanel';
 import { ArtCompilerPanel } from './ArtCompilerPanel';
 import { BackgroundWakelockAuditPanel } from './BackgroundWakelockAuditPanel';
+import { GameOverlayStudioPanel } from './GameOverlayStudioPanel';
 import { CustomFpsTarget } from './FloatingFpsOverlay';
 import { useProcessNotification } from './ProcessNotificationContext';
 
@@ -322,6 +325,10 @@ interface PerformanceTweaksProps {
   onScanArtDexopt?: () => Promise<void> | void;
   backgroundAuditEntries?: BackgroundWakelockEntry[] | null;
   onScanBackgroundAudit?: () => Promise<void> | void;
+  gameOverlayStates?: GameOverlayStateEntry[] | null;
+  onScanGameOverlays?: () => Promise<void> | void;
+  deviceSensors?: DeviceSensorEntry[] | null;
+  onScanDeviceSensors?: () => Promise<void> | void;
 }
 
 export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
@@ -455,6 +462,10 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   onScanArtDexopt,
   backgroundAuditEntries = null,
   onScanBackgroundAudit,
+  gameOverlayStates = null,
+  onScanGameOverlays,
+  deviceSensors = null,
+  onScanDeviceSensors,
 }) => {
   const { notifyQuickProcess, confirmAction } = useProcessNotification();
   const [subTab, setSubTabState] = useState<OptimSubTab>('tweaks');
@@ -882,7 +893,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                 { id: 'diagnostics', label: 'Menu Rahasia & Wi-Fi ADB', Icon: Compass },
                 { id: 'rom_theme', label: 'Custom ROM & Tema', Icon: Palette },
                 { id: 'utilities', label: 'Jaringan, Audio & Utilitas', Icon: Radio },
-                { id: 'warranty', label: 'Cek Garansi & IMEI', Icon: BadgeCheck },
+                { id: 'warranty', label: 'Garansi & Uji Hardware', Icon: BadgeCheck },
               ] as const
             ).map(({ id, label, Icon }) => {
               const isActive = subTab === id;
@@ -1332,6 +1343,18 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                 </pre>
               )}
             </div>
+
+            {/* Per-Game GPU Downscale & FPS Cap Studio */}
+            <GameOverlayStudioPanel
+              model={model}
+              isUsbConnected={isUsbConnected}
+              isExecuting={isExecuting}
+              userPackages={userPackages}
+              overlayStates={gameOverlayStates}
+              onConnectUsb={onConnectUsb}
+              onScanGameOverlays={() => onScanGameOverlays?.()}
+              onRunCommands={onRunCommands}
+            />
 
             {/* System Settings Snapshot & Restore Panel */}
             {onCaptureSystemSnapshot && (
@@ -2941,15 +2964,19 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
           />
         )}
 
-        {/* === SUB-TAB 11: CEK GARANSI RESMI & IMEI === */}
+        {/* === SUB-TAB 11: CEK GARANSI RESMI, IMEI & DIAGNOSTIC HARDWARE === */}
         {subTab === 'warranty' && (
           <WarrantyImeiPanel
             isUsbConnected={isUsbConnected}
             isExecuting={isExecuting}
             warrantyInfo={warrantyInfo}
+            sensors={deviceSensors}
             onConnectUsb={onConnectUsb}
             onScanWarrantyImei={onScanWarrantyImei}
             onOpenDialerImei={onOpenDialerImei}
+            onScanSensors={() => onScanDeviceSensors?.()}
+            onTestVibration={onTestVibration}
+            onRunCommands={onRunCommands}
           />
         )}
 

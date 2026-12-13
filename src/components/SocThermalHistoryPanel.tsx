@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   Activity,
   AlertTriangle,
@@ -145,44 +146,69 @@ interface ThermalTooltipProps {
   active?: boolean;
   payload?: Array<{ payload?: ThermalChartPoint }>;
   chartMode: ThermalChartMode;
+  alertThresholdC: number;
+  socSpecName: string;
 }
 
 const ThermalChartTooltip: React.FC<ThermalTooltipProps> = ({
   active,
   payload,
   chartMode,
+  alertThresholdC,
+  socSpecName,
 }) => {
   if (!active || !payload || payload.length === 0) return null;
   const pt = payload[0]?.payload;
   if (!pt) return null;
 
+  const isOverThreshold =
+    pt.socTempC !== null && pt.socTempC >= alertThresholdC;
+  const thresholdDiff =
+    pt.socTempC !== null ? pt.socTempC - alertThresholdC : null;
+
   const socStatus =
     pt.socTempC === null
       ? '-'
       : pt.socTempC >= 45
-      ? 'Panas / Risiko Throttle'
+      ? 'Panas · Risiko Throttle'
+      : isOverThreshold
+      ? 'Melewati Batas Alert'
       : pt.socTempC >= 40
       ? 'Hangat'
-      : 'Adem';
+      : 'Adem & Stabil';
 
   return (
-    <div className="rounded-lg border border-slate-700 bg-[#090B10]/95 backdrop-blur-md p-3 text-xs shadow-xl space-y-1.5 min-w-[235px]">
-      <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-1.5">
-        <span className="font-mono font-semibold text-slate-100 tabular-nums">
-          {pt.time}
+    <motion.div
+      key={`${pt.index}-${pt.time}`}
+      initial={{ opacity: 0, y: 6, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+      className="rounded-xl border border-slate-700/90 border-t-amber-400/50 bg-[#080A0F]/95 backdrop-blur-md p-3.5 text-xs shadow-2xl space-y-2 min-w-[264px]"
+    >
+      <div className="flex items-center justify-between gap-3 border-b border-slate-800/90 pb-2">
+        <div className="flex items-center gap-2">
+          <span className="w-2 h-2 rounded-[2px] bg-amber-400 shrink-0" />
+          <span className="font-mono font-semibold text-slate-100 tabular-nums">
+            {pt.time}
+          </span>
+        </div>
+        <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+          Sampel #{pt.index}
         </span>
-        <span className="text-[11px] text-slate-400">Sampel #{pt.index}</span>
       </div>
 
-      <div className="space-y-1 font-mono text-[11px] tabular-nums">
-        <div className="flex justify-between gap-4">
-          <span className="text-slate-400">Suhu CPU / SoC:</span>
+      <div className="space-y-1.5 font-mono text-[11px] tabular-nums">
+        <div className="flex items-center justify-between gap-4">
+          <span className="inline-flex items-center gap-1.5 text-slate-400">
+            <span className="w-2.5 h-0.5 bg-amber-400 inline-block" />
+            <span>CPU / {socSpecName}</span>
+          </span>
           <span
             className={`font-semibold ${
-              (pt.socTempC ?? 0) >= 45
+              (pt.socTempC ?? 0) >= 45 || isOverThreshold
                 ? 'text-red-400'
                 : (pt.socTempC ?? 0) >= 40
-                ? 'text-amber-400'
+                ? 'text-amber-300'
                 : 'text-emerald-400'
             }`}
           >
@@ -195,8 +221,11 @@ const ThermalChartTooltip: React.FC<ThermalTooltipProps> = ({
           </span>
         </div>
 
-        <div className="flex justify-between gap-4">
-          <span className="text-slate-400">Suhu Baterai:</span>
+        <div className="flex items-center justify-between gap-4">
+          <span className="inline-flex items-center gap-1.5 text-slate-400">
+            <span className="w-2.5 h-0.5 bg-emerald-400 inline-block" />
+            <span>Suhu Baterai</span>
+          </span>
           <span className="font-semibold text-emerald-400">
             {pt.batteryTempC !== null
               ? `${pt.batteryTempC.toFixed(1)} °C`
@@ -209,31 +238,62 @@ const ThermalChartTooltip: React.FC<ThermalTooltipProps> = ({
           </span>
         </div>
 
-        <div className="flex justify-between gap-4">
-          <span className="text-slate-400">Status Termal:</span>
-          <span className="text-slate-200">{socStatus}</span>
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-slate-400 pl-4">Status Termal</span>
+          <span
+            className={
+              isOverThreshold || (pt.socTempC ?? 0) >= 45
+                ? 'text-red-300 font-semibold'
+                : 'text-slate-200'
+            }
+          >
+            {socStatus}
+          </span>
         </div>
 
+        {thresholdDiff !== null && (
+          <div className="flex items-center justify-between gap-4">
+            <span className="text-slate-400 pl-4">
+              Margin Batas ({alertThresholdC.toFixed(1)}°C)
+            </span>
+            <span
+              className={
+                thresholdDiff >= 0 ? 'text-red-300' : 'text-emerald-300'
+              }
+            >
+              {thresholdDiff >= 0
+                ? `+${thresholdDiff.toFixed(1)}°C di atas`
+                : `${Math.abs(thresholdDiff).toFixed(1)}°C aman`}
+            </span>
+          </div>
+        )}
+
         {chartMode === 'clock' || pt.cpuBigMhz !== null ? (
-          <>
-            <div className="flex justify-between gap-4">
-              <span className="text-slate-400">CPU Big (A76):</span>
+          <div className="pt-1 border-t border-slate-800/80 space-y-1">
+            <div className="flex items-center justify-between gap-4">
+              <span className="inline-flex items-center gap-1.5 text-slate-400">
+                <span className="w-2.5 h-0.5 bg-sky-400 inline-block" />
+                <span>CPU Big (A76)</span>
+              </span>
               <span className="font-semibold text-sky-400">
                 {pt.cpuBigMhz !== null ? `${pt.cpuBigMhz} MHz` : '-'}
               </span>
             </div>
-            <div className="flex justify-between gap-4">
-              <span className="text-slate-400">CPU Little (A55):</span>
+            <div className="flex items-center justify-between gap-4">
+              <span className="inline-flex items-center gap-1.5 text-slate-400">
+                <span className="w-2.5 h-0.5 border-t border-dashed border-violet-400 inline-block" />
+                <span>CPU Little (A55)</span>
+              </span>
               <span className="text-violet-300">
                 {pt.cpuLittleMhz !== null ? `${pt.cpuLittleMhz} MHz` : '-'}
               </span>
             </div>
-          </>
+          </div>
         ) : null}
 
         {pt.estimatedFps !== null && (
-          <div className="flex justify-between gap-4">
-            <span className="text-slate-400">Layar / FPS:</span>
+          <div className="flex items-center justify-between gap-4">
+            <span className="text-slate-400 pl-4">Layar / FPS</span>
             <span className="text-amber-300">
               {pt.estimatedFps} FPS ({pt.targetRefreshHz ?? '-'} Hz)
             </span>
@@ -242,11 +302,11 @@ const ThermalChartTooltip: React.FC<ThermalTooltipProps> = ({
       </div>
 
       {pt.zonesSummary && (
-        <div className="pt-1 border-t border-slate-800/80 text-[10px] font-mono text-slate-400 leading-relaxed">
+        <div className="pt-1.5 border-t border-slate-800/80 text-[10px] font-mono text-slate-400 leading-relaxed">
           {pt.zonesSummary}
         </div>
       )}
-    </div>
+    </motion.div>
   );
 };
 
@@ -1194,7 +1254,12 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
           )}
 
           {/* Recharts Area / Composed Chart */}
-          <div className="p-3 sm:p-4 rounded-xl border border-slate-800 bg-[#07090D] space-y-2.5">
+          <motion.div
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+            className="p-3 sm:p-4 rounded-xl border border-slate-800 bg-[#07090D] space-y-2.5"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
               <div className="flex flex-wrap items-center gap-2">
                 {chartMode !== 'clock' ? (
@@ -1267,9 +1332,10 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
               </span>
             </div>
 
-            <div className="w-full h-[280px]">
+            <div className="w-full h-[280px] cursor-crosshair">
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart
+                  key={`${chartMode}-${windowFilter}`}
                   data={chartData}
                   margin={{ top: 10, right: 12, left: -8, bottom: 0 }}
                 >
@@ -1364,7 +1430,28 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                   )}
 
                   <Tooltip
-                    content={<ThermalChartTooltip chartMode={chartMode} />}
+                    cursor={{
+                      stroke: '#F59E0B',
+                      strokeWidth: 1,
+                      strokeDasharray: '4 4',
+                      strokeOpacity: 0.7,
+                    }}
+                    isAnimationActive={true}
+                    animationDuration={180}
+                    animationEasing="ease-out"
+                    wrapperStyle={{
+                      outline: 'none',
+                      pointerEvents: 'none',
+                      transition:
+                        'transform 140ms cubic-bezier(0.16, 1, 0.3, 1), opacity 140ms ease',
+                    }}
+                    content={
+                      <ThermalChartTooltip
+                        chartMode={chartMode}
+                        alertThresholdC={alertThresholdC}
+                        socSpecName={socSpec.name}
+                      />
+                    }
                   />
 
                   {chartMode === 'rise' ? (
@@ -1391,8 +1478,16 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                           strokeWidth={2.2}
                           fill="url(#socThermalAreaGrad)"
                           dot={chartData.length <= 16 ? { r: 2.5 } : false}
+                          activeDot={{
+                            r: 5,
+                            fill: '#F59E0B',
+                            stroke: '#07090D',
+                            strokeWidth: 2,
+                          }}
                           connectNulls
-                          isAnimationActive={false}
+                          isAnimationActive={true}
+                          animationDuration={isLiveThermal ? 260 : 520}
+                          animationEasing="ease-out"
                         />
                       )}
                       {showBatterySeries && (
@@ -1405,8 +1500,16 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                           strokeWidth={2.1}
                           fill="url(#batteryThermalAreaGrad)"
                           dot={chartData.length <= 16 ? { r: 2.5 } : false}
+                          activeDot={{
+                            r: 5,
+                            fill: '#10B981',
+                            stroke: '#07090D',
+                            strokeWidth: 2,
+                          }}
                           connectNulls
-                          isAnimationActive={false}
+                          isAnimationActive={true}
+                          animationDuration={isLiveThermal ? 260 : 560}
+                          animationEasing="ease-out"
                         />
                       )}
                     </>
@@ -1452,8 +1555,16 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                           strokeWidth={2.2}
                           fill="url(#socThermalAreaGrad)"
                           dot={chartData.length <= 15 ? { r: 2.5 } : false}
+                          activeDot={{
+                            r: 5,
+                            fill: '#F59E0B',
+                            stroke: '#07090D',
+                            strokeWidth: 2,
+                          }}
                           connectNulls
-                          isAnimationActive={false}
+                          isAnimationActive={true}
+                          animationDuration={isLiveThermal ? 260 : 520}
+                          animationEasing="ease-out"
                         />
                       )}
 
@@ -1468,8 +1579,16 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                             strokeWidth={2.1}
                             fill="url(#batteryThermalAreaGrad)"
                             dot={chartData.length <= 15 ? { r: 2.5 } : false}
+                            activeDot={{
+                              r: 5,
+                              fill: '#10B981',
+                              stroke: '#07090D',
+                              strokeWidth: 2,
+                            }}
                             connectNulls
-                            isAnimationActive={false}
+                            isAnimationActive={true}
+                            animationDuration={isLiveThermal ? 260 : 560}
+                            animationEasing="ease-out"
                           />
                         )
                       ) : (
@@ -1482,8 +1601,16 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                             stroke="#38BDF8"
                             strokeWidth={2}
                             dot={false}
+                            activeDot={{
+                              r: 4.5,
+                              fill: '#38BDF8',
+                              stroke: '#07090D',
+                              strokeWidth: 2,
+                            }}
                             connectNulls
-                            isAnimationActive={false}
+                            isAnimationActive={true}
+                            animationDuration={isLiveThermal ? 260 : 560}
+                            animationEasing="ease-out"
                           />
                           <Line
                             yAxisId="mhz"
@@ -1494,8 +1621,16 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                             strokeWidth={1.75}
                             strokeDasharray="4 3"
                             dot={false}
+                            activeDot={{
+                              r: 4.5,
+                              fill: '#A78BFA',
+                              stroke: '#07090D',
+                              strokeWidth: 2,
+                            }}
                             connectNulls
-                            isAnimationActive={false}
+                            isAnimationActive={true}
+                            animationDuration={isLiveThermal ? 260 : 560}
+                            animationEasing="ease-out"
                           />
                         </>
                       )}
@@ -1514,7 +1649,7 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                 </ComposedChart>
               </ResponsiveContainer>
             </div>
-          </div>
+          </motion.div>
 
           {/* MediaTek Kernel Thermal Zones Readout */}
           {activeZones.length > 0 && (

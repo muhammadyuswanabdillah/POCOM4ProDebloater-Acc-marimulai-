@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   Bar,
   BarChart,
@@ -36,6 +37,64 @@ import { ArtDexoptEntry } from '../utils/webAdb';
 import { useProcessNotification } from './ProcessNotificationContext';
 
 export type ArtCompileMode = 'speed-profile' | 'speed' | 'everything' | 'reset';
+
+interface ArtBarTooltipProps {
+  active?: boolean;
+  payload?: Array<{
+    payload?: { name: string; count: number; fill: string };
+  }>;
+  totalPackages: number;
+}
+
+const ArtDistributionTooltip: React.FC<ArtBarTooltipProps> = ({
+  active,
+  payload,
+  totalPackages,
+}) => {
+  if (!active || !payload || payload.length === 0) return null;
+  const item = payload[0]?.payload;
+  if (!item) return null;
+
+  const pct = totalPackages > 0 ? (item.count / totalPackages) * 100 : 0;
+
+  return (
+    <motion.div
+      key={item.name}
+      initial={{ opacity: 0, y: 5, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+      className="rounded-xl border border-slate-700/90 border-t-amber-400/50 bg-[#080A0F]/95 backdrop-blur-md p-3 text-xs shadow-2xl space-y-2 min-w-[210px]"
+    >
+      <div className="flex items-center justify-between gap-3 border-b border-slate-800/90 pb-1.5">
+        <span className="inline-flex items-center gap-2 font-semibold text-slate-100">
+          <span
+            className="w-2.5 h-2.5 rounded-[2px] inline-block shrink-0"
+            style={{ backgroundColor: item.fill }}
+          />
+          <span>{item.name}</span>
+        </span>
+        <span className="font-mono font-bold text-amber-300 tabular-nums">
+          {item.count} paket
+        </span>
+      </div>
+      <div className="space-y-1">
+        <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-400">
+          <span>Porsi Aplikasi</span>
+          <span className="text-slate-200 font-semibold">{pct.toFixed(1)}%</span>
+        </div>
+        <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+          <div
+            className="h-full rounded-full transition-[width] duration-200 ease-out"
+            style={{
+              width: `${Math.max(4, Math.min(100, pct))}%`,
+              backgroundColor: item.fill,
+            }}
+          />
+        </div>
+      </div>
+    </motion.div>
+  );
+};
 
 interface ArtCompilerPanelProps {
   model: DeviceModel;
@@ -716,7 +775,7 @@ export const ArtCompilerPanel: React.FC<ArtCompilerPanelProps> = ({
                   {scannedStats.total} paket
                 </div>
               </div>
-              <div className="h-[155px] w-full">
+              <div className="h-[155px] w-full cursor-crosshair">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
                     data={scannedStats.chartData}
@@ -739,17 +798,29 @@ export const ArtCompilerPanel: React.FC<ArtCompilerPanelProps> = ({
                       tickLine={false}
                     />
                     <Tooltip
-                      cursor={{ fill: 'rgba(148, 163, 184, 0.08)' }}
-                      contentStyle={{
-                        backgroundColor: '#0D1018',
-                        borderColor: '#334155',
-                        borderRadius: '8px',
-                        fontSize: '12px',
-                        color: '#F8FAFC',
+                      cursor={{ fill: 'rgba(245, 158, 11, 0.08)' }}
+                      isAnimationActive={true}
+                      animationDuration={180}
+                      animationEasing="ease-out"
+                      wrapperStyle={{
+                        outline: 'none',
+                        pointerEvents: 'none',
+                        transition:
+                          'transform 140ms cubic-bezier(0.16, 1, 0.3, 1), opacity 140ms ease',
                       }}
-                      formatter={(val) => [`${val ?? 0} paket`, 'Jumlah']}
+                      content={
+                        <ArtDistributionTooltip
+                          totalPackages={scannedStats.total}
+                        />
+                      }
                     />
-                    <Bar dataKey="count" radius={[5, 5, 0, 0]}>
+                    <Bar
+                      dataKey="count"
+                      radius={[5, 5, 0, 0]}
+                      isAnimationActive={true}
+                      animationDuration={500}
+                      animationEasing="ease-out"
+                    >
                       {scannedStats.chartData.map((entry) => (
                         <Cell key={entry.name} fill={entry.fill} />
                       ))}

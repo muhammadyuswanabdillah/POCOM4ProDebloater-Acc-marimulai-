@@ -3685,6 +3685,78 @@ export class WebAdbClient {
     return results.sort((a, b) => a.packageId.localeCompare(b.packageId));
   }
 
+  public async scanGameOverlayStates(): Promise<GameOverlayStateEntry[]> {
+    const raw = await this.shell(
+      [
+        'echo "===CFG==="',
+        'cmd device_config list game_overlay 2>/dev/null || device_config list game_overlay 2>/dev/null || true',
+        'echo "===DUMP==="',
+        'dumpsys game 2>/dev/null | grep -E "GameManagerService|packageName|gameMode|downscale" | head -n 120 || true',
+      ].join('; ')
+    );
+
+    const cfgSection = (
+      raw.match(/===CFG===([\s\S]*?)(?====DUMP===|$)/)?.[1] ?? ''
+    ).trim();
+
+    const entries: GameOverlayStateEntry[] = [];
+    for (const rawLine of cfgSection.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || !line.includes('=')) continue;
+      const eqIdx = line.indexOf('=');
+      const pkg = line.slice(0, eqIdx).trim();
+      const spec = line.slice(eqIdx + 1).trim();
+      if (!isValidPackageId(pkg) || !spec) continue;
+
+      const perfSegment =
+        spec.split(':').find((seg) => seg.includes('mode=2')) ?? spec;
+      const downscaleMatch = perfSegment.match(/downscaleFactor=([0-9.]+)/);
+      const fpsMatch = perfSegment.match(/fps=([0-9]+)/);
+
+      entries.push({
+        packageId: pkg,
+        rawSpec: spec,
+        downscaleFactor: downscaleMatch ? Number(downscaleMatch[1]) : null,
+        fpsCap: fpsMatch ? Number(fpsMatch[1]) : null,
+      });
+    }
+
+    return entries.sort((a, b) => a.packageId.localeCompare(b.packageId));
+  }
+
+  public async scanDeviceSensors(): Promise<DeviceSensorEntry[]> {
+    const raw = await this.shell(
+      'dumpsys sensorservice 2>/dev/null | grep "|" | head -n 70 || true'
+    );
+
+    const seen = new Set<string>();
+    const sensors: DeviceSensorEntry[] = [];
+
+    for (const rawLine of raw.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || !line.includes('|')) continue;
+      const parts = line.split('|').map((s) => s.trim());
+      if (parts.length < 2) continue;
+
+      const name = parts[0].replace(/^0x[0-9a-fA-F]+\)\s*/, '').trim();
+      const vendor = parts[1].trim() || '-';
+      if (!name || name.length < 2 || seen.has(name)) continue;
+      seen.add(name);
+
+      const typeMatch = line.match(/type:\s*([^\s|]+)/i);
+      const sensorType = typeMatch ? typeMatch[1] : 'hardware.sensor';
+
+      sensors.push({
+        name,
+        vendor,
+        sensorType,
+        rawLine: line,
+      });
+    }
+
+    return sensors;
+  }
+
   public async getNetworkSignalAndUsage(): Promise<NetworkSignalUsageInfo> {
     const raw = await this.shell(
       [
@@ -4444,6 +4516,20 @@ export interface BackgroundWakelockEntry {
   wakeLockMode: 'allow' | 'ignore' | 'deny' | 'default';
   runAnyBgMode: 'allow' | 'ignore' | 'deny' | 'default';
   startFgMode: 'allow' | 'ignore' | 'deny' | 'default';
+}
+
+export interface GameOverlayStateEntry {
+  packageId: string;
+  rawSpec: string;
+  downscaleFactor: number | null;
+  fpsCap: number | null;
+}
+
+export interface DeviceSensorEntry {
+  name: string;
+  vendor: string;
+  sensorType: string;
+  rawLine: string;
 }
 
 const ALLOWED_MONET_STYLES = new Set<string>([

@@ -11,25 +11,38 @@ import {
   Smartphone,
   Usb,
 } from 'lucide-react';
-import { verifyImeiLuhn, WarrantyImeiInfo } from '../utils/webAdb';
+import {
+  DeviceSensorEntry,
+  verifyImeiLuhn,
+  WarrantyImeiInfo,
+} from '../utils/webAdb';
+import { HardwareTestAndSensorPanel } from './HardwareTestAndSensorPanel';
 import { useProcessNotification } from './ProcessNotificationContext';
 
 interface WarrantyImeiPanelProps {
   isUsbConnected: boolean;
   isExecuting: boolean;
   warrantyInfo: WarrantyImeiInfo | null;
+  sensors?: DeviceSensorEntry[] | null;
   onConnectUsb: () => void;
   onScanWarrantyImei: () => Promise<void> | void;
   onOpenDialerImei: () => Promise<void> | void;
+  onScanSensors?: () => Promise<void> | void;
+  onTestVibration?: () => Promise<void> | void;
+  onRunCommands?: (title: string, commands: string[]) => Promise<void> | void;
 }
 
 export const WarrantyImeiPanel: React.FC<WarrantyImeiPanelProps> = ({
   isUsbConnected,
   isExecuting,
   warrantyInfo,
+  sensors = null,
   onConnectUsb,
   onScanWarrantyImei,
   onOpenDialerImei,
+  onScanSensors,
+  onTestVibration,
+  onRunCommands,
 }) => {
   const { confirmAction, notifyQuickProcess } = useProcessNotification();
   const [imeiInput, setImeiInput] = useState('');
@@ -493,6 +506,17 @@ export const WarrantyImeiPanel: React.FC<WarrantyImeiPanelProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Hardware Diagnostic & Sensor Inspector */}
+      <HardwareTestAndSensorPanel
+        isUsbConnected={isUsbConnected}
+        isExecuting={isExecuting}
+        sensors={sensors}
+        onConnectUsb={onConnectUsb}
+        onScanSensors={() => onScanSensors?.()}
+        onTestVibration={() => onTestVibration?.()}
+        onRunCommands={(title, cmds) => onRunCommands?.(title, cmds)}
+      />
     </div>
   );
 };

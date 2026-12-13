@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   BatteryCharging,
   Clock,
@@ -66,6 +67,116 @@ function formatDurationShort(ms: number): string {
   const rem = sec % 60;
   return rem > 0 ? `${mins}m ${rem}d` : `${mins}m`;
 }
+
+interface ChargingTooltipProps {
+  active?: boolean;
+  payload?: Array<{ payload?: ChartRow }>;
+  chartMode: ChargeChartMode;
+}
+
+const ChargingChartTooltip: React.FC<ChargingTooltipProps> = ({
+  active,
+  payload,
+  chartMode,
+}) => {
+  if (!active || !payload || payload.length === 0) return null;
+  const pt = payload[0]?.payload;
+  if (!pt) return null;
+
+  const turboRatioPct =
+    pt.wattageW !== null
+      ? Math.max(0, Math.min(100, (pt.wattageW / 33) * 100))
+      : null;
+
+  return (
+    <motion.div
+      key={`${chartMode}-${pt.idx}-${pt.time}`}
+      initial={{ opacity: 0, y: 6, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+      className="rounded-xl border border-slate-700/90 border-t-amber-400/50 bg-[#080A0F]/95 backdrop-blur-md p-3.5 text-xs shadow-2xl space-y-2 min-w-[252px]"
+    >
+      <div className="flex items-center justify-between gap-3 border-b border-slate-800/90 pb-2">
+        <div className="flex items-center gap-2">
+          <span className="w-2 h-2 rounded-[2px] bg-amber-400 shrink-0" />
+          <span className="font-mono font-semibold text-slate-100 tabular-nums">
+            {pt.time}
+          </span>
+        </div>
+        <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+          Sampel #{pt.idx}
+        </span>
+      </div>
+
+      {pt.protocol && (
+        <div className="text-[11px] font-mono text-amber-200 bg-amber-400/10 border border-amber-400/30 rounded px-2 py-1 truncate">
+          {pt.protocol}
+        </div>
+      )}
+
+      {turboRatioPct !== null && (
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-400">
+            <span>Rasio 33W Mi Turbo</span>
+            <span className="text-amber-300 font-semibold">
+              {turboRatioPct.toFixed(0)}%
+            </span>
+          </div>
+          <div className="h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-sky-400 via-amber-400 to-emerald-400 transition-[width] duration-200 ease-out"
+              style={{ width: `${turboRatioPct}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      <div className="space-y-1.5 font-mono text-[11px] tabular-nums">
+        <div className="flex items-center justify-between gap-4">
+          <span className="inline-flex items-center gap-1.5 text-slate-400">
+            <span className="w-2.5 h-0.5 bg-amber-400 inline-block" />
+            <span>Daya Masuk</span>
+          </span>
+          <span className="font-semibold text-amber-300">
+            {pt.wattageW !== null ? `${pt.wattageW.toFixed(1)} W` : '-'}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <span className="inline-flex items-center gap-1.5 text-slate-400">
+            <span className="w-2.5 h-0.5 bg-purple-400 inline-block" />
+            <span>Arus / Voltase</span>
+          </span>
+          <span className="text-slate-200">
+            {pt.currentMa !== null ? `${pt.currentMa} mA` : '-'}
+            {pt.voltageV !== null ? ` · ${pt.voltageV.toFixed(2)}V` : ''}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <span className="inline-flex items-center gap-1.5 text-slate-400">
+            <span className="w-2.5 h-0.5 bg-emerald-400 inline-block" />
+            <span>Level Baterai</span>
+          </span>
+          <span className="font-semibold text-emerald-400">
+            {pt.level !== null ? `${pt.level}%` : '-'}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <span className="inline-flex items-center gap-1.5 text-slate-400">
+            <span className="w-2.5 h-0.5 bg-sky-400 inline-block" />
+            <span>Suhu Baterai</span>
+          </span>
+          <span
+            className={`font-semibold ${
+              (pt.batteryTempC ?? 0) >= 43 ? 'text-red-400' : 'text-sky-300'
+            }`}
+          >
+            {pt.batteryTempC !== null ? `${pt.batteryTempC.toFixed(1)} °C` : '-'}
+          </span>
+        </div>
+      </div>
+    </motion.div>
+  );
+};
 
 export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
   isUsbConnected,
@@ -428,10 +539,16 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
           </p>
         </div>
       ) : (
-        <div className="rounded-xl border border-slate-800 bg-[#0B0E15] p-3.5">
-          <div className="h-64 w-full">
+        <motion.div
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+          className="rounded-xl border border-slate-800 bg-[#0B0E15] p-3.5"
+        >
+          <div className="h-64 w-full cursor-crosshair">
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart
+                key={`${chartMode}-${windowFilter}`}
                 data={chartData}
                 margin={{ top: 10, right: 12, left: -12, bottom: 0 }}
               >
@@ -502,8 +619,16 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
                       stroke="#F59E0B"
                       strokeWidth={2}
                       fill="url(#chargeWattFill)"
+                      activeDot={{
+                        r: 5,
+                        fill: '#F59E0B',
+                        stroke: '#0B0E15',
+                        strokeWidth: 2,
+                      }}
                       connectNulls
-                      isAnimationActive={false}
+                      isAnimationActive={true}
+                      animationDuration={isAutoPolling ? 260 : 520}
+                      animationEasing="ease-out"
                     />
                     <Line
                       yAxisId="right"
@@ -513,8 +638,16 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
                       stroke="#38BDF8"
                       strokeWidth={2}
                       dot={false}
+                      activeDot={{
+                        r: 4.5,
+                        fill: '#38BDF8',
+                        stroke: '#0B0E15',
+                        strokeWidth: 2,
+                      }}
                       connectNulls
-                      isAnimationActive={false}
+                      isAnimationActive={true}
+                      animationDuration={isAutoPolling ? 260 : 560}
+                      animationEasing="ease-out"
                     />
                   </>
                 )}
@@ -542,8 +675,16 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
                       stroke="#F59E0B"
                       strokeWidth={2}
                       fill="url(#chargeWattFill)"
+                      activeDot={{
+                        r: 5,
+                        fill: '#F59E0B',
+                        stroke: '#0B0E15',
+                        strokeWidth: 2,
+                      }}
                       connectNulls
-                      isAnimationActive={false}
+                      isAnimationActive={true}
+                      animationDuration={isAutoPolling ? 260 : 520}
+                      animationEasing="ease-out"
                     />
                     <Line
                       yAxisId="right"
@@ -553,8 +694,16 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
                       stroke="#C084FC"
                       strokeWidth={2}
                       dot={false}
+                      activeDot={{
+                        r: 4.5,
+                        fill: '#C084FC',
+                        stroke: '#0B0E15',
+                        strokeWidth: 2,
+                      }}
                       connectNulls
-                      isAnimationActive={false}
+                      isAnimationActive={true}
+                      animationDuration={isAutoPolling ? 260 : 560}
+                      animationEasing="ease-out"
                     />
                   </>
                 )}
@@ -584,8 +733,16 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
                       stroke="#10B981"
                       strokeWidth={2}
                       fill="url(#chargeLevelFill)"
+                      activeDot={{
+                        r: 5,
+                        fill: '#10B981',
+                        stroke: '#0B0E15',
+                        strokeWidth: 2,
+                      }}
                       connectNulls
-                      isAnimationActive={false}
+                      isAnimationActive={true}
+                      animationDuration={isAutoPolling ? 260 : 520}
+                      animationEasing="ease-out"
                     />
                     <Line
                       yAxisId="right"
@@ -595,20 +752,37 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
                       stroke="#F87171"
                       strokeWidth={1.8}
                       dot={false}
+                      activeDot={{
+                        r: 4.5,
+                        fill: '#F87171',
+                        stroke: '#0B0E15',
+                        strokeWidth: 2,
+                      }}
                       connectNulls
-                      isAnimationActive={false}
+                      isAnimationActive={true}
+                      animationDuration={isAutoPolling ? 260 : 560}
+                      animationEasing="ease-out"
                     />
                   </>
                 )}
 
                 <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#090B10',
-                    borderColor: '#334155',
-                    borderRadius: '8px',
-                    fontSize: '11px',
-                    color: '#F1F5F9',
+                  cursor={{
+                    stroke: '#F59E0B',
+                    strokeWidth: 1,
+                    strokeDasharray: '4 4',
+                    strokeOpacity: 0.7,
                   }}
+                  isAnimationActive={true}
+                  animationDuration={180}
+                  animationEasing="ease-out"
+                  wrapperStyle={{
+                    outline: 'none',
+                    pointerEvents: 'none',
+                    transition:
+                      'transform 140ms cubic-bezier(0.16, 1, 0.3, 1), opacity 140ms ease',
+                  }}
+                  content={<ChargingChartTooltip chartMode={chartMode} />}
                 />
                 {chartData.length > 8 && (
                   <Brush
@@ -638,7 +812,7 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
               </span>
             </div>
           )}
-        </div>
+        </motion.div>
       )}
     </div>
   );

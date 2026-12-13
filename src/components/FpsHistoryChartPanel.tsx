@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   Activity,
   AreaChart as AreaChartIcon,
@@ -71,61 +72,108 @@ interface CustomTooltipProps {
   active?: boolean;
   payload?: Array<{ payload?: FpsChartPoint }>;
   chartMode: ChartMode;
+  targetHz: number;
+  targetBudgetMs: number;
+  thresholdC: number;
 }
 
 const FpsChartTooltip: React.FC<CustomTooltipProps> = ({
   active,
   payload,
   chartMode,
+  targetHz,
+  targetBudgetMs,
+  thresholdC,
 }) => {
   if (!active || !payload || payload.length === 0) return null;
   const pt = payload[0]?.payload;
   if (!pt) return null;
 
+  const fpsRatioPct =
+    pt.fps !== null && targetHz > 0
+      ? Math.max(0, Math.min(100, (pt.fps / targetHz) * 100))
+      : null;
+
   return (
-    <div className="rounded-lg border border-slate-700 bg-[#090B10]/95 backdrop-blur-md p-3 text-xs shadow-xl space-y-1.5 min-w-[210px]">
-      <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-1.5">
-        <span className="font-mono font-semibold text-slate-100 tabular-nums">
-          {pt.time}
-        </span>
-        <span className="text-[11px] text-slate-400">
+    <motion.div
+      key={`${chartMode}-${pt.index}-${pt.time}`}
+      initial={{ opacity: 0, y: 6, scale: 0.97 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+      className="rounded-xl border border-slate-700/90 border-t-amber-400/50 bg-[#080A0F]/95 backdrop-blur-md p-3.5 text-xs shadow-2xl space-y-2 min-w-[248px]"
+    >
+      <div className="flex items-center justify-between gap-3 border-b border-slate-800/90 pb-2">
+        <div className="flex items-center gap-2">
+          <span className="w-2 h-2 rounded-[2px] bg-amber-400 shrink-0" />
+          <span className="font-mono font-semibold text-slate-100 tabular-nums">
+            {pt.time}
+          </span>
+        </div>
+        <span className="text-[11px] font-mono text-slate-400 tabular-nums">
           Sampel #{pt.index}
         </span>
       </div>
 
       {pt.activePackage && (
-        <div className="text-[11px] font-mono text-amber-300 truncate max-w-[230px]">
+        <div className="text-[11px] font-mono text-amber-300 truncate max-w-[240px] bg-amber-400/10 border border-amber-400/30 rounded px-2 py-1">
           {pt.activePackage}
         </div>
       )}
 
-      <div className="space-y-1 font-mono text-[11px] tabular-nums">
+      {chartMode === 'fps' && fpsRatioPct !== null && (
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-400">
+            <span>Pencapaian Target ({targetHz} Hz)</span>
+            <span className="text-amber-300 font-semibold">
+              {fpsRatioPct.toFixed(0)}%
+            </span>
+          </div>
+          <div className="h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-amber-500 to-emerald-400 transition-[width] duration-200 ease-out"
+              style={{ width: `${fpsRatioPct}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      <div className="space-y-1.5 font-mono text-[11px] tabular-nums">
         {chartMode === 'fps' && (
           <>
-            <div className="flex justify-between gap-4">
-              <span className="text-slate-400">FPS Aktual:</span>
-              <span className="font-semibold text-amber-400">
+            <div className="flex items-center justify-between gap-4">
+              <span className="inline-flex items-center gap-1.5 text-slate-400">
+                <span className="w-2.5 h-0.5 bg-amber-400 inline-block" />
+                <span>FPS Aktual</span>
+              </span>
+              <span className="font-semibold text-amber-300">
                 {pt.fps !== null ? `${pt.fps} FPS` : '-'}
               </span>
             </div>
-            <div className="flex justify-between gap-4">
-              <span className="text-slate-400">1% Low FPS:</span>
+            <div className="flex items-center justify-between gap-4">
+              <span className="inline-flex items-center gap-1.5 text-slate-400">
+                <span className="w-2.5 h-0.5 bg-sky-400 inline-block" />
+                <span>1% Low FPS</span>
+              </span>
               <span className="font-semibold text-sky-400">
                 {pt.onePercentLowFps !== null
                   ? `${pt.onePercentLowFps} FPS`
                   : '-'}
               </span>
             </div>
-            <div className="flex justify-between gap-4">
-              <span className="text-slate-400">Frame Time:</span>
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-slate-400 pl-4">Frame Time</span>
               <span className="text-slate-200">
                 {pt.frameTimeMs !== null ? `${pt.frameTimeMs} ms` : '-'}
               </span>
             </div>
-            <div className="flex justify-between gap-4">
-              <span className="text-slate-400">Jank / Target:</span>
-              <span className="text-slate-200">
-                {pt.jankFramesCount} / {pt.targetRefreshHz ?? '-'} Hz
+            <div className="flex items-center justify-between gap-4 pt-1 border-t border-slate-800/80">
+              <span className="text-slate-400">Jank / Target</span>
+              <span
+                className={
+                  pt.jankFramesCount > 0 ? 'text-rose-300' : 'text-emerald-300'
+                }
+              >
+                {pt.jankFramesCount} jank · {pt.targetRefreshHz ?? '-'} Hz
               </span>
             </div>
           </>
@@ -133,30 +181,45 @@ const FpsChartTooltip: React.FC<CustomTooltipProps> = ({
 
         {chartMode === 'frametime' && (
           <>
-            <div className="flex justify-between gap-4">
-              <span className="text-slate-400">Avg Frame Time:</span>
-              <span className="font-semibold text-amber-400">
+            <div className="flex items-center justify-between gap-4">
+              <span className="inline-flex items-center gap-1.5 text-slate-400">
+                <span className="w-2.5 h-0.5 bg-amber-400 inline-block" />
+                <span>Avg Frame Time</span>
+              </span>
+              <span
+                className={`font-semibold ${
+                  (pt.frameTimeMs ?? 0) > targetBudgetMs
+                    ? 'text-amber-300'
+                    : 'text-emerald-400'
+                }`}
+              >
                 {pt.frameTimeMs !== null ? `${pt.frameTimeMs} ms` : '-'}
               </span>
             </div>
-            <div className="flex justify-between gap-4">
-              <span className="text-slate-400">Worst Frame:</span>
+            <div className="flex items-center justify-between gap-4">
+              <span className="inline-flex items-center gap-1.5 text-slate-400">
+                <span className="w-2.5 h-0.5 border-t border-dashed border-rose-400 inline-block" />
+                <span>Worst Frame</span>
+              </span>
               <span className="font-semibold text-rose-400">
                 {pt.worstFrameTimeMs !== null
                   ? `${pt.worstFrameTimeMs} ms`
                   : '-'}
               </span>
             </div>
-            <div className="flex justify-between gap-4">
-              <span className="text-slate-400">Jank Frames:</span>
+            <div className="flex items-center justify-between gap-4">
+              <span className="inline-flex items-center gap-1.5 text-slate-400">
+                <span className="w-2 h-2 rounded-[2px] bg-red-500/70 inline-block" />
+                <span>Jank Frames</span>
+              </span>
               <span className="text-red-400 font-semibold">
                 {pt.jankFramesCount} frame
               </span>
             </div>
-            <div className="flex justify-between gap-4">
-              <span className="text-slate-400">FPS Aktual:</span>
+            <div className="flex items-center justify-between gap-4 pt-1 border-t border-slate-800/80">
+              <span className="text-slate-400">Budget / FPS</span>
               <span className="text-slate-200">
-                {pt.fps !== null ? `${pt.fps} FPS` : '-'}
+                {targetBudgetMs} ms · {pt.fps !== null ? `${pt.fps} FPS` : '-'}
               </span>
             </div>
           </>
@@ -164,28 +227,43 @@ const FpsChartTooltip: React.FC<CustomTooltipProps> = ({
 
         {chartMode === 'thermal' && (
           <>
-            <div className="flex justify-between gap-4">
-              <span className="text-slate-400">Suhu SoC:</span>
-              <span className="font-semibold text-red-400">
+            <div className="flex items-center justify-between gap-4">
+              <span className="inline-flex items-center gap-1.5 text-slate-400">
+                <span className="w-2.5 h-0.5 bg-red-500 inline-block" />
+                <span>Suhu SoC</span>
+              </span>
+              <span
+                className={`font-semibold ${
+                  (pt.socTempC ?? 0) >= thresholdC
+                    ? 'text-red-400'
+                    : 'text-amber-300'
+                }`}
+              >
                 {pt.socTempC !== null ? `${pt.socTempC.toFixed(1)} °C` : '-'}
               </span>
             </div>
-            <div className="flex justify-between gap-4">
-              <span className="text-slate-400">Suhu Baterai:</span>
+            <div className="flex items-center justify-between gap-4">
+              <span className="inline-flex items-center gap-1.5 text-slate-400">
+                <span className="w-2.5 h-0.5 bg-emerald-400 inline-block" />
+                <span>Suhu Baterai</span>
+              </span>
               <span className="font-semibold text-emerald-400">
                 {pt.batteryTempC !== null
                   ? `${pt.batteryTempC.toFixed(1)} °C`
                   : '-'}
               </span>
             </div>
-            <div className="flex justify-between gap-4">
-              <span className="text-slate-400">FPS Aktual:</span>
+            <div className="flex items-center justify-between gap-4">
+              <span className="inline-flex items-center gap-1.5 text-slate-400">
+                <span className="w-2.5 h-0.5 bg-amber-400 inline-block" />
+                <span>FPS Aktual</span>
+              </span>
               <span className="font-semibold text-amber-400">
                 {pt.fps !== null ? `${pt.fps} FPS` : '-'}
               </span>
             </div>
-            <div className="flex justify-between gap-4">
-              <span className="text-slate-400">CPU Big Clock:</span>
+            <div className="flex items-center justify-between gap-4 pt-1 border-t border-slate-800/80">
+              <span className="text-slate-400">CPU Big Clock</span>
               <span className="text-slate-200">
                 {pt.cpuBigMhz !== null ? `${pt.cpuBigMhz} MHz` : '-'}
               </span>
@@ -193,7 +271,7 @@ const FpsChartTooltip: React.FC<CustomTooltipProps> = ({
           </>
         )}
       </div>
-    </div>
+    </motion.div>
   );
 };
 
@@ -668,10 +746,16 @@ export const FpsHistoryChartPanel: React.FC<FpsHistoryChartPanelProps> = ({
           </div>
 
           {/* Recharts Responsive Viewport */}
-          <div className="rounded-lg border border-slate-800 bg-[#090B10] p-3 pt-4">
-            <div className="w-full h-[270px] min-w-0">
+          <motion.div
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+            className="rounded-lg border border-slate-800 bg-[#090B10] p-3 pt-4"
+          >
+            <div className="w-full h-[270px] min-w-0 cursor-crosshair">
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart
+                  key={`${chartMode}-${windowFilter}`}
                   data={visiblePoints}
                   margin={{ top: 8, right: 12, left: -12, bottom: 4 }}
                 >
@@ -713,8 +797,29 @@ export const FpsHistoryChartPanel: React.FC<FpsHistoryChartPanelProps> = ({
                         unit=" fps"
                       />
                       <Tooltip
-                        content={<FpsChartTooltip chartMode="fps" />}
-                        cursor={{ stroke: '#475569', strokeDasharray: '4 4' }}
+                        cursor={{
+                          stroke: '#F59E0B',
+                          strokeWidth: 1,
+                          strokeDasharray: '4 4',
+                          strokeOpacity: 0.7,
+                        }}
+                        isAnimationActive={true}
+                        animationDuration={180}
+                        animationEasing="ease-out"
+                        wrapperStyle={{
+                          outline: 'none',
+                          pointerEvents: 'none',
+                          transition:
+                            'transform 140ms cubic-bezier(0.16, 1, 0.3, 1), opacity 140ms ease',
+                        }}
+                        content={
+                          <FpsChartTooltip
+                            chartMode="fps"
+                            targetHz={summary.targetHz}
+                            targetBudgetMs={summary.targetBudgetMs}
+                            thresholdC={pulseSettings.thresholdC}
+                          />
+                        }
                       />
                       {showTargetGuide && (
                         <>
@@ -751,8 +856,16 @@ export const FpsHistoryChartPanel: React.FC<FpsHistoryChartPanelProps> = ({
                         stroke="#F59E0B"
                         strokeWidth={2.2}
                         fill="url(#fpsAreaGrad)"
+                        activeDot={{
+                          r: 5,
+                          fill: '#F59E0B',
+                          stroke: '#090B10',
+                          strokeWidth: 2,
+                        }}
                         connectNulls
-                        isAnimationActive={false}
+                        isAnimationActive={true}
+                        animationDuration={isFloatingFpsPolling ? 260 : 520}
+                        animationEasing="ease-out"
                       />
                       {showOnePercentLow && hasOnePercentLow && (
                         <Line
@@ -762,8 +875,16 @@ export const FpsHistoryChartPanel: React.FC<FpsHistoryChartPanelProps> = ({
                           stroke="#38BDF8"
                           strokeWidth={1.8}
                           dot={false}
+                          activeDot={{
+                            r: 4.5,
+                            fill: '#38BDF8',
+                            stroke: '#090B10',
+                            strokeWidth: 2,
+                          }}
                           connectNulls
-                          isAnimationActive={false}
+                          isAnimationActive={true}
+                          animationDuration={isFloatingFpsPolling ? 260 : 560}
+                          animationEasing="ease-out"
                         />
                       )}
                     </>
@@ -788,8 +909,29 @@ export const FpsHistoryChartPanel: React.FC<FpsHistoryChartPanelProps> = ({
                         tickLine={false}
                       />
                       <Tooltip
-                        content={<FpsChartTooltip chartMode="frametime" />}
-                        cursor={{ stroke: '#475569', strokeDasharray: '4 4' }}
+                        cursor={{
+                          stroke: '#F59E0B',
+                          strokeWidth: 1,
+                          strokeDasharray: '4 4',
+                          strokeOpacity: 0.7,
+                        }}
+                        isAnimationActive={true}
+                        animationDuration={180}
+                        animationEasing="ease-out"
+                        wrapperStyle={{
+                          outline: 'none',
+                          pointerEvents: 'none',
+                          transition:
+                            'transform 140ms cubic-bezier(0.16, 1, 0.3, 1), opacity 140ms ease',
+                        }}
+                        content={
+                          <FpsChartTooltip
+                            chartMode="frametime"
+                            targetHz={summary.targetHz}
+                            targetBudgetMs={summary.targetBudgetMs}
+                            thresholdC={pulseSettings.thresholdC}
+                          />
+                        }
                       />
                       {showTargetGuide && (
                         <ReferenceLine
@@ -813,7 +955,9 @@ export const FpsHistoryChartPanel: React.FC<FpsHistoryChartPanelProps> = ({
                         fillOpacity={0.42}
                         barSize={12}
                         radius={[3, 3, 0, 0]}
-                        isAnimationActive={false}
+                        isAnimationActive={true}
+                        animationDuration={isFloatingFpsPolling ? 260 : 480}
+                        animationEasing="ease-out"
                       />
                       <Line
                         yAxisId="ft"
@@ -823,8 +967,16 @@ export const FpsHistoryChartPanel: React.FC<FpsHistoryChartPanelProps> = ({
                         stroke="#F59E0B"
                         strokeWidth={2}
                         dot={false}
+                        activeDot={{
+                          r: 4.5,
+                          fill: '#F59E0B',
+                          stroke: '#090B10',
+                          strokeWidth: 2,
+                        }}
                         connectNulls
-                        isAnimationActive={false}
+                        isAnimationActive={true}
+                        animationDuration={isFloatingFpsPolling ? 260 : 520}
+                        animationEasing="ease-out"
                       />
                       <Line
                         yAxisId="ft"
@@ -835,8 +987,16 @@ export const FpsHistoryChartPanel: React.FC<FpsHistoryChartPanelProps> = ({
                         strokeWidth={1.6}
                         strokeDasharray="4 3"
                         dot={false}
+                        activeDot={{
+                          r: 4.5,
+                          fill: '#FB7185',
+                          stroke: '#090B10',
+                          strokeWidth: 2,
+                        }}
                         connectNulls
-                        isAnimationActive={false}
+                        isAnimationActive={true}
+                        animationDuration={isFloatingFpsPolling ? 260 : 560}
+                        animationEasing="ease-out"
                       />
                     </>
                   )}
@@ -861,8 +1021,29 @@ export const FpsHistoryChartPanel: React.FC<FpsHistoryChartPanelProps> = ({
                         unit="°C"
                       />
                       <Tooltip
-                        content={<FpsChartTooltip chartMode="thermal" />}
-                        cursor={{ stroke: '#475569', strokeDasharray: '4 4' }}
+                        cursor={{
+                          stroke: '#F59E0B',
+                          strokeWidth: 1,
+                          strokeDasharray: '4 4',
+                          strokeOpacity: 0.7,
+                        }}
+                        isAnimationActive={true}
+                        animationDuration={180}
+                        animationEasing="ease-out"
+                        wrapperStyle={{
+                          outline: 'none',
+                          pointerEvents: 'none',
+                          transition:
+                            'transform 140ms cubic-bezier(0.16, 1, 0.3, 1), opacity 140ms ease',
+                        }}
+                        content={
+                          <FpsChartTooltip
+                            chartMode="thermal"
+                            targetHz={summary.targetHz}
+                            targetBudgetMs={summary.targetBudgetMs}
+                            thresholdC={pulseSettings.thresholdC}
+                          />
+                        }
                       />
                       {showTargetGuide && (
                         <ReferenceLine
@@ -886,8 +1067,16 @@ export const FpsHistoryChartPanel: React.FC<FpsHistoryChartPanelProps> = ({
                         stroke="#F59E0B"
                         strokeWidth={2.2}
                         dot={false}
+                        activeDot={{
+                          r: 4.5,
+                          fill: '#F59E0B',
+                          stroke: '#090B10',
+                          strokeWidth: 2,
+                        }}
                         connectNulls
-                        isAnimationActive={false}
+                        isAnimationActive={true}
+                        animationDuration={isFloatingFpsPolling ? 260 : 520}
+                        animationEasing="ease-out"
                       />
                       <Line
                         yAxisId="temp"
@@ -897,8 +1086,16 @@ export const FpsHistoryChartPanel: React.FC<FpsHistoryChartPanelProps> = ({
                         stroke="#EF4444"
                         strokeWidth={2}
                         dot={false}
+                        activeDot={{
+                          r: 4.5,
+                          fill: '#EF4444',
+                          stroke: '#090B10',
+                          strokeWidth: 2,
+                        }}
                         connectNulls
-                        isAnimationActive={false}
+                        isAnimationActive={true}
+                        animationDuration={isFloatingFpsPolling ? 260 : 560}
+                        animationEasing="ease-out"
                       />
                       <Line
                         yAxisId="temp"
@@ -908,8 +1105,16 @@ export const FpsHistoryChartPanel: React.FC<FpsHistoryChartPanelProps> = ({
                         stroke="#10B981"
                         strokeWidth={1.6}
                         dot={false}
+                        activeDot={{
+                          r: 4.5,
+                          fill: '#10B981',
+                          stroke: '#090B10',
+                          strokeWidth: 2,
+                        }}
                         connectNulls
-                        isAnimationActive={false}
+                        isAnimationActive={true}
+                        animationDuration={isFloatingFpsPolling ? 260 : 560}
+                        animationEasing="ease-out"
                       />
                     </>
                   )}
@@ -983,7 +1188,7 @@ export const FpsHistoryChartPanel: React.FC<FpsHistoryChartPanelProps> = ({
                   : 'Arahkan kursor ke titik grafik untuk detail tiap sampel'}
               </span>
             </div>
-          </div>
+          </motion.div>
         </div>
       )}
     </div>

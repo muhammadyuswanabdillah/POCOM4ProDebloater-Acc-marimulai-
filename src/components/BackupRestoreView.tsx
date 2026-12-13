@@ -16,6 +16,7 @@ import {
   Usb,
 } from 'lucide-react';
 import { ContactBackupResult } from '../utils/webAdb';
+import { isValidDnsHostname } from '../utils/security';
 import {
   FileTransferPanel,
   DeviceFileEntry,
@@ -83,6 +84,7 @@ interface BackupRestoreViewProps {
   onRestoreFilesTarToPhone: (file: File) => void;
   contactBackup: ContactBackupResult | null;
   onScanContactsVcf: () => Promise<void> | void;
+  onRunCommands?: (title: string, commands: string[]) => Promise<void> | void;
 }
 
 export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
@@ -121,6 +123,7 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
   onRestoreFilesTarToPhone,
   contactBackup,
   onScanContactsVcf,
+  onRunCommands,
 }) => {
   const { notifyQuickProcess, confirmAction } = useProcessNotification();
   const [subTab, setSubTab] = useState<VaultSubTab>('apk');
@@ -132,6 +135,14 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
   const [importError, setImportError] = useState<string | null>(null);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
   const [importPkgId, setImportPkgId] = useState('');
+  const [bundleIncludeDebloat, setBundleIncludeDebloat] = useState(true);
+  const [bundleDebloatAction, setBundleDebloatAction] = useState<'uninstall' | 'disable'>('uninstall');
+  const [bundleIncludeDns, setBundleIncludeDns] = useState(true);
+  const [bundleDnsHost, setBundleDnsHost] = useState('dns.adguard-dns.com');
+  const [bundleIncludeSmooth90Hz, setBundleIncludeSmooth90Hz] = useState(true);
+  const [bundleIncludeDarkAndMonet, setBundleIncludeDarkAndMonet] = useState(true);
+  const [bundleIncludeDozeTrim, setBundleIncludeDozeTrim] = useState(true);
+  const [copiedBundle, setCopiedBundle] = useState(false);
 
   const totalApkBytes = backups.reduce((sum, item) => sum + item.totalBytes, 0);
   const totalDataBytes = dataBackups.reduce(
@@ -763,53 +774,342 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
           />
         )}
 
-        {/* === SUB-TAB 4: PROFILE & DEBLOATER DATA BACKUP (JSON) === */}
-        {subTab === 'profile' && (
-          <div className="pt-5 space-y-5">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-3">
-                <h2 className="text-sm font-semibold text-slate-100">
-                  Ekspor Konfigurasi &amp; Data Profil (.JSON)
-                </h2>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  Menyimpan seluruh pilihan Anda saat ini ke satu file cadangan: varian HP ({model.toUpperCase()}), <span className="tabular-nums text-slate-200">{selectedIds.length}</span> paket terpilih, <span className="tabular-nums text-slate-200">{customPackagesCount}</span> paket manual, dan <span className="tabular-nums text-slate-200">{completedAdStepsCount}</span> progres checklist iklan.
-                </p>
-                <button
-                  type="button"
-                  onClick={onExportProfileJson}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Unduh Backup Profil (.json)</span>
-                </button>
+        {/* === SUB-TAB 4: ALL-IN-ONE PROFILE BUNDLE & RE-SETUP === */}
+        {subTab === 'profile' && (() => {
+          let savedThemesCount = 0;
+          let savedSnapshotsCount = 0;
+          let latestThemeHex: string | null = null;
+          let latestThemeStyle = 'TONAL_SPOT';
+          try {
+            const rawThemes = window.localStorage.getItem('poco_saved_custom_themes_v1');
+            if (rawThemes) {
+              const parsed = JSON.parse(rawThemes);
+              if (Array.isArray(parsed)) {
+                savedThemesCount = parsed.length;
+                if (parsed[0]?.seedHex) latestThemeHex = parsed[0].seedHex;
+                if (parsed[0]?.themeStyle) latestThemeStyle = parsed[0].themeStyle;
+              }
+            }
+            const rawSnaps = window.localStorage.getItem('poco_system_snapshots_v1');
+            if (rawSnaps) {
+              const parsed = JSON.parse(rawSnaps);
+              if (Array.isArray(parsed)) savedSnapshotsCount = parsed.length;
+            }
+          } catch {
+            // Ignore localStorage parsing errors
+          }
+
+          const cleanDns = isValidDnsHostname(bundleDnsHost)
+            ? bundleDnsHost.trim()
+            : 'dns.adguard-dns.com';
+
+          const reSetupCommands: string[] = [];
+          if (bundleIncludeDebloat && selectedIds.length > 0) {
+            selectedIds.forEach((id) => {
+              reSetupCommands.push(
+                bundleDebloatAction === 'disable'
+                  ? `pm disable-user --user 0 ${id}`
+                  : `pm uninstall -k --user 0 ${id}`
+              );
+            });
+          }
+          if (bundleIncludeDns) {
+            reSetupCommands.push(
+              'settings put global private_dns_mode hostname',
+              `settings put global private_dns_specifier ${cleanDns}`
+            );
+          }
+          if (bundleIncludeSmooth90Hz) {
+            reSetupCommands.push(
+              'settings put system user_refresh_rate 90',
+              'settings put system min_refresh_rate 90',
+              'settings put system peak_refresh_rate 90',
+              'settings put global window_animation_scale 0.5',
+              'settings put global transition_animation_scale 0.5',
+              'settings put global animator_duration_scale 0.5'
+            );
+          }
+          if (bundleIncludeDarkAndMonet) {
+            reSetupCommands.push('cmd uimode night yes');
+            if (latestThemeHex && /^#[0-9A-Fa-f]{6}$/.test(latestThemeHex)) {
+              const overlayJson = JSON.stringify({
+                'android.theme.customization.color_source': 'preset',
+                'android.theme.customization.system_palette': latestThemeHex
+                  .replace('#', '')
+                  .toUpperCase(),
+                'android.theme.customization.theme_style': latestThemeStyle,
+              }).replace(/'/g, '');
+              reSetupCommands.push(
+                `settings put secure theme_customization_overlay_packages '${overlayJson}'`
+              );
+            }
+          }
+          if (bundleIncludeDozeTrim) {
+            reSetupCommands.push(
+              'settings put global cached_apps_freezer enabled',
+              'settings put secure upload_log_pref 0',
+              'settings put global send_action_app_error 0',
+              'pm trim-caches 999G',
+              'sm fstrim'
+            );
+          }
+
+          return (
+            <div className="pt-5 space-y-5">
+              {/* Summary Inventory Strip */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="rounded-xl border border-slate-800 bg-[#0D1018] p-3.5">
+                  <div className="text-[11px] text-slate-400">Paket Debloat</div>
+                  <div className="mt-1 text-lg font-mono tabular-nums font-bold text-slate-100">
+                    {selectedIds.length}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    +{customPackagesCount} paket kustom
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-800 bg-[#0D1018] p-3.5">
+                  <div className="text-[11px] text-slate-400">Progres Iklan</div>
+                  <div className="mt-1 text-lg font-mono tabular-nums font-bold text-amber-400">
+                    {completedAdStepsCount}
+                  </div>
+                  <div className="text-[11px] text-slate-500">Langkah selesai</div>
+                </div>
+                <div className="rounded-xl border border-slate-800 bg-[#0D1018] p-3.5">
+                  <div className="text-[11px] text-slate-400">Tema Kustom</div>
+                  <div className="mt-1 text-lg font-mono tabular-nums font-bold text-sky-400">
+                    {savedThemesCount}
+                  </div>
+                  <div className="text-[11px] text-slate-500">Preset Tema Studio</div>
+                </div>
+                <div className="rounded-xl border border-slate-800 bg-[#0D1018] p-3.5">
+                  <div className="text-[11px] text-slate-400">Snapshot Sistem</div>
+                  <div className="mt-1 text-lg font-mono tabular-nums font-bold text-emerald-400">
+                    {savedSnapshotsCount}
+                  </div>
+                  <div className="text-[11px] text-slate-500">Titik rollback</div>
+                </div>
               </div>
 
-              <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-3">
-                <h2 className="text-sm font-semibold text-slate-100">
-                  Impor &amp; Pulihkan Profil (.JSON)
-                </h2>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  Muat kembali file <code className="font-mono text-amber-300">.json</code> yang pernah diekspor sebelumnya untuk memulihkan daftar paket, paket kustom, serta progres checklist hapus iklan Anda di perangkat atau browser baru.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => jsonInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500 transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>Pilih File Profil (.json)</span>
-                </button>
-                <input
-                  ref={jsonInputRef}
-                  type="file"
-                  accept=".json,application/json"
-                  onChange={handleJsonFileChange}
-                  className="hidden"
-                />
+              {/* Export & Import All-in-One JSON Bundle */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-3">
+                  <h2 className="text-sm font-semibold text-slate-100">
+                    Ekspor Bundel Konfigurasi Total (.JSON v2)
+                  </h2>
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    Menggabungkan seluruh pilihan debloat ({selectedIds.length} paket), paket kustom, progres checklist iklan, {savedThemesCount} preset tema &amp; interface kustom, {savedSnapshotsCount} snapshot sistem, pengaturan ambang suhu, dan laporan gaming ke satu file <code className="font-mono text-amber-300">.json</code>.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onExportProfileJson}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Unduh Bundel Konfigurasi (.json)</span>
+                  </button>
+                </div>
+
+                <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-3">
+                  <h2 className="text-sm font-semibold text-slate-100">
+                    Pulihkan Bundel Konfigurasi (.JSON v1 / v2)
+                  </h2>
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    Impor kembali file profil JSON di komputer/browser baru atau setelah instal ulang agar seluruh preset paket, tema kustom, dan snapshot Anda langsung kembali utuh.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => jsonInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Pilih File Bundel (.json)</span>
+                  </button>
+                  <input
+                    ref={jsonInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    onChange={handleJsonFileChange}
+                    className="hidden"
+                  />
+                </div>
+              </div>
+
+              {/* Automated Post-Reset / New-ROM All-in-One Re-Setup Script */}
+              <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
+                <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 pb-3 border-b border-slate-800/80">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-100">
+                      Skrip Re-Setup Otomatis Pasca Reset Pabrik / Ganti ROM
+                    </h3>
+                    <p className="text-xs text-slate-400 mt-1 max-w-3xl leading-relaxed">
+                      Gabungkan debloat paket, Private DNS AdGuard, kunci 90Hz + animasi 0.5x, mode gelap + aksen tema kustom, dan Doze/UFS Trim ke satu alur eksekusi otomatis setelah ponsel di-reset atau ganti ROM.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {isUsbConnected && onRunCommands && (
+                      <button
+                        type="button"
+                        disabled={isExecuting || reSetupCommands.length === 0}
+                        onClick={() =>
+                          void onRunCommands(
+                            `Re-Setup Total (${reSetupCommands.length} Perintah)`,
+                            reSetupCommands
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                      >
+                        <Archive className="w-3.5 h-3.5" />
+                        <span>Terapkan Semua via USB ({reSetupCommands.length})</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={reSetupCommands.length === 0}
+                      onClick={async () => {
+                        const text = reSetupCommands.map((c) => `adb shell ${c}`).join('\n');
+                        try {
+                          await navigator.clipboard.writeText(text);
+                          setCopiedBundle(true);
+                          setTimeout(() => setCopiedBundle(false), 1800);
+                        } catch {
+                          // Ignore clipboard failure
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                    >
+                      {copiedBundle ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>Tersalin</span>
+                        </>
+                      ) : (
+                        <>
+                          <FileJson className="w-3.5 h-3.5" />
+                          <span>Salin ADB</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={reSetupCommands.length === 0}
+                      onClick={() =>
+                        handleDownloadScript(
+                          `poco-m4-pro-${model}-all-in-one-setup.bat`,
+                          `@echo off\necho === POCO M4 Pro (${model.toUpperCase()}) All-in-One Re-Setup ===\n${reSetupCommands
+                            .map((c) => `adb shell ${c}`)
+                            .join('\n')}\necho Selesai!\npause\n`,
+                          'Skrip All-in-One Re-Setup (.BAT)'
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>.BAT</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={reSetupCommands.length === 0}
+                      onClick={() =>
+                        handleDownloadScript(
+                          `poco-m4-pro-${model}-all-in-one-setup.sh`,
+                          `#!/usr/bin/env bash\nset -e\necho "=== POCO M4 Pro (${model.toUpperCase()}) All-in-One Re-Setup ==="\n${reSetupCommands
+                            .map((c) => `adb shell ${c}`)
+                            .join('\n')}\necho "Selesai!"\n`,
+                          'Skrip All-in-One Re-Setup (.SH)'
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>.SH</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                  <div className="p-3 rounded-lg border border-slate-800 bg-[#090B10] space-y-2">
+                    <label className="flex items-start gap-2 text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={bundleIncludeDebloat}
+                        onChange={(e) => setBundleIncludeDebloat(e.target.checked)}
+                        className="w-3.5 h-3.5 mt-0.5 rounded border-slate-600 bg-[#07090D] accent-amber-400"
+                      />
+                      <span>Debloat {selectedIds.length} Paket Terpilih</span>
+                    </label>
+                    <select
+                      value={bundleDebloatAction}
+                      disabled={!bundleIncludeDebloat}
+                      onChange={(e) =>
+                        setBundleDebloatAction(e.target.value as 'uninstall' | 'disable')
+                      }
+                      className="w-full px-2.5 py-1.5 text-[11px] rounded border border-slate-800 bg-[#0D1018] text-slate-200 disabled:opacity-45"
+                    >
+                      <option value="uninstall">Uninstall User 0 (pm uninstall -k)</option>
+                      <option value="disable">Nonaktifkan (pm disable-user)</option>
+                    </select>
+                  </div>
+
+                  <div className="p-3 rounded-lg border border-slate-800 bg-[#090B10] space-y-2">
+                    <label className="flex items-start gap-2 text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={bundleIncludeDns}
+                        onChange={(e) => setBundleIncludeDns(e.target.checked)}
+                        className="w-3.5 h-3.5 mt-0.5 rounded border-slate-600 bg-[#07090D] accent-amber-400"
+                      />
+                      <span>Pasang Private DNS Anti-Iklan</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={bundleDnsHost}
+                      disabled={!bundleIncludeDns}
+                      onChange={(e) => setBundleDnsHost(e.target.value)}
+                      placeholder="dns.adguard-dns.com"
+                      className="w-full px-2.5 py-1.5 text-[11px] font-mono rounded border border-slate-800 bg-[#0D1018] text-amber-200 disabled:opacity-45"
+                    />
+                  </div>
+
+                  <div className="p-3 rounded-lg border border-slate-800 bg-[#090B10] space-y-2">
+                    <label className="flex items-start gap-2 text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={bundleIncludeSmooth90Hz}
+                        onChange={(e) => setBundleIncludeSmooth90Hz(e.target.checked)}
+                        className="w-3.5 h-3.5 mt-0.5 rounded border-slate-600 bg-[#07090D] accent-amber-400"
+                      />
+                      <span>Kunci 90Hz &amp; Animasi 0.5x</span>
+                    </label>
+                    <label className="flex items-start gap-2 text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={bundleIncludeDarkAndMonet}
+                        onChange={(e) => setBundleIncludeDarkAndMonet(e.target.checked)}
+                        className="w-3.5 h-3.5 mt-0.5 rounded border-slate-600 bg-[#07090D] accent-amber-400"
+                      />
+                      <span>
+                        Dark AMOLED{latestThemeHex ? ` + Monet ${latestThemeHex}` : ''}
+                      </span>
+                    </label>
+                    <label className="flex items-start gap-2 text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={bundleIncludeDozeTrim}
+                        onChange={(e) => setBundleIncludeDozeTrim(e.target.checked)}
+                        className="w-3.5 h-3.5 mt-0.5 rounded border-slate-600 bg-[#07090D] accent-amber-400"
+                      />
+                      <span>App Freezer, Anti-Log &amp; UFS Trim</span>
+                    </label>
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* === SUB-TAB 5: CONTACTS VCF BACKUP === */}
         {subTab === 'contacts' && (

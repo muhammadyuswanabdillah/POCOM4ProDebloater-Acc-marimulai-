@@ -27,6 +27,21 @@ export const UPDATE_CATEGORIES: Array<'Semua' | UpdateCategory> = [
 ];
 
 export const UPDATE_LOGS: UpdateLogItem[] = [
+  // === v2.27 ===
+  {
+    id: 'v2.27-game-overlay-hardware-test-all-in-one-bundle',
+    version: 'v2.27',
+    batchTitle: 'Per-Game GPU Downscale Studio, Uji Layar AMOLED/Sensor & Bundel Konfigurasi Total',
+    category: 'Kontrol & Utilitas',
+    title: 'Studio Downscale GPU & Batas FPS Per-Game, Diagnostik Hardware Lengkap & Bundel Re-Setup v2',
+    description:
+      'Menghadirkan tiga modul besar sekaligus: Studio Per-Game GPU Downscale & FPS Cap (Android 12+), Diagnostik Layar AMOLED/Touch/Audio Stereo/Sensor HP di tab Garansi & Uji Hardware, serta Bundel Konfigurasi Total v2 beserta skrip Re-Setup otomatis pasca reset pabrik atau ganti ROM.',
+    highlights: [
+      'Per-Game GPU Downscale & FPS Cap Studio (Optimasi → Performa, 90Hz & DPI): atur skala resolusi GPU 0.65x–1.0x dan target FPS (30/45/60/90) per game lewat cmd device_config put game_overlay tanpa root serta pindai status aktif via USB',
+      'Diagnostik Layar AMOLED, Audio Stereo & Sensor HP (Optimasi → Garansi & Uji Hardware): uji fullscreen RGB/Putih/Abu-Abu/Hitam anti burn-in & dead pixel, grid multi-sentuh 32 zona, uji speaker kiri/kanan & sweep frekuensi, pemicu menu CIT Xiaomi, dan pembacaan sensor real-time dumpsys sensorservice',
+      'Pusat Backup & Pulihkan Konfigurasi Total (Backup & Restore → Profil .JSON): ekspor/impor bundel v2 berisi daftar debloat, tema/interface kustom, snapshot sistem, laporan sesi gaming, dan ambang suhu, plus generator skrip Re-Setup 1-klik (.BAT/.SH/USB)',
+    ],
+  },
   // === v2.26 ===
   {
     id: 'v2.26-extreme-gaming-governor-script',
