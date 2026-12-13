@@ -459,7 +459,7 @@ export const FpsHistoryChartPanel: React.FC<FpsHistoryChartPanelProps> = ({
         <div>
           <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
             <span className="font-medium text-slate-300">
-              Analisis Kestabilan Gaming POCO M4 Pro
+              Analisis Kestabilan Gaming Perangkat Android
             </span>
             <span aria-hidden="true">·</span>
             <span className="text-amber-300 font-medium tabular-nums">
@@ -530,7 +530,7 @@ export const FpsHistoryChartPanel: React.FC<FpsHistoryChartPanelProps> = ({
             Belum Ada Rekaman Histori FPS SurfaceFlinger
           </div>
           <p className="text-xs text-slate-400 max-w-lg mx-auto leading-relaxed">
-            Klik <strong className="text-amber-300">Rekam Live FPS</strong> (atau buka Floating FPS HUD sambil membuka game di POCO M4 Pro) untuk mengumpulkan deret sampel real-time dan melihat analisis kestabilannya di grafik ini.
+            Klik <strong className="text-amber-300">Rekam Live FPS</strong> (atau buka Floating FPS HUD sambil membuka game di perangkat Android) untuk mengumpulkan deret sampel real-time dan melihat analisis kestabilannya di grafik ini.
           </p>
           <div className="pt-1">
             <button
@@ -547,7 +547,19 @@ export const FpsHistoryChartPanel: React.FC<FpsHistoryChartPanelProps> = ({
         <div className="space-y-4">
           {/* Stability KPI Strip */}
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs tabular-nums">
-            <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800">
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.26, delay: 0, ease: [0.16, 1, 0.3, 1] }}
+              whileHover={{
+                y: -3,
+                scale: 1.012,
+                transition: { type: 'spring', stiffness: 420, damping: 26 },
+              }}
+              whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+              className="group relative overflow-hidden p-3 rounded-lg bg-[#0B0E15] border border-slate-800 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-emerald-500/45 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(16,185,129,0.22)]"
+            >
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-emerald-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
               <div className="text-[11px] text-slate-400">Stabilitas FPS</div>
               <div
                 className={`text-lg font-display font-bold mt-0.5 ${
@@ -563,31 +575,67 @@ export const FpsHistoryChartPanel: React.FC<FpsHistoryChartPanelProps> = ({
               <div className="text-[11px] text-slate-500">
                 {summary.stableCount}/{summary.validFpsCount} &ge;{summary.stableThreshold} FPS
               </div>
-            </div>
+            </motion.div>
 
-            <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800">
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.26, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
+              whileHover={{
+                y: -3,
+                scale: 1.012,
+                transition: { type: 'spring', stiffness: 420, damping: 26 },
+              }}
+              whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+              className="group relative overflow-hidden p-3 rounded-lg bg-[#0B0E15] border border-slate-800 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-amber-400/50 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(245,158,11,0.22)]"
+            >
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-amber-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
               <div className="text-[11px] text-slate-400">Rata-rata FPS</div>
-              <div className="text-lg font-display font-bold text-amber-400 mt-0.5">
+              <div className="text-lg font-display font-bold text-amber-400 mt-0.5 transition-colors duration-200 group-hover:text-amber-300">
                 {summary.avgFps !== null ? `${summary.avgFps}` : '-'}
               </div>
               <div className="text-[11px] text-slate-500">
                 Target {summary.targetHz} Hz
               </div>
-            </div>
+            </motion.div>
 
-            <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800">
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.26, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
+              whileHover={{
+                y: -3,
+                scale: 1.012,
+                transition: { type: 'spring', stiffness: 420, damping: 26 },
+              }}
+              whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+              className="group relative overflow-hidden p-3 rounded-lg bg-[#0B0E15] border border-slate-800 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-sky-400/50 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(56,189,248,0.22)]"
+            >
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-sky-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
               <div className="text-[11px] text-slate-400">1% Low Terendah</div>
-              <div className="text-lg font-display font-bold text-sky-400 mt-0.5">
+              <div className="text-lg font-display font-bold text-sky-400 mt-0.5 transition-colors duration-200 group-hover:text-sky-300">
                 {summary.minOneLow !== null ? `${summary.minOneLow}` : '-'}
               </div>
               <div className="text-[11px] text-slate-500">
                 Indikator frame drop
               </div>
-            </div>
+            </motion.div>
 
-            <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800">
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.26, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
+              whileHover={{
+                y: -3,
+                scale: 1.012,
+                transition: { type: 'spring', stiffness: 420, damping: 26 },
+              }}
+              whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+              className="group relative overflow-hidden p-3 rounded-lg bg-[#0B0E15] border border-slate-800 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-slate-600/80 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(148,163,184,0.18)]"
+            >
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-slate-300/60 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
               <div className="text-[11px] text-slate-400">Avg Frame Time</div>
-              <div className="text-lg font-display font-bold text-slate-100 mt-0.5">
+              <div className="text-lg font-display font-bold text-slate-100 mt-0.5 transition-colors duration-200 group-hover:text-white">
                 {summary.avgFrameTime !== null
                   ? `${summary.avgFrameTime} ms`
                   : '-'}
@@ -595,7 +643,7 @@ export const FpsHistoryChartPanel: React.FC<FpsHistoryChartPanelProps> = ({
               <div className="text-[11px] text-slate-500">
                 Total Jank: {summary.totalJank}
               </div>
-            </div>
+            </motion.div>
 
             {(() => {
               const peakSocPulsing = isThermalPulseTriggered(
@@ -607,13 +655,27 @@ export const FpsHistoryChartPanel: React.FC<FpsHistoryChartPanelProps> = ({
                 pulseSettings.pulseSpeed
               );
               return (
-                <div
-                  className={`p-3 rounded-lg border transition-colors col-span-2 sm:col-span-1 ${
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.26, delay: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                  whileHover={{
+                    y: -3,
+                    scale: 1.012,
+                    transition: { type: 'spring', stiffness: 420, damping: 26 },
+                  }}
+                  whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+                  className={`group relative overflow-hidden p-3 rounded-lg border transition-[border-color,box-shadow,background-color] duration-250 ease-out col-span-2 sm:col-span-1 ${
                     peakSocPulsing
-                      ? `bg-red-950/25 border-red-500/80 ${pulseClass}`
-                      : 'bg-[#0B0E15] border-slate-800'
+                      ? `bg-red-950/25 border-red-500/80 hover:border-red-400 hover:shadow-[0_12px_26px_-12px_rgba(248,113,113,0.3)] ${pulseClass}`
+                      : 'bg-[#0B0E15] border-slate-800 hover:border-emerald-500/45 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(16,185,129,0.2)]'
                   }`}
                 >
+                  <div
+                    className={`pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent ${
+                      peakSocPulsing ? 'via-red-400/80' : 'via-emerald-400/75'
+                    } to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300`}
+                  />
                   <div
                     className={`text-[11px] ${
                       peakSocPulsing ? 'text-red-300' : 'text-slate-400'
@@ -641,7 +703,7 @@ export const FpsHistoryChartPanel: React.FC<FpsHistoryChartPanelProps> = ({
                   >
                     Batas pulse: {pulseSettings.thresholdC.toFixed(1)}°C
                   </div>
-                </div>
+                </motion.div>
               );
             })()}
           </div>

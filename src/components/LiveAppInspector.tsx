@@ -13,8 +13,8 @@ import {
   Download,
 } from 'lucide-react';
 import {
+  ALL_CURATED_PACKAGES,
   COMMON_BACKGROUND_TARGETS,
-  POCO_PACKAGES,
 } from '../data/pocoPackages';
 import { useProcessNotification } from './ProcessNotificationContext';
 
@@ -37,7 +37,7 @@ interface LiveAppInspectorProps {
 type AppScopeFilter = 'all' | 'user' | 'system';
 
 const CRITICAL_IDS = new Set(
-  POCO_PACKAGES.filter((p) => p.safety === 'critical').map((p) => p.id)
+  ALL_CURATED_PACKAGES.filter((p) => p.safety === 'critical').map((p) => p.id)
 );
 
 export const LiveAppInspector: React.FC<LiveAppInspectorProps> = ({
@@ -63,7 +63,7 @@ export const LiveAppInspector: React.FC<LiveAppInspectorProps> = ({
 
   const nameLookup = useMemo(() => {
     const map = new Map<string, string>();
-    POCO_PACKAGES.forEach((p) => map.set(p.id, p.name));
+    ALL_CURATED_PACKAGES.forEach((p) => map.set(p.id, p.name));
     COMMON_BACKGROUND_TARGETS.forEach((p) => {
       if (!map.has(p.id)) map.set(p.id, p.name);
     });
@@ -141,7 +141,7 @@ export const LiveAppInspector: React.FC<LiveAppInspectorProps> = ({
               Pemindai Aplikasi Langsung (Live App Inspector)
             </h2>
             <p className="text-xs text-slate-400 max-w-xl leading-relaxed">
-              Hubungkan POCO M4 Pro lewat USB untuk memindai seluruh aplikasi pengguna dan sistem yang terpasang, lalu lakukan Force Stop, hapus cache aman, batasi background, atau backup APK langsung.
+              Hubungkan perangkat Android lewat USB untuk memindai seluruh aplikasi pengguna dan sistem yang terpasang, lalu lakukan Force Stop, hapus cache aman, batasi background, atau backup APK langsung.
             </p>
           </div>
           <button
@@ -219,7 +219,7 @@ export const LiveAppInspector: React.FC<LiveAppInspectorProps> = ({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari dari semua aplikasi terpasang di POCO M4 Pro..."
+              placeholder="Cari dari semua aplikasi terpasang di perangkat Android..."
               aria-label="Cari aplikasi terpasang"
               className="w-full pl-9 pr-3 py-2 text-sm bg-[#0B0E15] border border-slate-800 rounded-lg text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400"
             />

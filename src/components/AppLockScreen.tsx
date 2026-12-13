@@ -88,7 +88,7 @@ export const AppLockScreen: React.FC<AppLockScreenProps> = ({
               id="app-lock-title"
               className="text-lg font-display font-bold text-slate-50"
             >
-              POCO M4 Pro Debloater Terkunci
+              Android Debloater Pro Terkunci
             </h1>
             <p className="text-xs text-slate-400 mt-1 leading-relaxed">
               Masukkan PIN keamanan Anda untuk mengakses kontrol ADB, daftar aplikasi, dan cadangan file lokal.

@@ -123,9 +123,12 @@ export const ExecutionSidebar: React.FC<ExecutionSidebarProps> = ({
     }
   };
 
+  const getScriptPrefix = () =>
+    model === 'universal' ? 'android-universal' : `poco-m4-pro-${model}`;
+
   const handleDownloadBat = async () => {
     if (!hasSelection) return;
-    const filename = `poco-m4-pro-${model}-${mode}.bat`;
+    const filename = `${getScriptPrefix()}-${mode}.bat`;
     const confirmed = await confirmAction({
       title: 'Unduh Skrip Windows (.BAT)?',
       message: `Skrip ADB otomatis untuk ${selectedIds.length} paket (mode ${mode}) akan diunduh ke komputer.`,
@@ -146,7 +149,7 @@ export const ExecutionSidebar: React.FC<ExecutionSidebarProps> = ({
 
   const handleDownloadSh = async () => {
     if (!hasSelection) return;
-    const filename = `poco-m4-pro-${model}-${mode}.sh`;
+    const filename = `${getScriptPrefix()}-${mode}.sh`;
     const confirmed = await confirmAction({
       title: 'Unduh Skrip Mac/Linux (.SH)?',
       message: `Skrip shell ADB untuk ${selectedIds.length} paket (mode ${mode}) akan diunduh ke komputer.`,
@@ -216,7 +219,9 @@ export const ExecutionSidebar: React.FC<ExecutionSidebarProps> = ({
               Panel Eksekusi
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              {spec.name} · {spec.codename}
+              {deviceInfo
+                ? `${deviceInfo.modelName} · ${deviceInfo.socDisplayName}`
+                : `${spec.name} · ${spec.codename}`}
             </p>
           </div>
           {hasSelection && (
@@ -293,7 +298,7 @@ export const ExecutionSidebar: React.FC<ExecutionSidebarProps> = ({
             {mode === 'uninstall' &&
               'Menghapus paket untuk user utama (--user 0). Aman tanpa root dan bisa dikembalikan dengan mode Restore.'}
             {mode === 'disable' &&
-              'Menonaktifkan aplikasi tanpa menghapus datanya. Sebagian aplikasi sistem MIUI menolak mode disable dan lebih efektif memakai Uninstall.'}
+              'Menonaktifkan aplikasi tanpa menghapus datanya. Sebagian aplikasi sistem OEM menolak mode disable dan lebih efektif memakai Uninstall.'}
             {mode === 'restore' &&
               'Mengembalikan aplikasi bawaan yang sebelumnya dihapus melalui ADB tanpa perlu reset pabrik.'}
           </p>
@@ -380,7 +385,7 @@ export const ExecutionSidebar: React.FC<ExecutionSidebarProps> = ({
                 <Play className="w-4 h-4 shrink-0" />
                 <span>
                   {isExecuting
-                    ? 'Memproses di POCO...'
+                    ? 'Memproses di Perangkat...'
                     : `Jalankan Langsung (${selectedIds.length} Paket)`}
                 </span>
               </button>

@@ -149,14 +149,14 @@ export const SystemSnapshotPanel: React.FC<SystemSnapshotPanelProps> = ({
             '@echo off',
             `REM Rollback Snapshot: ${snap.label} (${snap.capturedAtLabel})`,
             ...cmds.map((c) => `adb shell "${c.replace(/"/g, '\\"')}"`),
-            'echo Selesai memulihkan pengaturan POCO M4 Pro.',
+            'echo Selesai memulihkan pengaturan perangkat Android.',
             'pause',
           ].join('\r\n')
         : [
             '#!/usr/bin/env bash',
             `# Rollback Snapshot: ${snap.label} (${snap.capturedAtLabel})`,
             ...cmds.map((c) => `adb shell '${c.replace(/'/g, "'\\''")}'`),
-            'echo "Selesai memulihkan pengaturan POCO M4 Pro."',
+            'echo "Selesai memulihkan pengaturan perangkat Android."',
           ].join('\n');
 
     const safeSlug = snap.label

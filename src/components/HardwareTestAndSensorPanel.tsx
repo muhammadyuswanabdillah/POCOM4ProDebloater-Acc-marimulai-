@@ -14,10 +14,11 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { DeviceSensorEntry } from '../utils/webAdb';
+import { AdbDeviceInfo, DeviceSensorEntry } from '../utils/webAdb';
 import { useProcessNotification } from './ProcessNotificationContext';
 
 interface HardwareTestAndSensorPanelProps {
+  deviceInfo?: AdbDeviceInfo | null;
   isUsbConnected: boolean;
   isExecuting: boolean;
   sensors: DeviceSensorEntry[] | null;
@@ -39,6 +40,7 @@ const AMOLED_TEST_SLIDES = [
 export const HardwareTestAndSensorPanel: React.FC<
   HardwareTestAndSensorPanelProps
 > = ({
+  deviceInfo = null,
   isUsbConnected,
   isExecuting,
   sensors,
@@ -268,18 +270,48 @@ export const HardwareTestAndSensorPanel: React.FC<
 
           {isUsbConnected && (
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {(!deviceInfo || deviceInfo.isXiaomiFamily) && (
+                <button
+                  type="button"
+                  disabled={isExecuting}
+                  onClick={() =>
+                    void onRunCommands('Buka Menu Engineering Test CIT Xiaomi', [
+                      'am start -n com.miui.cit/.CitLauncherActivity 2>/dev/null || am start -a android.intent.action.DIAL -d "tel:*#*#6484#*#*"',
+                    ])
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span>Menu CIT Xiaomi (*#*#6484#*#*)</span>
+                </button>
+              )}
+              {deviceInfo?.detectedBrandId === 'samsung' && (
+                <button
+                  type="button"
+                  disabled={isExecuting}
+                  onClick={() =>
+                    void onRunCommands('Buka Menu Diagnostik Samsung (*#0*#)', [
+                      'am start -n com.sec.android.app.hwmoduletest/.HwModuleTest 2>/dev/null || am start -a android.intent.action.DIAL -d "tel:*%230*%23"',
+                    ])
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span>Samsung HwTest (*#0*#)</span>
+                </button>
+              )}
               <button
                 type="button"
                 disabled={isExecuting}
                 onClick={() =>
-                  void onRunCommands('Buka Menu Engineering Test CIT Xiaomi', [
-                    'am start -n com.miui.cit/.CitLauncherActivity 2>/dev/null || am start -a android.intent.action.DIAL -d "tel:*#*#6484#*#*"',
+                  void onRunCommands('Buka Menu Info Radio & Baterai Universal', [
+                    'am start -n com.android.settings/.TestingSettings 2>/dev/null || am start -n com.android.phone/.settings.RadioInfo 2>/dev/null || am start -a android.intent.action.DIAL -d "tel:*#*#4636#*#*"',
                   ])
                 }
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
               >
-                <Smartphone className="w-3.5 h-3.5" />
-                <span>Buka Menu CIT (*#*#6484#*#*)</span>
+                <Smartphone className="w-3.5 h-3.5 text-sky-400" />
+                <span>Info Android (*#*#4636#*#*)</span>
               </button>
               <button
                 type="button"
@@ -442,7 +474,7 @@ export const HardwareTestAndSensorPanel: React.FC<
               </span>
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Membaca daftar sensor fisik &amp; virtual (Gyroscope, Accelerometer, Magnetometer, Proximity, Light) langsung dari chip MediaTek perangkat.
+              Membaca daftar sensor fisik &amp; virtual (Gyroscope, Accelerometer, Magnetometer, Proximity, Light) langsung dari chip {deviceInfo?.socDisplayName || 'SoC'} perangkat.
             </p>
           </div>
 

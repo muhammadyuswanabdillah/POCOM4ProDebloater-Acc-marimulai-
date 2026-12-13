@@ -1,4 +1,5 @@
 import React from 'react';
+import { motion, MotionConfig } from 'motion/react';
 import {
   Activity,
   BatteryCharging,
@@ -20,18 +21,20 @@ import {
   Pause,
   Play,
   ShieldAlert,
+  Bell,
   BellOff,
   Crosshair,
   ShieldCheck,
   Vibrate,
+  Volume2,
   Clock,
   Monitor,
   SlidersHorizontal,
 } from 'lucide-react';
 import {
+  ALL_CURATED_PACKAGES,
   COMMON_BACKGROUND_TARGETS,
   DeviceModel,
-  POCO_PACKAGES,
 } from '../data/pocoPackages';
 import {
   BatteryDiagnosticsData,
@@ -43,8 +46,15 @@ import {
   ThermalFpsSnapshot,
 } from '../utils/webAdb';
 import {
+  evaluateThermalAlertTrigger,
+  getPhoneVibrationDurationMs,
   getThermalPulseClassName,
   isThermalPulseTriggered,
+  playCustomThermalAlertSound,
+  THERMAL_SOUND_PRESETS,
+  THERMAL_VIBRATION_PATTERNS,
+  triggerCustomBrowserVibration,
+  tryAcquireGlobalThermalAlertLock,
   useThermalPulseSettings,
 } from '../utils/thermalAlertSettings';
 import { useProcessNotification } from './ProcessNotificationContext';
@@ -77,7 +87,7 @@ export interface RamProcessItem {
 }
 
 const CRITICAL_IDS = new Set(
-  POCO_PACKAGES.filter((p) => p.safety === 'critical').map((p) => p.id)
+  ALL_CURATED_PACKAGES.filter((p) => p.safety === 'critical').map((p) => p.id)
 );
 
 interface DeviceMonitorPanelProps {
@@ -100,7 +110,7 @@ interface DeviceMonitorPanelProps {
   onScanRamProcesses: () => void;
   onSampleThermalFps: (silent?: boolean) => Promise<void> | void;
   onResetThermalHistory?: () => void;
-  onTriggerPhoneVibration?: () => Promise<void> | void;
+  onTriggerPhoneVibration?: (durationMs?: number) => Promise<void> | void;
   onDetectForeground: (silent?: boolean) => Promise<void> | void;
   onScanIdleDoze: () => Promise<void> | void;
   onRemoveDozeWhitelist: (pkgId: string) => Promise<void> | void;
@@ -129,7 +139,7 @@ interface DeviceMonitorPanelProps {
 }
 
 export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
-  model = '4g',
+  model = 'universal',
   isUsbConnected,
   isExecuting,
   metrics,
@@ -184,6 +194,9 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
   const [localThermalHistory, setLocalThermalHistory] = React.useState<
     ThermalFpsSnapshot[]
   >([]);
+  const lastMonitorAlertKeyRef = React.useRef<string | null>(null);
+  const lastMonitorAlertAtMsRef = React.useRef<number>(0);
+  const wasMonitorAboveRef = React.useRef<boolean>(false);
 
   React.useEffect(() => {
     if (!thermalFps || sharedThermalHistory !== undefined) return;
@@ -199,6 +212,73 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
   }, [thermalFps, sharedThermalHistory]);
 
   const thermalHistory = sharedThermalHistory ?? localThermalHistory;
+
+  React.useEffect(() => {
+    if (pulseSettings.alertChannel === 'off') return;
+    const socTemp = thermalFps?.socTempC ?? null;
+    const batTemp = thermalFps?.batteryTempC ?? metrics?.batteryTempC ?? null;
+    const evalResult = evaluateThermalAlertTrigger(
+      pulseSettings,
+      socTemp,
+      batTemp
+    );
+    if (evalResult.maxTempC === null) return;
+
+    const stamp = thermalFps?.timestamp ?? '';
+    const sampleKey = `${socTemp ?? 'n'}-${batTemp ?? 'n'}-${stamp}-${pulseSettings.thresholdC}-${pulseSettings.sensorTarget}`;
+    if (lastMonitorAlertKeyRef.current === sampleKey) return;
+    lastMonitorAlertKeyRef.current = sampleKey;
+
+    if (
+      !evalResult.triggered &&
+      evalResult.maxTempC < pulseSettings.thresholdC - 0.5
+    ) {
+      wasMonitorAboveRef.current = false;
+      return;
+    }
+
+    if (evalResult.triggered) {
+      const nowMs = Date.now();
+      const cooldownMs = pulseSettings.cooldownSec * 1000;
+      const crossedFreshly = !wasMonitorAboveRef.current;
+      const cooldownElapsed = nowMs - lastMonitorAlertAtMsRef.current >= cooldownMs;
+
+      if (
+        (crossedFreshly || cooldownElapsed) &&
+        tryAcquireGlobalThermalAlertLock(cooldownMs)
+      ) {
+        wasMonitorAboveRef.current = true;
+        lastMonitorAlertAtMsRef.current = nowMs;
+        if (
+          pulseSettings.alertChannel === 'both' ||
+          pulseSettings.alertChannel === 'sound'
+        ) {
+          playCustomThermalAlertSound(
+            pulseSettings.soundPreset,
+            pulseSettings.soundVolume
+          );
+        }
+        if (
+          pulseSettings.alertChannel === 'both' ||
+          pulseSettings.alertChannel === 'vibrate'
+        ) {
+          triggerCustomBrowserVibration(pulseSettings.vibrationPattern);
+          if (isUsbConnected && onTriggerPhoneVibration && !isExecuting) {
+            void onTriggerPhoneVibration(
+              getPhoneVibrationDurationMs(pulseSettings.vibrationPattern)
+            );
+          }
+        }
+      }
+    }
+  }, [
+    thermalFps,
+    metrics,
+    pulseSettings,
+    isUsbConnected,
+    isExecuting,
+    onTriggerPhoneVibration,
+  ]);
 
   React.useEffect(() => {
     if (!isUsbConnected || !isLiveThermal) return;
@@ -228,7 +308,7 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
     const confirmed = await confirmAction({
       title: 'Aktifkan Live Monitor FPS & Suhu?',
       message:
-        'Sensor FPS SurfaceFlinger, suhu SoC/baterai, dan frekuensi CPU POCO M4 Pro akan dipantau otomatis tiap 2,2 detik.',
+        'Sensor FPS SurfaceFlinger, suhu SoC/baterai, dan frekuensi CPU perangkat Android Anda akan dipantau otomatis tiap 2,2 detik.',
       confirmLabel: 'Mulai Pantau Live',
     });
     if (!confirmed) return;
@@ -254,7 +334,7 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
   const selectedSet = React.useMemo(() => new Set(selectedIds), [selectedIds]);
   const nameLookup = React.useMemo(() => {
     const map = new Map<string, string>();
-    POCO_PACKAGES.forEach((p) => map.set(p.id, p.name));
+    ALL_CURATED_PACKAGES.forEach((p) => map.set(p.id, p.name));
     COMMON_BACKGROUND_TARGETS.forEach((p) => {
       if (!map.has(p.id)) map.set(p.id, p.name);
     });
@@ -286,7 +366,7 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
               Monitor Kesehatan HP, Kontrol Daya &amp; Screenshot
             </h2>
             <p className="text-xs text-slate-400 max-w-xl leading-relaxed">
-              Hubungkan POCO M4 Pro lewat USB untuk membaca suhu baterai, kapasitas RAM bebas, ruang penyimpanan secara real-time, serta mengambil screenshot atau me-restart perangkat langsung dari browser.
+              Hubungkan perangkat Android Anda lewat USB untuk membaca suhu baterai, kapasitas RAM bebas, ruang penyimpanan secara real-time, serta mengambil screenshot atau me-restart perangkat langsung dari browser.
             </p>
           </div>
           <button
@@ -316,7 +396,8 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
       : 0;
 
   return (
-    <div className="pt-5 space-y-5">
+    <MotionConfig reducedMotion="user">
+      <div className="pt-5 space-y-5">
       {/* Live Health Metrics */}
       <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-800/80">
@@ -337,58 +418,120 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
 
         {!metrics ? (
           <div className="py-6 text-center text-xs text-slate-400">
-            Klik &ldquo;Segarkan Data HP&rdquo; untuk membaca sensor baterai, RAM, dan penyimpanan dari POCO M4 Pro.
+            Klik &ldquo;Segarkan Data HP&rdquo; untuk membaca sensor baterai, RAM, dan penyimpanan dari perangkat Android Anda.
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {/* Battery */}
-            <div className="p-4 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-2">
-              <div className="flex items-center justify-between text-xs text-slate-400">
-                <span className="inline-flex items-center gap-1.5">
-                  <BatteryCharging className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Baterai &amp; Suhu</span>
-                </span>
-                <span className="font-medium text-emerald-400">
-                  {metrics.batteryHealth}
-                </span>
-              </div>
-              <div className="flex items-baseline gap-2.5">
-                <span className="text-2xl font-display font-bold text-slate-50 tabular-nums">
-                  {metrics.batteryLevel ?? '-'}%
-                </span>
-                <span className="text-sm font-mono font-semibold text-amber-300 tabular-nums">
-                  {metrics.batteryTempC !== null
-                    ? `${metrics.batteryTempC.toFixed(1)} °C`
-                    : '-'}
-                </span>
-              </div>
-              <div className="text-[11px] text-slate-400">
-                {metrics.batteryStatus}
-                {metrics.batteryVoltageMv
-                  ? ` · ${(metrics.batteryVoltageMv / 1000).toFixed(2)}V`
-                  : ''}
-              </div>
-            </div>
+            {(() => {
+              const isBatteryMetricHot =
+                pulseSettings.pulseEnabled &&
+                pulseSettings.sensorTarget === 'soc_or_battery' &&
+                metrics.batteryTempC !== null &&
+                metrics.batteryTempC >= pulseSettings.thresholdC;
+              const batteryMetricPulseClass = isBatteryMetricHot
+                ? getThermalPulseClassName(pulseSettings.pulseSpeed)
+                : '';
+              return (
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.28, delay: 0, ease: [0.16, 1, 0.3, 1] }}
+                  whileHover={{
+                    y: -3,
+                    scale: 1.012,
+                    transition: { type: 'spring', stiffness: 420, damping: 26 },
+                  }}
+                  whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+                  className={`group relative overflow-hidden p-4 rounded-lg border space-y-2 transition-[border-color,box-shadow,background-color] duration-250 ease-out ${
+                    isBatteryMetricHot
+                      ? `bg-red-950/25 border-red-500/80 hover:border-red-400 hover:shadow-[0_12px_28px_-12px_rgba(248,113,113,0.3)] ${batteryMetricPulseClass}`
+                      : 'bg-[#0B0E15] border-slate-800 hover:border-emerald-500/45 hover:bg-[#0E131C] hover:shadow-[0_12px_28px_-12px_rgba(16,185,129,0.22)]'
+                  }`}
+                >
+                  <div
+                    className={`pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent ${
+                      isBatteryMetricHot ? 'via-red-400/80' : 'via-emerald-400/75'
+                    } to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300`}
+                  />
+                  <div className="flex items-center justify-between text-xs text-slate-400">
+                    <span className="inline-flex items-center gap-1.5">
+                      <BatteryCharging
+                        className={`w-3.5 h-3.5 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3 ${
+                          isBatteryMetricHot ? 'text-red-400' : 'text-emerald-400'
+                        }`}
+                      />
+                      <span className={isBatteryMetricHot ? 'text-red-200' : ''}>
+                        Baterai &amp; Suhu
+                      </span>
+                    </span>
+                    <span
+                      className={`font-medium ${
+                        isBatteryMetricHot ? 'text-red-300' : 'text-emerald-400'
+                      }`}
+                    >
+                      {isBatteryMetricHot
+                        ? `≥ ${pulseSettings.thresholdC.toFixed(1)}°C`
+                        : metrics.batteryHealth}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline gap-2.5">
+                    <span className="text-2xl font-display font-bold text-slate-50 tabular-nums transition-colors duration-200 group-hover:text-white">
+                      {metrics.batteryLevel ?? '-'}%
+                    </span>
+                    <span
+                      className={`text-sm font-mono font-semibold tabular-nums ${
+                        isBatteryMetricHot ? 'text-red-400' : 'text-amber-300'
+                      }`}
+                    >
+                      {metrics.batteryTempC !== null
+                        ? `${metrics.batteryTempC.toFixed(1)} °C`
+                        : '-'}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    {metrics.batteryStatus}
+                    {metrics.batteryVoltageMv
+                      ? ` · ${(metrics.batteryVoltageMv / 1000).toFixed(2)}V`
+                      : ''}
+                  </div>
+                </motion.div>
+              );
+            })()}
 
             {/* RAM */}
-            <div className="p-4 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-2">
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.28, delay: 0.05, ease: [0.16, 1, 0.3, 1] }}
+              whileHover={{
+                y: -3,
+                scale: 1.012,
+                transition: { type: 'spring', stiffness: 420, damping: 26 },
+              }}
+              whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+              className="group relative overflow-hidden p-4 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-2 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-amber-400/50 hover:bg-[#0E131C] hover:shadow-[0_12px_28px_-12px_rgba(245,158,11,0.22)]"
+            >
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-amber-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
               <div className="flex items-center justify-between text-xs text-slate-400">
                 <span className="inline-flex items-center gap-1.5">
-                  <Cpu className="w-3.5 h-3.5 text-amber-400" />
+                  <Cpu className="w-3.5 h-3.5 text-amber-400 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3" />
                   <span>RAM Fisik</span>
                 </span>
                 <span className="font-mono tabular-nums text-slate-300">
                   {ramPct}% terpakai
                 </span>
               </div>
-              <div className="text-2xl font-display font-bold text-slate-50 tabular-nums">
+              <div className="text-2xl font-display font-bold text-slate-50 tabular-nums transition-colors duration-200 group-hover:text-white">
                 {metrics.memAvailableMb.toLocaleString('id-ID')} MB{' '}
                 <span className="text-xs font-normal text-slate-400">bebas</span>
               </div>
               <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
-                <div
-                  className="h-full bg-amber-400 rounded-full"
-                  style={{ width: `${Math.min(100, ramPct)}%` }}
+                <motion.div
+                  className="h-full bg-amber-400 rounded-full group-hover:bg-amber-300 transition-colors duration-200"
+                  initial={{ width: 0 }}
+                  animate={{ width: `${Math.min(100, ramPct)}%` }}
+                  transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
                 />
               </div>
               <div className="text-[11px] text-slate-400 tabular-nums">
@@ -397,34 +540,48 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
                   ? ` · Swap/Ekstensi: ${metrics.swapTotalMb} MB`
                   : ' · Swap Nonaktif'}
               </div>
-            </div>
+            </motion.div>
 
             {/* Storage */}
-            <div className="p-4 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-2">
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.28, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
+              whileHover={{
+                y: -3,
+                scale: 1.012,
+                transition: { type: 'spring', stiffness: 420, damping: 26 },
+              }}
+              whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+              className="group relative overflow-hidden p-4 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-2 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-sky-400/50 hover:bg-[#0E131C] hover:shadow-[0_12px_28px_-12px_rgba(56,189,248,0.22)]"
+            >
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-sky-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
               <div className="flex items-center justify-between text-xs text-slate-400">
                 <span className="inline-flex items-center gap-1.5">
-                  <HardDrive className="w-3.5 h-3.5 text-sky-400" />
+                  <HardDrive className="w-3.5 h-3.5 text-sky-400 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3" />
                   <span>Penyimpanan (/data)</span>
                 </span>
                 <span className="font-mono tabular-nums text-slate-300">
                   {storagePct}% terisi
                 </span>
               </div>
-              <div className="text-2xl font-display font-bold text-slate-50 tabular-nums">
+              <div className="text-2xl font-display font-bold text-slate-50 tabular-nums transition-colors duration-200 group-hover:text-white">
                 {metrics.storageFreeGb.toFixed(1)} GB{' '}
                 <span className="text-xs font-normal text-slate-400">kosong</span>
               </div>
               <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
-                <div
-                  className="h-full bg-sky-400 rounded-full"
-                  style={{ width: `${Math.min(100, storagePct)}%` }}
+                <motion.div
+                  className="h-full bg-sky-400 rounded-full group-hover:bg-sky-300 transition-colors duration-200"
+                  initial={{ width: 0 }}
+                  animate={{ width: `${Math.min(100, storagePct)}%` }}
+                  transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
                 />
               </div>
               <div className="text-[11px] text-slate-400 tabular-nums">
                 Terpakai {storageUsedGb.toFixed(1)} GB dari{' '}
                 {metrics.storageTotalGb.toFixed(1)} GB
               </div>
-            </div>
+            </motion.div>
           </div>
         )}
       </div>
@@ -438,7 +595,7 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
               <span>Audit Kesehatan Baterai &amp; Siklus Pengisian</span>
             </div>
             <p className="text-xs text-slate-400 mt-1">
-              Menghitung estimasi kesehatan kapasitas asli sel baterai POCO M4 Pro terhadap kapasitas desain pabrik (5.000 mAh), jumlah siklus cas, daya masuk/keluar, serta aplikasi paling rakus baterai.
+              Menghitung estimasi kesehatan kapasitas asli sel baterai perangkat Android Anda terhadap kapasitas desain pabrik, jumlah siklus cas, daya masuk/keluar, serta aplikasi paling rakus baterai.
             </p>
           </div>
           <button
@@ -459,11 +616,23 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
         ) : (
           <div className="space-y-4">
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="p-3.5 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-1">
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.26, delay: 0, ease: [0.16, 1, 0.3, 1] }}
+                whileHover={{
+                  y: -3,
+                  scale: 1.012,
+                  transition: { type: 'spring', stiffness: 420, damping: 26 },
+                }}
+                whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+                className="group relative overflow-hidden p-3.5 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-1 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-emerald-500/45 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(16,185,129,0.22)]"
+              >
+                <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-emerald-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
                 <div className="text-[11px] text-slate-400">
                   Estimasi Kesehatan Kapasitas
                 </div>
-                <div className="text-xl font-display font-bold text-emerald-400 tabular-nums">
+                <div className="text-xl font-display font-bold text-emerald-400 tabular-nums transition-colors duration-200 group-hover:text-emerald-300">
                   {batteryDiagnostics.healthPercent !== null
                     ? `${batteryDiagnostics.healthPercent}%`
                     : batteryDiagnostics.healthText}
@@ -473,13 +642,25 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
                     ? `~${batteryDiagnostics.estimatedFullMah.toLocaleString('id-ID')} / ${batteryDiagnostics.designCapacityMah.toLocaleString('id-ID')} mAh`
                     : `Desain: ${batteryDiagnostics.designCapacityMah.toLocaleString('id-ID')} mAh`}
                 </div>
-              </div>
+              </motion.div>
 
-              <div className="p-3.5 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-1">
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.26, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
+                whileHover={{
+                  y: -3,
+                  scale: 1.012,
+                  transition: { type: 'spring', stiffness: 420, damping: 26 },
+                }}
+                whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+                className="group relative overflow-hidden p-3.5 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-1 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-slate-600/80 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(148,163,184,0.18)]"
+              >
+                <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-slate-300/60 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
                 <div className="text-[11px] text-slate-400">
                   Siklus Pengisian (Cycle)
                 </div>
-                <div className="text-xl font-display font-bold text-slate-50 tabular-nums">
+                <div className="text-xl font-display font-bold text-slate-50 tabular-nums transition-colors duration-200 group-hover:text-white">
                   {batteryDiagnostics.cycleCount !== null
                     ? `${batteryDiagnostics.cycleCount}x`
                     : 'Tidak Diekspos'}
@@ -487,13 +668,25 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
                 <div className="text-[11px] text-slate-400">
                   Teknologi: {batteryDiagnostics.technology}
                 </div>
-              </div>
+              </motion.div>
 
-              <div className="p-3.5 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-1">
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.26, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
+                whileHover={{
+                  y: -3,
+                  scale: 1.012,
+                  transition: { type: 'spring', stiffness: 420, damping: 26 },
+                }}
+                whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+                className="group relative overflow-hidden p-3.5 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-1 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-amber-400/50 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(245,158,11,0.22)]"
+              >
+                <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-amber-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
                 <div className="text-[11px] text-slate-400">
                   Arus &amp; Daya Saat Ini
                 </div>
-                <div className="text-xl font-display font-bold text-amber-300 tabular-nums">
+                <div className="text-xl font-display font-bold text-amber-300 tabular-nums transition-colors duration-200 group-hover:text-amber-200">
                   {batteryDiagnostics.currentMa !== null
                     ? `${batteryDiagnostics.currentMa} mA`
                     : '-'}
@@ -506,13 +699,25 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
                     ? ` · ${(batteryDiagnostics.voltageMv / 1000).toFixed(2)}V`
                     : ''}
                 </div>
-              </div>
+              </motion.div>
 
-              <div className="p-3.5 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-1">
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.26, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
+                whileHover={{
+                  y: -3,
+                  scale: 1.012,
+                  transition: { type: 'spring', stiffness: 420, damping: 26 },
+                }}
+                whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+                className="group relative overflow-hidden p-3.5 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-1 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-sky-400/50 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(56,189,248,0.2)]"
+              >
+                <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-sky-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
                 <div className="text-[11px] text-slate-400">
                   Muatan Tersimpan &amp; Suhu
                 </div>
-                <div className="text-xl font-display font-bold text-slate-50 tabular-nums">
+                <div className="text-xl font-display font-bold text-slate-50 tabular-nums transition-colors duration-200 group-hover:text-white">
                   {batteryDiagnostics.chargeCounterMah !== null
                     ? `${batteryDiagnostics.chargeCounterMah.toLocaleString('id-ID')} mAh`
                     : `${batteryDiagnostics.level ?? '-'}%`}
@@ -523,7 +728,7 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
                     ? `${batteryDiagnostics.temperatureC.toFixed(1)} °C`
                     : '-'}
                 </div>
-              </div>
+              </motion.div>
             </div>
 
             {batteryDiagnostics.topDrainApps.length > 0 && (
@@ -606,7 +811,7 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
             <span>Kontrol Daya Perangkat</span>
           </div>
           <p className="text-xs text-slate-400 leading-relaxed">
-            Disarankan me-restart POCO M4 Pro setelah selesai menghapus aplikasi sistem agar seluruh cache proses latar belakang bersih tuntas.
+            Disarankan me-restart perangkat Android Anda setelah selesai menghapus aplikasi sistem agar seluruh cache proses latar belakang bersih tuntas.
           </p>
 
           <div className="flex flex-wrap gap-2">
@@ -660,14 +865,14 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
               <div className="rounded-lg overflow-hidden border border-slate-800 bg-[#07090D] max-h-64 flex items-center justify-center">
                 <img
                   src={screenshotUrl}
-                  alt="Tangkapan layar POCO M4 Pro"
+                  alt="Tangkapan layar perangkat Android"
                   referrerPolicy="no-referrer"
                   className="max-h-64 w-auto object-contain"
                 />
               </div>
               <a
                 href={screenshotUrl}
-                download={`poco-m4-pro-screenshot-${Date.now()}.png`}
+                download={`android-screenshot-${Date.now()}.png`}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 text-slate-950 hover:bg-white transition-colors"
               >
                 <Download className="w-3.5 h-3.5" />
@@ -676,7 +881,7 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
             </div>
           ) : (
             <p className="text-xs text-slate-400 leading-relaxed">
-              Klik &ldquo;Ambil Screenshot&rdquo; untuk menangkap tampilan layar POCO M4 Pro saat ini secara instan dan mengunduhnya sebagai gambar PNG ke komputer Anda.
+              Klik &ldquo;Ambil Screenshot&rdquo; untuk menangkap tampilan layar perangkat Android Anda saat ini secara instan dan mengunduhnya sebagai gambar PNG ke komputer Anda.
             </p>
           )}
         </div>
@@ -781,14 +986,26 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
 
           {!thermalFps ? (
             <div className="py-5 text-center text-xs text-slate-400">
-              Klik &ldquo;Ukur Sekali&rdquo; atau &ldquo;Live (2.2d)&rdquo; untuk membaca FPS dan sensor thermal POCO M4 Pro.
+              Klik &ldquo;Ukur Sekali&rdquo; atau &ldquo;Live (2.2d)&rdquo; untuk membaca FPS dan sensor thermal perangkat Android Anda.
             </div>
           ) : (
             <div className="space-y-3.5">
               <div className="grid grid-cols-2 gap-2.5">
-                <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800">
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.26, delay: 0, ease: [0.16, 1, 0.3, 1] }}
+                  whileHover={{
+                    y: -3,
+                    scale: 1.012,
+                    transition: { type: 'spring', stiffness: 420, damping: 26 },
+                  }}
+                  whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+                  className="group relative overflow-hidden p-3 rounded-lg bg-[#0B0E15] border border-slate-800 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-amber-400/50 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(245,158,11,0.22)]"
+                >
+                  <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-amber-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
                   <div className="text-[11px] text-slate-400">Estimasi FPS &amp; Target</div>
-                  <div className="text-lg font-display font-bold text-amber-400 tabular-nums mt-0.5">
+                  <div className="text-lg font-display font-bold text-amber-400 tabular-nums mt-0.5 transition-colors duration-200 group-hover:text-amber-300">
                     {thermalFps.estimatedFps !== null
                       ? `${thermalFps.estimatedFps} FPS`
                       : `${thermalFps.targetRefreshHz ?? '-'} Hz`}
@@ -796,7 +1013,7 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
                   <div className="text-[11px] text-slate-400 tabular-nums">
                     Target: {thermalFps.targetRefreshHz ?? '-'} Hz · Jank: {thermalFps.jankFramesCount}
                   </div>
-                </div>
+                </motion.div>
                 {(() => {
                   const isTempCardPulsing = isThermalPulseTriggered(
                     pulseSettings,
@@ -807,13 +1024,27 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
                     pulseSettings.pulseSpeed
                   );
                   return (
-                    <div
-                      className={`p-3 rounded-lg border transition-colors ${
+                    <motion.div
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.26, delay: 0.05, ease: [0.16, 1, 0.3, 1] }}
+                      whileHover={{
+                        y: -3,
+                        scale: 1.012,
+                        transition: { type: 'spring', stiffness: 420, damping: 26 },
+                      }}
+                      whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+                      className={`group relative overflow-hidden p-3 rounded-lg border transition-[border-color,box-shadow,background-color] duration-250 ease-out ${
                         isTempCardPulsing
-                          ? `bg-red-950/25 border-red-500/80 ${cardPulseClass}`
-                          : 'bg-[#0B0E15] border-slate-800'
+                          ? `bg-red-950/25 border-red-500/80 hover:border-red-400 hover:shadow-[0_12px_26px_-12px_rgba(248,113,113,0.3)] ${cardPulseClass}`
+                          : 'bg-[#0B0E15] border-slate-800 hover:border-emerald-500/45 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(16,185,129,0.2)]'
                       }`}
                     >
+                      <div
+                        className={`pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent ${
+                          isTempCardPulsing ? 'via-red-400/80' : 'via-emerald-400/75'
+                        } to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300`}
+                      />
                       <div className="flex items-center justify-between gap-2">
                         <span
                           className={`text-[11px] ${
@@ -864,7 +1095,48 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
                           : '-'}{' '}
                         · {thermalFps.timestamp}
                       </div>
-                    </div>
+                      <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px]">
+                        <span
+                          className={`inline-flex items-center gap-1 font-mono ${
+                            pulseSettings.alertChannel === 'off'
+                              ? 'text-slate-500'
+                              : isTempCardPulsing
+                              ? 'text-red-300 font-semibold'
+                              : 'text-amber-300/90'
+                          }`}
+                        >
+                          {pulseSettings.alertChannel === 'off' ? (
+                            <BellOff className="w-3 h-3" />
+                          ) : pulseSettings.alertChannel === 'vibrate' ? (
+                            <Vibrate className="w-3 h-3" />
+                          ) : pulseSettings.alertChannel === 'sound' ? (
+                            <Volume2 className="w-3 h-3" />
+                          ) : (
+                            <Bell className="w-3 h-3" />
+                          )}
+                          <span>
+                            {pulseSettings.alertChannel === 'off'
+                              ? 'Audio/Getar mati'
+                              : `${
+                                  pulseSettings.alertChannel === 'both'
+                                    ? 'Audio+Getar'
+                                    : pulseSettings.alertChannel === 'sound'
+                                    ? 'Audio'
+                                    : 'Getar'
+                                } · ${
+                                  THERMAL_SOUND_PRESETS.find(
+                                    (p) => p.id === pulseSettings.soundPreset
+                                  )?.label ?? 'Radar'
+                                } / ${
+                                  THERMAL_VIBRATION_PATTERNS.find(
+                                    (p) =>
+                                      p.id === pulseSettings.vibrationPattern
+                                  )?.label ?? '2×'
+                                }`}
+                          </span>
+                        </span>
+                      </div>
+                    </motion.div>
                   );
                 })()}
               </div>
@@ -874,6 +1146,7 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
                   compact
                   currentSocTempC={thermalFps.socTempC}
                   currentBatteryTempC={thermalFps.batteryTempC}
+                  onTriggerPhoneVibration={onTriggerPhoneVibration}
                 />
               )}
 
@@ -952,7 +1225,17 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
             </div>
           ) : (
             <div className="space-y-3">
-              <div className="p-3.5 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-1.5">
+              <motion.div
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                whileHover={{
+                  y: -2,
+                  transition: { type: 'spring', stiffness: 420, damping: 28 },
+                }}
+                className="group relative overflow-hidden p-3.5 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-1.5 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-sky-400/50 hover:bg-[#0E131C] hover:shadow-[0_10px_24px_-12px_rgba(56,189,248,0.2)]"
+              >
+                <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-sky-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
                 <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
                   <span>Terdeteksi pada {foregroundActivity.timestamp}</span>
                   {foregroundActivity.overlayMode && (
@@ -972,7 +1255,7 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
                     {foregroundActivity.activityName}
                   </div>
                 )}
-              </div>
+              </motion.div>
 
               {foregroundActivity.packageId && (
                 <div className="flex flex-wrap items-center gap-2">
@@ -1121,7 +1404,7 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
 
         {!ramProcesses ? (
           <div className="py-6 text-center text-xs text-slate-400">
-            Klik &ldquo;Pindai Proses RAM&rdquo; untuk membaca daftar proses teratas dari <code className="font-mono text-amber-300">dumpsys meminfo</code> POCO M4 Pro.
+            Klik &ldquo;Pindai Proses RAM&rdquo; untuk membaca daftar proses teratas dari <code className="font-mono text-amber-300">dumpsys meminfo</code> perangkat Android Anda.
           </div>
         ) : ramProcesses.length === 0 ? (
           <div className="py-6 text-center text-xs text-slate-400">
@@ -1250,7 +1533,7 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-1 max-w-2xl">
-              Periksa versi MIUI/HyperOS asli, patch keamanan, status kunci Bootloader, alokasi zRAM, dan uji motor getar haptic langsung via ADB.
+              Periksa versi OS / UI asli, patch keamanan, status kunci Bootloader, alokasi zRAM, dan uji motor getar haptic langsung via ADB.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1277,40 +1560,94 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
 
         {!hardwareInfo ? (
           <div className="py-4 text-xs text-slate-400">
-            Klik &ldquo;Cek Info Hardware&rdquo; untuk membaca detail sistem, status bootloader, operator, dan zRAM dari kernel POCO M4 Pro.
+            Klik &ldquo;Cek Info Hardware&rdquo; untuk membaca detail sistem, status bootloader, operator, dan zRAM dari kernel perangkat Android Anda.
           </div>
         ) : (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-            <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-0.5">
-              <div className="text-[11px] text-slate-400">MIUI / HyperOS &amp; SDK</div>
-              <div className="font-semibold text-slate-100">{hardwareInfo.miuiVersion}</div>
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.26, delay: 0, ease: [0.16, 1, 0.3, 1] }}
+              whileHover={{
+                y: -3,
+                scale: 1.012,
+                transition: { type: 'spring', stiffness: 420, damping: 26 },
+              }}
+              whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+              className="group relative overflow-hidden p-3 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-0.5 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-emerald-500/45 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(16,185,129,0.2)]"
+            >
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-emerald-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+              <div className="text-[11px] text-slate-400">Versi OS / UI &amp; SDK</div>
+              <div className="font-semibold text-slate-100 transition-colors duration-200 group-hover:text-white">
+                {hardwareInfo.miuiVersion}
+              </div>
               <div className="text-[11px] text-slate-400">
                 SDK {hardwareInfo.sdkLevel} · Patch {hardwareInfo.securityPatch}
               </div>
-            </div>
-            <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-0.5">
+            </motion.div>
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.26, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
+              whileHover={{
+                y: -3,
+                scale: 1.012,
+                transition: { type: 'spring', stiffness: 420, damping: 26 },
+              }}
+              whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+              className="group relative overflow-hidden p-3 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-0.5 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-amber-400/50 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(245,158,11,0.2)]"
+            >
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-amber-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
               <div className="text-[11px] text-slate-400">Bootloader &amp; Verified</div>
-              <div className="font-semibold text-amber-300">{hardwareInfo.bootloaderStatus}</div>
+              <div className="font-semibold text-amber-300 transition-colors duration-200 group-hover:text-amber-200">
+                {hardwareInfo.bootloaderStatus}
+              </div>
               <div className="text-[11px] text-slate-400">
                 Verified Boot: {hardwareInfo.verifiedBoot}
               </div>
-            </div>
-            <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-0.5">
+            </motion.div>
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.26, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
+              whileHover={{
+                y: -3,
+                scale: 1.012,
+                transition: { type: 'spring', stiffness: 420, damping: 26 },
+              }}
+              whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+              className="group relative overflow-hidden p-3 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-0.5 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-slate-600/80 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(148,163,184,0.18)]"
+            >
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-slate-300/60 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
               <div className="text-[11px] text-slate-400">Chipset &amp; zRAM Swap</div>
-              <div className="font-semibold text-slate-100">
+              <div className="font-semibold text-slate-100 transition-colors duration-200 group-hover:text-white">
                 {hardwareInfo.boardPlatform} ({hardwareInfo.hardwareName})
               </div>
               <div className="text-[11px] text-slate-400 tabular-nums">
                 RAM {hardwareInfo.ramTotalGb ?? '-'} GB · zRAM {hardwareInfo.zramUsedMb}/{hardwareInfo.zramTotalMb} MB
               </div>
-            </div>
-            <div className="p-3 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-0.5">
+            </motion.div>
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.26, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
+              whileHover={{
+                y: -3,
+                scale: 1.012,
+                transition: { type: 'spring', stiffness: 420, damping: 26 },
+              }}
+              whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+              className="group relative overflow-hidden p-3 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-0.5 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-sky-400/50 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(56,189,248,0.2)]"
+            >
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-sky-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
               <div className="text-[11px] text-slate-400">Operator &amp; Uptime</div>
-              <div className="font-semibold text-sky-300 truncate">{hardwareInfo.operatorName}</div>
+              <div className="font-semibold text-sky-300 truncate transition-colors duration-200 group-hover:text-sky-200">
+                {hardwareInfo.operatorName}
+              </div>
               <div className="text-[11px] text-slate-400 truncate">
                 {hardwareInfo.uptimeText}
               </div>
-            </div>
+            </motion.div>
           </div>
         )}
       </div>
@@ -1361,7 +1698,7 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
 
         {!idleDozeData ? (
           <div className="py-4 text-xs text-slate-400">
-            Klik &ldquo;Audit Doze &amp; Wakeup&rdquo; untuk memeriksa daftar pengecualian Doze dan alarm pemicu bangun di POCO M4 Pro.
+            Klik &ldquo;Audit Doze &amp; Wakeup&rdquo; untuk memeriksa daftar pengecualian Doze dan alarm pemicu bangun di perangkat Android Anda.
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -1453,5 +1790,6 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
         )}
       </div>
     </div>
+    </MotionConfig>
   );
 };

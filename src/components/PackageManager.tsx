@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Search,
   Check,
@@ -10,17 +10,28 @@ import {
   Smartphone,
   Archive,
   RotateCcw,
+  Gauge,
+  Bell,
+  CheckCircle2,
+  X,
 } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
+  ANDROID_BRAND_FILTERS,
+  AndroidBrandId,
   CATEGORY_LABELS,
   DEVICE_SPECS,
   DeviceModel,
+  doesPackageMatchModel,
+  getPackageBrandId,
   PackageCategory,
   PocoPackage,
   PresetId,
   SAFETY_LABELS,
 } from '../data/pocoPackages';
+import type { AdbDeviceInfo } from '../utils/webAdb';
 import { ActionMode, buildAdbCommand } from '../utils/scriptGenerator';
+import { isValidPackageId } from '../utils/security';
 import { PocoDeviceVisual } from './PocoDeviceVisual';
 import { LiveAppInspector } from './LiveAppInspector';
 import { AppDiffTracker } from './AppDiffTracker';
@@ -28,6 +39,7 @@ import { useProcessNotification } from './ProcessNotificationContext';
 
 interface PackageManagerProps {
   model: DeviceModel;
+  deviceInfo?: AdbDeviceInfo | null;
   onChangeModel: (model: DeviceModel) => void;
   packages: PocoPackage[];
   selectedIds: string[];
@@ -64,6 +76,7 @@ const CATEGORY_TABS: Array<{ id: FilterCategory; label: string }> = [
 
 export const PackageManager: React.FC<PackageManagerProps> = ({
   model,
+  deviceInfo = null,
   onChangeModel,
   packages,
   selectedIds,
@@ -90,18 +103,93 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
   const [viewMode, setViewMode] = useState<'curated' | 'live' | 'diff'>('curated');
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<FilterCategory>('all');
+  const [brandFilter, setBrandFilter] = useState<AndroidBrandId>('all');
   const [onlyInstalled, setOnlyInstalled] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [activePreset, setActivePreset] = useState<PresetId | null>('recommended');
   const [customInput, setCustomInput] = useState('');
   const [customError, setCustomError] = useState<string | null>(null);
+  const [isCompatNoticeOpen, setIsCompatNoticeOpen] = useState(false);
+  const [isCompatNoticeAck, setIsCompatNoticeAck] = useState<boolean>(() => {
+    try {
+      return (
+        localStorage.getItem('android_debloater_multi_brand_badge_ack_v1') ===
+        '1'
+      );
+    } catch {
+      return false;
+    }
+  });
+  const packageListSectionRef = useRef<HTMLElement | null>(null);
 
   const selectedSet = new Set(selectedIds);
   const spec = DEVICE_SPECS[model];
+  const isUniversal = model === 'universal';
+
+  const brandPackageCounts = React.useMemo(() => {
+    const counts: Record<Exclude<AndroidBrandId, 'all'>, number> = {
+      samsung: 0,
+      oppo: 0,
+      vivo: 0,
+      transsion: 0,
+      xiaomi: 0,
+      google: 0,
+    };
+    packages.forEach((pkg) => {
+      if (!doesPackageMatchModel(pkg, 'universal')) return;
+      const b = getPackageBrandId(pkg);
+      counts[b] = (counts[b] || 0) + 1;
+    });
+    return counts;
+  }, [packages]);
+
+  const acknowledgeCompatNotice = () => {
+    setIsCompatNoticeAck(true);
+    try {
+      localStorage.setItem('android_debloater_multi_brand_badge_ack_v1', '1');
+    } catch {
+      // Ignore storage error
+    }
+  };
+
+  const handleToggleCompatNotice = () => {
+    setIsCompatNoticeOpen((prev) => {
+      const next = !prev;
+      if (next) acknowledgeCompatNotice();
+      return next;
+    });
+  };
+
+  const handleQuickJumpBrand = (
+    targetBrand: AndroidBrandId,
+    brandLabel: string
+  ) => {
+    acknowledgeCompatNotice();
+    if (model !== 'universal') {
+      onChangeModel('universal');
+    }
+    setViewMode('curated');
+    setBrandFilter(targetBrand);
+    setCategory('all');
+    setIsCompatNoticeOpen(false);
+    packageListSectionRef.current?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'start',
+    });
+    notifyQuickProcess(
+      `Filter Merek: ${brandLabel}`,
+      'Mengaktifkan mode Universal Multi-Merek...',
+      `Menampilkan paket kurasi ${brandLabel}...`,
+      `Daftar bloatware ${brandLabel} siap dipilih.`
+    );
+  };
 
   const filteredPackages = packages.filter((pkg) => {
-    if (pkg.models !== 'both' && pkg.models !== model) return false;
+    if (!doesPackageMatchModel(pkg, model)) return false;
+    if (isUniversal && brandFilter !== 'all' && getPackageBrandId(pkg) !== brandFilter) {
+      return false;
+    }
     if (category !== 'all' && pkg.category !== category) return false;
     if (onlyInstalled && installedPackages && !installedPackages.has(pkg.id)) {
       return false;
@@ -147,21 +235,45 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
 
   const handleSelectModel = async (next: DeviceModel) => {
     if (next === model) return;
+    const label =
+      next === 'universal'
+        ? 'Universal (Semua HP Android Multi-Merek)'
+        : `POCO M4 Pro ${next.toUpperCase()}`;
     const confirmed = await confirmAction({
-      title: `Ganti Varian ke POCO M4 Pro ${next.toUpperCase()}?`,
+      title: `Ganti Mode ke ${label}?`,
       message:
-        'Daftar paket akan disesuaikan dengan chipset varian perangkat yang Anda pilih.',
-      confirmLabel: 'Ganti Varian',
+        next === 'universal'
+          ? 'Daftar kurasi akan menampilkan paket bloatware lintas merek (Samsung, OPPO/Realme, vivo/iQOO, Infinix/Tecno, Xiaomi/POCO, dan Google/Meta).'
+          : 'Daftar paket akan disesuaikan dengan chipset varian POCO M4 Pro yang Anda pilih.',
+      confirmLabel: 'Ganti Mode',
     });
     if (!confirmed) return;
     onChangeModel(next);
   };
 
+  const gamingFpsDisablePackages = React.useMemo(
+    () =>
+      packages.filter(
+        (pkg) =>
+          doesPackageMatchModel(pkg, model) &&
+          pkg.safety !== 'critical' &&
+          pkg.presets.includes('gaming-fps-disable')
+      ),
+    [packages, model]
+  );
+
+  const installedGamingFpsDisableCount = React.useMemo(() => {
+    if (!installedPackages) return null;
+    return gamingFpsDisablePackages.filter((pkg) =>
+      installedPackages.has(pkg.id)
+    ).length;
+  }, [gamingFpsDisablePackages, installedPackages]);
+
   const presetStats = React.useMemo(() => {
     const calc = (id: PresetId) => {
       const matched = packages.filter(
         (pkg) =>
-          (pkg.models === 'both' || pkg.models === model) &&
+          doesPackageMatchModel(pkg, model) &&
           pkg.safety !== 'critical' &&
           (id !== 'gaming-background' || pkg.safety === 'safe') &&
           pkg.presets.includes(id)
@@ -175,6 +287,7 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
       'ads-only': calc('ads-only'),
       recommended: calc('recommended'),
       'gaming-background': calc('gaming-background'),
+      'gaming-fps-disable': calc('gaming-fps-disable'),
       gaming: calc('gaming'),
       'gaming-extreme': calc('gaming-extreme'),
       'battery-max': calc('battery-max'),
@@ -182,16 +295,21 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
   }, [packages, model]);
 
   const handlePresetClick = async (preset: PresetId, label: string) => {
-    const isDisablePreset = preset === 'gaming-background';
+    const isDisablePreset =
+      preset === 'gaming-background' || preset === 'gaming-fps-disable';
     const isExtremePreset = preset === 'gaming-extreme';
     const stats = presetStats[preset];
+    const targetName = isUniversal ? 'perangkat Android Anda' : 'POCO M4 Pro';
     const confirmed = await confirmAction({
       title: `Terapkan Profil "${label}"?`,
-      message: isDisablePreset
-        ? `Sebanyak ${stats.count} layanan & aplikasi background MIUI yang aman akan otomatis dipilih untuk dinonaktifkan (Mode Disable) guna menstabilkan frame rate POCO M4 Pro.`
-        : isExtremePreset
-        ? `Sebanyak ${stats.count} paket bloatware & layanan opsional (termasuk Joyose, Scanner, System Apps Updater, SIM Activate, dan MIUI Wallpaper) akan otomatis dipilih ke mode Uninstall untuk ruang RAM & FPS maksimal.`
-        : `Pilihan paket Anda saat ini akan diganti dengan ${stats.count} paket kurasi dari profil ini dan mode diatur ke Uninstall.`,
+      message:
+        preset === 'gaming-fps-disable'
+          ? `Sebanyak ${stats.count} aplikasi & layanan background tidak penting (termasuk pembatas FPS seperti Joyose / GOS jika tersedia) akan otomatis dipilih ke mode Nonaktifkan (Disable) tanpa menghapus APK.`
+          : isDisablePreset
+          ? `Sebanyak ${stats.count} layanan & aplikasi background yang aman akan otomatis dipilih untuk dinonaktifkan (Mode Disable) guna menstabilkan frame rate ${targetName}.`
+          : isExtremePreset
+          ? `Sebanyak ${stats.count} paket bloatware & layanan opsional akan otomatis dipilih ke mode Uninstall untuk ruang RAM & FPS maksimal.`
+          : `Pilihan paket Anda saat ini akan diganti dengan ${stats.count} paket kurasi dari profil ini dan mode diatur ke Uninstall.`,
       confirmLabel: isDisablePreset
         ? 'Pilih & Mode Nonaktifkan'
         : 'Terapkan Profil',
@@ -202,13 +320,57 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
     onApplyPreset(preset);
     notifyQuickProcess(
       `Profil "${label}" Aktif`,
-      `Memilih ${stats.count} paket kurasi POCO M4 Pro...`,
+      `Memilih ${stats.count} paket kurasi ${isUniversal ? 'Multi-OEM' : 'POCO M4 Pro'}...`,
       isDisablePreset
         ? 'Mengatur mode Nonaktifkan (Disable)...'
         : 'Menyiapkan antrean debloat...',
       isDisablePreset
-        ? `${stats.count} paket background MIUI aman dipilih (Mode Nonaktifkan · hemat ~${stats.ramMb} MB RAM).`
+        ? `${stats.count} paket background dipilih (Mode Nonaktifkan · hemat ~${stats.ramMb} MB RAM).`
         : `${stats.count} paket kurasi dipilih (~${stats.ramMb} MB RAM).`
+    );
+  };
+
+  const handleRunGamingFpsDisableUsb = () => {
+    const targetIds = gamingFpsDisablePackages
+      .map((p) => p.id)
+      .filter((id) => isValidPackageId(id))
+      .filter((id) => !installedPackages || installedPackages.has(id));
+
+    if (targetIds.length === 0) {
+      notifyQuickProcess(
+        'Target Background Sudah Bersih',
+        'Memeriksa paket background gaming terpasang...',
+        'Tidak ada aplikasi target yang aktif.',
+        'Semua aplikasi background target pada profil ini sudah bersih atau belum terpasang.'
+      );
+      return;
+    }
+
+    setActivePreset('gaming-fps-disable');
+    onApplyPreset('gaming-fps-disable');
+
+    const commands = targetIds.flatMap((id) => [
+      `am force-stop ${id}`,
+      `pm disable-user --user 0 ${id}`,
+    ]);
+    onRunCommands(
+      `Optimasi FPS Gaming: Nonaktifkan ${targetIds.length} App Background`,
+      commands
+    );
+  };
+
+  const handleRestoreGamingFpsUsb = () => {
+    const targetIds = gamingFpsDisablePackages
+      .map((p) => p.id)
+      .filter((id) => isValidPackageId(id))
+      .filter((id) => !installedPackages || installedPackages.has(id));
+
+    if (targetIds.length === 0) return;
+
+    const commands = targetIds.map((id) => `pm enable ${id}`);
+    onRunCommands(
+      `Pulihkan ${targetIds.length} App Background Profil FPS`,
+      commands
     );
   };
 
@@ -249,19 +411,204 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
     <div className="space-y-5">
       {/* Hero Hardware Showcase & Presets */}
       <section className="bg-[#12161F] border border-slate-800/90 rounded-xl p-5 sm:p-6">
+        {/* Interactive Multi-Brand Compatibility Notification Bar */}
+        <div className="pb-4 mb-5 border-b border-slate-800/80 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <button
+              type="button"
+              aria-expanded={isCompatNoticeOpen}
+              onClick={handleToggleCompatNotice}
+              className={`group inline-flex items-center gap-2.5 px-3.5 py-2 rounded-lg border text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+                isCompatNoticeOpen
+                  ? 'border-emerald-400/70 bg-emerald-500/15 text-slate-50'
+                  : 'border-emerald-500/35 bg-emerald-500/[0.08] text-slate-100 hover:border-emerald-400/65 hover:bg-emerald-500/12'
+              }`}
+            >
+              <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
+                {!isCompatNoticeAck && (
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                )}
+                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400" />
+              </span>
+              <Bell className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span className="text-xs font-medium leading-snug">
+                <span className="font-semibold text-emerald-300">
+                  {!isCompatNoticeAck ? 'Baru · ' : ''}Dukungan Penuh Semua HP Android:
+                </span>{' '}
+                <span className="text-slate-200">
+                  Samsung, OPPO, vivo, Infinix, Xiaomi &amp; Pixel
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1 pl-2 ml-0.5 border-l border-emerald-500/30 text-[11px] font-semibold text-amber-300 whitespace-nowrap shrink-0">
+                <span>{isCompatNoticeOpen ? 'Tutup' : 'Pilih Merek'}</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                    isCompatNoticeOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </span>
+            </button>
+
+            <div className="flex items-center gap-2 text-xs text-slate-400">
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>
+                {deviceInfo
+                  ? `Terdeteksi: ${deviceInfo.modelName} (${
+                      deviceInfo.brand ||
+                      deviceInfo.manufacturer ||
+                      deviceInfo.detectedBrandId.toUpperCase()
+                    })`
+                  : 'WebUSB ADB Standar · Non-Root Lintas Merek'}
+              </span>
+            </div>
+          </div>
+
+          <AnimatePresence initial={false}>
+            {isCompatNoticeOpen && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                className="overflow-hidden"
+              >
+                <div className="rounded-xl border border-slate-800 bg-[#0B0E15] p-4 space-y-3.5">
+                  <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="text-xs font-semibold text-slate-100">
+                        Kompatibel dengan Perangkat Android Apa Pun (Android 8–16)
+                      </div>
+                      <p className="text-xs text-slate-400 max-w-3xl leading-relaxed">
+                        Saat kabel USB terhubung, sistem otomatis mengenali merek dan SoC perangkat Anda. Klik salah satu ekosistem di bawah untuk langsung menyaring daftar bloatware &amp; layanan background merek tersebut:
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {isUniversal && brandFilter !== 'all' && (
+                        <button
+                          type="button"
+                          onClick={() => handleQuickJumpBrand('all', 'Semua Merek')}
+                          className="px-2.5 py-1.5 text-[11px] font-semibold rounded-md border border-slate-700 bg-[#12161F] text-slate-200 hover:border-amber-400/70 transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          Semua Merek
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          acknowledgeCompatNotice();
+                          setIsCompatNoticeOpen(false);
+                        }}
+                        aria-label="Tutup panel kompatibilitas"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded-md border border-slate-800 bg-[#12161F] text-slate-400 hover:text-slate-100 hover:border-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <X className="w-3 h-3" />
+                        <span>Sembunyikan</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                    {[
+                      {
+                        id: 'samsung' as const,
+                        name: 'Samsung',
+                        os: 'One UI',
+                      },
+                      {
+                        id: 'oppo' as const,
+                        name: 'OPPO · Realme',
+                        os: 'ColorOS / OnePlus',
+                      },
+                      {
+                        id: 'vivo' as const,
+                        name: 'vivo · iQOO',
+                        os: 'Funtouch / OriginOS',
+                      },
+                      {
+                        id: 'transsion' as const,
+                        name: 'Infinix · Tecno',
+                        os: 'XOS / HiOS / Itel',
+                      },
+                      {
+                        id: 'xiaomi' as const,
+                        name: 'Xiaomi · POCO',
+                        os: 'MIUI / HyperOS',
+                      },
+                      {
+                        id: 'google' as const,
+                        name: 'Pixel · AOSP',
+                        os: 'Google Stock / Meta',
+                      },
+                    ].map((oem) => {
+                      const isSelected = isUniversal && brandFilter === oem.id;
+                      const isDetected = deviceInfo?.detectedBrandId === oem.id;
+                      return (
+                        <button
+                          key={oem.id}
+                          type="button"
+                          onClick={() => handleQuickJumpBrand(oem.id, oem.name)}
+                          className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer space-y-0.5 ${
+                            isSelected
+                              ? 'border-sky-400 bg-sky-400/12'
+                              : isDetected
+                              ? 'border-emerald-500/60 bg-emerald-500/10 hover:border-emerald-400'
+                              : 'border-slate-800 bg-[#12161F] hover:border-amber-400/60'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-xs font-semibold text-slate-100 truncate">
+                              {oem.name}
+                            </span>
+                            {isDetected && (
+                              <span className="text-[10px] font-mono text-emerald-400 shrink-0">
+                                USB
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-400 truncate">
+                            {oem.os} · {brandPackageCounts[oem.id]} paket
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
         <div className="grid grid-cols-1 lg:grid-cols-[1.2fr_0.95fr] gap-6 items-stretch">
           <div className="flex flex-col justify-between space-y-5">
             <div>
               <h1 className="text-2xl sm:text-3xl font-display font-bold text-slate-50 text-balance leading-tight">
                 Bersihkan Bloatware &amp; Iklan{' '}
-                <span className="text-amber-400">POCO M4 Pro</span>
+                <span className="text-amber-400">
+                  {isUniversal
+                    ? deviceInfo?.modelName || 'Semua HP Android'
+                    : 'POCO M4 Pro'}
+                </span>
               </h1>
               <p className="text-sm text-slate-300 mt-2 max-w-xl leading-relaxed">
-                Optimalkan performa MIUI &amp; HyperOS tanpa akses root. Pilih varian perangkat Anda dan terapkan profil kurasi aman anti-bootloop.
+                {isUniversal
+                  ? 'Kompatibel dengan Samsung One UI, OPPO/Realme, vivo/iQOO, Infinix/Tecno, Xiaomi/POCO, hingga Pixel tanpa akses root. Deteksi merek otomatis via USB & profil anti-bootloop.'
+                  : 'Optimalkan performa MIUI & HyperOS tanpa akses root. Pilih varian perangkat Anda atau aktifkan mode Universal untuk HP Android merek lain.'}
               </p>
 
               {/* Model Segmented Switch */}
-              <div className="mt-4 inline-flex p-1 bg-[#0B0E15] border border-slate-800 rounded-lg">
+              <div className="mt-4 inline-flex flex-wrap gap-1 p-1 bg-[#0B0E15] border border-slate-800 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => handleSelectModel('universal')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    model === 'universal'
+                      ? 'bg-sky-400 text-slate-950'
+                      : 'text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                  <span>Universal (Semua Android)</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => handleSelectModel('4g')}
@@ -292,11 +639,25 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
             {/* Model Spec unboxed line */}
             <div className="pt-3 border-t border-slate-800/80 space-y-1">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-300">
-                <span className="font-semibold text-slate-100">{spec.name}</span>
+                <span className="font-semibold text-slate-100">
+                  {isUniversal && deviceInfo ? deviceInfo.modelName : spec.name}
+                </span>
                 <span aria-hidden="true">·</span>
-                <span className="font-mono text-amber-400">{spec.codename}</span>
+                <span className="font-mono text-amber-400">
+                  {isUniversal && deviceInfo ? deviceInfo.deviceCodename : spec.codename}
+                </span>
                 <span aria-hidden="true">·</span>
-                <span>{spec.soc}</span>
+                <span>
+                  {isUniversal && deviceInfo ? deviceInfo.socDisplayName : spec.soc}
+                </span>
+                {deviceInfo && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-emerald-400 font-mono">
+                      Android {deviceInfo.androidVersion} · {deviceInfo.miuiVersion}
+                    </span>
+                  </>
+                )}
               </div>
               <p className="text-xs text-slate-400 leading-relaxed">
                 {spec.notes}
@@ -306,6 +667,7 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
 
           <PocoDeviceVisual
             model={model}
+            deviceInfo={deviceInfo}
             selectedCount={selectedIds.length}
             estimatedRamMb={estimatedRamMb}
             isUsbConnected={isUsbConnected}
@@ -414,7 +776,9 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
               onClick={() =>
                 handlePresetClick(
                   'gaming-background',
-                  'Gaming Background MIUI (Aman)'
+                  isUniversal
+                    ? 'Gaming Background OEM (Aman)'
+                    : 'Gaming Background MIUI (Aman)'
                 )
               }
               className={`text-left p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
@@ -426,14 +790,16 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-sm font-semibold text-slate-100">
-                    Gaming Background MIUI (Aman)
+                    {isUniversal
+                      ? 'Gaming Background OEM (Aman)'
+                      : 'Gaming Background MIUI (Aman)'}
                   </span>
                   {activePreset === 'gaming-background' && (
                     <Check className="w-4 h-4 text-emerald-400 shrink-0" />
                   )}
                 </div>
                 <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
-                  Otomatis memilih layanan background MIUI, iklan sistem, &amp; logger MTK yang aman dinonaktifkan (Mode Disable) untuk menjaga stabilitas FPS tanpa menghapus aplikasi harian.
+                  Otomatis memilih layanan background OEM, iklan sistem, &amp; logger bawaan yang aman dinonaktifkan (Mode Disable) untuk menjaga stabilitas FPS tanpa menghapus aplikasi harian.
                 </p>
               </div>
               <div className="mt-3 pt-2 border-t border-slate-800/70 text-[11px] font-mono text-emerald-300 tabular-nums">
@@ -499,11 +865,95 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
               </div>
             </button>
           </div>
+
+          {/* Dedicated FPS Gaming Auto-Disable Background Preset */}
+          <div
+            className={`mt-3 p-4 rounded-xl border transition-all flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 ${
+              activePreset === 'gaming-fps-disable'
+                ? 'border-amber-400 bg-amber-400/10'
+                : 'border-slate-800 bg-[#0D1018] hover:border-amber-500/50'
+            }`}
+          >
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <Gauge className="w-4 h-4 text-amber-400 shrink-0" />
+                <span className="text-sm font-semibold text-slate-100">
+                  Optimasi FPS Gaming (Auto-Disable Background)
+                </span>
+                {activePreset === 'gaming-fps-disable' && (
+                  <Check className="w-4 h-4 text-amber-400 shrink-0" />
+                )}
+              </div>
+              <p className="text-xs text-slate-400 mt-1.5 leading-relaxed max-w-3xl">
+                Otomatis menonaktifkan aplikasi background tidak penting, pelacak iklan, toko OEM, browser/news feed, dan pembatas frame rate (Joyose / Samsung GOS) via <code className="font-mono text-amber-300">pm disable-user</code> tanpa menghapus APK sehingga aman dan mudah diaktifkan ulang.
+              </p>
+              <div className="mt-2.5 text-[11px] font-mono text-amber-300 tabular-nums">
+                {presetStats['gaming-fps-disable'].count} paket background
+                {installedGamingFpsDisableCount !== null
+                  ? ` (${installedGamingFpsDisableCount} terpasang)`
+                  : ''}{' '}
+                · ~{presetStats['gaming-fps-disable'].ramMb} MB RAM · Mode Disable (Reversibel)
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  handlePresetClick(
+                    'gaming-fps-disable',
+                    'Optimasi FPS Gaming (Auto-Disable Background)'
+                  )
+                }
+                className={`px-3.5 py-2 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  activePreset === 'gaming-fps-disable'
+                    ? 'bg-amber-400 text-slate-950 border-amber-400'
+                    : 'bg-[#12161F] text-slate-100 border-slate-700 hover:border-amber-400/70'
+                }`}
+              >
+                {activePreset === 'gaming-fps-disable'
+                  ? 'Profil Terpilih (Mode Disable)'
+                  : 'Pilih ke Antrean Disable'}
+              </button>
+
+              {isUsbConnected ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={isExecuting}
+                    onClick={handleRunGamingFpsDisableUsb}
+                    className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-400 text-slate-950 hover:bg-emerald-300 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                  >
+                    Nonaktifkan Sekarang (USB)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isExecuting}
+                    onClick={handleRestoreGamingFpsUsb}
+                    className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-300 hover:text-slate-100 hover:border-slate-500 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap shrink-0"
+                  >
+                    Aktifkan Ulang
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onConnectUsb}
+                  className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-300 hover:text-amber-300 hover:border-amber-400/60 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Hubungkan USB untuk Eksekusi Langsung
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       </section>
 
       {/* Search, Category Filter & Package Table / Live App Inspector / App Diff Tracker */}
-      <section className="bg-[#12161F] border border-slate-800/90 rounded-xl overflow-hidden">
+      <section
+        ref={packageListSectionRef}
+        className="bg-[#12161F] border border-slate-800/90 rounded-xl overflow-hidden scroll-mt-20"
+      >
         <div className="px-4 sm:px-5 pt-4 pb-3 border-b border-slate-800 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 bg-[#0E121A]">
           <div className="flex flex-wrap p-1 bg-[#090B10] border border-slate-800 rounded-lg self-start gap-1">
             <button
@@ -515,7 +965,9 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
                   : 'text-slate-400 hover:text-slate-100'
               }`}
             >
-              Daftar Kurasi POCO M4 Pro
+              {isUniversal
+                ? 'Daftar Kurasi Multi-Merek'
+                : 'Daftar Kurasi POCO M4 Pro'}
             </button>
             <button
               type="button"
@@ -542,7 +994,9 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
           </div>
           <span className="text-xs text-slate-400">
             {viewMode === 'curated'
-              ? 'Daftar aman teruji khusus MIUI & HyperOS POCO M4 Pro'
+              ? isUniversal
+                ? 'Kurasi aman Samsung One UI, OPPO/Realme, vivo, Infinix, Xiaomi & Google'
+                : 'Daftar aman teruji khusus MIUI & HyperOS POCO M4 Pro'
               : viewMode === 'live'
               ? 'Pindai seluruh paket HP untuk Force Stop, Cache, & Batasi Background'
               : 'Bandingkan snapshot aplikasi sebelum & sesudah update sistem'}
@@ -638,10 +1092,44 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
             </div>
           </div>
 
+          {/* Brand Filter Bar when in Universal Multi-OEM mode */}
+          {isUniversal && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              {ANDROID_BRAND_FILTERS.map((b) => {
+                const active = brandFilter === b.id;
+                const isDetected =
+                  deviceInfo &&
+                  b.id !== 'all' &&
+                  deviceInfo.detectedBrandId === b.id;
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => setBrandFilter(b.id)}
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-sky-400 text-slate-950 font-semibold'
+                        : 'bg-[#0B0E15] text-slate-300 hover:text-slate-100 border border-slate-800'
+                    }`}
+                  >
+                    {b.shortLabel}
+                    {isDetected ? ' (HP Anda)' : ''}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {/* Category Filter Tabs */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
             {CATEGORY_TABS.map((tab) => {
               const active = category === tab.id;
+              const tabLabel =
+                isUniversal && tab.id === 'miui'
+                  ? 'Bloatware OEM'
+                  : isUniversal && tab.id === 'vendor'
+                  ? 'Sistem & Vendor'
+                  : tab.label;
               return (
                 <button
                   key={tab.id}
@@ -653,7 +1141,7 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
                       : 'bg-[#0B0E15] text-slate-400 hover:text-slate-100 border border-slate-800/80'
                   }`}
                 >
-                  {tab.label}
+                  {tabLabel}
                 </button>
               );
             })}
@@ -665,7 +1153,7 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
           <div className="px-5 py-3.5 bg-red-950/50 border-b border-red-900/60 flex items-start gap-2.5">
             <ShieldAlert className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
             <p className="text-xs text-red-200 leading-relaxed">
-              Daftar di bawah adalah komponen vital MIUI/HyperOS. Kotak centang dikunci pada mode Uninstall/Disable untuk mencegah bootloop pada POCO M4 Pro Anda. (Hanya bisa dipilih jika Anda berada di mode Restore.)
+              Daftar di bawah adalah komponen vital sistem Android/OEM. Kotak centang dikunci pada mode Uninstall/Disable untuk mencegah bootloop pada perangkat Anda. (Hanya bisa dipilih jika Anda berada di mode Restore.)
             </p>
           </div>
         )}

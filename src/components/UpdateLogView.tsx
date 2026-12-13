@@ -92,7 +92,7 @@ export const UpdateLogView: React.FC = () => {
                 Log Update Fitur Aplikasi
               </h1>
               <p className="text-sm text-slate-300 mt-1 max-w-2xl">
-                Catatan lengkap seluruh fitur yang telah dibangun sejak rilis awal hingga pembaruan terbaru pada POCO M4 Pro Debloater.
+                Catatan lengkap seluruh fitur yang telah dibangun sejak rilis awal hingga pembaruan terbaru pada Android Debloater Pro.
               </p>
             </div>
 

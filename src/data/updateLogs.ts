@@ -27,6 +27,52 @@ export const UPDATE_CATEGORIES: Array<'Semua' | UpdateCategory> = [
 ];
 
 export const UPDATE_LOGS: UpdateLogItem[] = [
+  // === v2.30 ===
+  {
+    id: 'v2.30-android-debloater-pro-universal-rebrand',
+    version: 'v2.30',
+    batchTitle: 'Rebrand Android Debloater Pro & Kompatibilitas Bawaan Semua HP Android',
+    category: 'UI & Keamanan',
+    title: 'Identitas Baru Android Debloater Pro & Mode Universal Multi-Merek sebagai Default',
+    description:
+      'Menyesuaikan nama dan seluruh antarmuka aplikasi menjadi Android Debloater Pro serta menjadikan mode Universal Multi-Merek sebagai bawaan awal agar langsung siap dipakai di semua HP Android (Samsung, OPPO, Realme, OnePlus, vivo, iQOO, Infinix, Tecno, Xiaomi/POCO/Redmi, hingga Pixel/AOSP) dengan opsi profil khusus M4 Pro 4G/5G tetap tersedia.',
+    highlights: [
+      'Identitas & branding baru Android Debloater Pro pada header, footer, manifest PWA, meta halaman HTML, layar kunci PIN, skrip .BAT/.SH, dan Tema Studio',
+      'Mode awal otomatis Universal (Semua Android) lengkap dengan urutan tab profil utama dan panduan USB Debugging multi-merek (One UI, ColorOS, Funtouch OS, XOS, MIUI/HyperOS, Pixel/AOSP)',
+      'Badge notifikasi interaktif di PackageManager yang menampilkan dukungan penuh Samsung, OPPO, vivo, Infinix, Xiaomi & Pixel lengkap dengan tombol filter cepat per merek',
+      'Netralisasi seluruh pesan dialog, ekspor inventaris, tangkapan layar, monitor baterai/RAM/thermal, dan pemblokir iklan Private DNS agar akurat di semua merek dan tipe HP Android',
+    ],
+  },
+  // === v2.29 ===
+  {
+    id: 'v2.29-package-manager-gaming-fps-auto-disable',
+    version: 'v2.29',
+    batchTitle: 'Preset Optimasi FPS Gaming (Auto-Disable Background)',
+    category: 'Optimasi & Layar',
+    title: 'Preset PackageManager Khusus Menonaktifkan Aplikasi Background Tidak Penting untuk FPS Game Maksimal',
+    description:
+      'Menambahkan profil kurasi baru di tab PackageManager yang secara otomatis menargetkan layanan background berat, toko OEM, pelacak iklan, serta pembatas performa seperti Joyose dan Samsung GOS dalam Mode Disable yang aman dan reversibel.',
+    highlights: [
+      'Kartu preset Optimasi FPS Gaming (Auto-Disable Background) otomatis memilih paket background non-esensial lintas POCO M4 Pro maupun mode Universal Android dan mengatur antrean ke Mode Disable (pm disable-user --user 0)',
+      'Eksekusi 1-klik langsung via WebUSB (force-stop + pm disable-user) untuk aplikasi background yang terpasang di HP beserta tombol Aktifkan Ulang (pm enable) setelah selesai bermain game',
+      'Tetap melindungi komponen sistem kritis dan aplikasi harian inti agar perangkat bebas risiko bootloop dan mudah dipulihkan kapan saja',
+    ],
+  },
+  // === v2.28 ===
+  {
+    id: 'v2.28-universal-android-multi-brand-spyware-audit',
+    version: 'v2.28',
+    batchTitle: 'Mode Android Universal Multi-Merek, Audit Spyware & Optimizer 60–144Hz',
+    category: 'WebUSB & Inti',
+    title: 'Kompatibel Semua HP Android (Samsung, OPPO/Realme, vivo, Infinix) + Pemindai APK Berbahaya & Izin Tersembunyi',
+    description:
+      'Memperluas aplikasi dari khusus POCO M4 Pro menjadi utilitas Android Universal Multi-Merek dengan deteksi merek/chipset otomatis via WebUSB, katalog bloatware 6 OEM, pemindai Spyware & Izin Tersembunyi AppOps, serta pengatur Refresh Rate 60–144Hz lintas merek.',
+    highlights: [
+      'Mode Universal Multi-Merek + Deteksi Otomatis WebUSB: otomatis mengenali HP Samsung (One UI), OPPO/Realme/OnePlus (ColorOS), vivo/iQOO (Funtouch OS), Infinix/Tecno/Itel (XOS/HiOS), Xiaomi/POCO/Redmi, hingga Android Stock beserta chipset (Snapdragon/MediaTek/Exynos/Tensor)',
+      'Audit Spyware & Izin Tersembunyi (Optimasi → Audit Spyware & Izin): mendeteksi APK sideload dari luar Play Store, layanan Accessibility aktif, dan izin berisiko (Kamera, Mikrofon, GPS, Overlay, SMS, Install APK) lengkap dengan grafik Recharts dan cabut izin 1-klik',
+      'Pengatur Refresh Rate Universal 60 / 90 / 120 / 144Hz & Diagnostik Lintas Merek: ubah refresh rate, animasi 0.5x, AdGuard DNS, kode rahasia *#*#4636#*#* & *#0*# (Samsung), dan lindungi perintah khusus MIUI agar aman dijalankan di HP non-Xiaomi',
+    ],
+  },
   // === v2.27 ===
   {
     id: 'v2.27-game-overlay-hardware-test-all-in-one-bundle',

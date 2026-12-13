@@ -12,6 +12,7 @@ import {
   Usb,
 } from 'lucide-react';
 import {
+  AdbDeviceInfo,
   DeviceSensorEntry,
   verifyImeiLuhn,
   WarrantyImeiInfo,
@@ -20,6 +21,7 @@ import { HardwareTestAndSensorPanel } from './HardwareTestAndSensorPanel';
 import { useProcessNotification } from './ProcessNotificationContext';
 
 interface WarrantyImeiPanelProps {
+  deviceInfo?: AdbDeviceInfo | null;
   isUsbConnected: boolean;
   isExecuting: boolean;
   warrantyInfo: WarrantyImeiInfo | null;
@@ -33,6 +35,7 @@ interface WarrantyImeiPanelProps {
 }
 
 export const WarrantyImeiPanel: React.FC<WarrantyImeiPanelProps> = ({
+  deviceInfo = null,
   isUsbConnected,
   isExecuting,
   warrantyInfo,
@@ -131,7 +134,7 @@ export const WarrantyImeiPanel: React.FC<WarrantyImeiPanelProps> = ({
               <span>Cek Identitas IMEI, SKU Resmi &amp; Status Bootloader Garansi</span>
             </h2>
             <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-              Membaca IMEI 1/2, Nomor Seri (S/N), kode wilayah SKU (<code className="font-mono text-amber-300">_id_global</code> vs regional lain), serta status kunci bootloader untuk memastikan unit POCO M4 Pro memenuhi syarat garansi resmi.
+              Membaca IMEI 1/2, Nomor Seri (S/N), kode wilayah SKU (<code className="font-mono text-amber-300">_id_global</code> vs regional lain), serta status kunci bootloader untuk memastikan unit perangkat Android Anda memenuhi syarat garansi resmi.
             </p>
           </div>
 
@@ -509,6 +512,7 @@ export const WarrantyImeiPanel: React.FC<WarrantyImeiPanelProps> = ({
 
       {/* Hardware Diagnostic & Sensor Inspector */}
       <HardwareTestAndSensorPanel
+        deviceInfo={deviceInfo}
         isUsbConnected={isUsbConnected}
         isExecuting={isExecuting}
         sensors={sensors}

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'motion/react';
+import { motion, MotionConfig } from 'motion/react';
 import {
   BatteryCharging,
   Clock,
@@ -320,7 +320,8 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
   };
 
   return (
-    <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
+    <MotionConfig reducedMotion="user">
+      <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
       <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 pb-3 border-b border-slate-800/80">
         <div>
           <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
@@ -334,10 +335,10 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
             </span>
           </div>
           <h3 className="text-base font-semibold text-slate-100 mt-1">
-            Grafik Kecepatan Pengisian 33W Turbo Charge (Watt, Arus &amp; Suhu)
+            Grafik Kecepatan Pengisian &amp; Turbo Charge (Watt, Arus &amp; Suhu)
           </h3>
           <p className="text-xs text-slate-400 mt-1 max-w-3xl leading-relaxed">
-            Pantau daya pengisian real-time dari sensor kernel baterai dan USB PMIC POCO M4 Pro untuk mengecek apakah adapter kabel/charger mencapai target 33W Mi Turbo Charge serta memantau suhu pengisian agar baterai tetap awet.
+            Pantau daya pengisian real-time dari sensor kernel baterai dan USB PMIC perangkat Android Anda untuk mengecek kestabilan output adapter/kabel charger serta memantau suhu pengisian agar baterai tetap awet.
           </p>
         </div>
 
@@ -411,12 +412,24 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
 
       {/* Live KPI Readout */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="rounded-lg border border-slate-800 bg-[#0B0E15] p-3.5 space-y-1">
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.26, delay: 0, ease: [0.16, 1, 0.3, 1] }}
+          whileHover={{
+            y: -3,
+            scale: 1.012,
+            transition: { type: 'spring', stiffness: 420, damping: 26 },
+          }}
+          whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+          className="group relative overflow-hidden rounded-lg border border-slate-800 bg-[#0B0E15] p-3.5 space-y-1 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-amber-400/50 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(245,158,11,0.22)]"
+        >
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-amber-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
           <div className="flex items-center justify-between text-[11px] text-slate-400">
             <span>Daya Pengisian</span>
-            <Zap className="w-3.5 h-3.5 text-amber-400" />
+            <Zap className="w-3.5 h-3.5 text-amber-400 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3" />
           </div>
-          <div className="text-xl font-display font-bold font-mono tabular-nums text-amber-300">
+          <div className="text-xl font-display font-bold font-mono tabular-nums text-amber-300 transition-colors duration-200 group-hover:text-amber-200">
             {latest?.wattageW !== null && latest?.wattageW !== undefined
               ? `${latest.wattageW.toFixed(1)} W`
               : '-'}
@@ -424,14 +437,26 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
           <div className="text-[11px] text-slate-400 truncate">
             {latest?.chargeProtocol ?? 'Belum disampel'}
           </div>
-        </div>
+        </motion.div>
 
-        <div className="rounded-lg border border-slate-800 bg-[#0B0E15] p-3.5 space-y-1">
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.26, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
+          whileHover={{
+            y: -3,
+            scale: 1.012,
+            transition: { type: 'spring', stiffness: 420, damping: 26 },
+          }}
+          whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+          className="group relative overflow-hidden rounded-lg border border-slate-800 bg-[#0B0E15] p-3.5 space-y-1 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-sky-400/50 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(56,189,248,0.22)]"
+        >
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-sky-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
           <div className="flex items-center justify-between text-[11px] text-slate-400">
             <span>Arus &amp; Tegangan</span>
-            <Gauge className="w-3.5 h-3.5 text-sky-400" />
+            <Gauge className="w-3.5 h-3.5 text-sky-400 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3" />
           </div>
-          <div className="text-xl font-display font-bold font-mono tabular-nums text-slate-100">
+          <div className="text-xl font-display font-bold font-mono tabular-nums text-slate-100 transition-colors duration-200 group-hover:text-white">
             {latest?.currentMa !== null && latest?.currentMa !== undefined
               ? `${latest.currentMa} mA`
               : '-'}
@@ -441,14 +466,26 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
               ? `${(latest.voltageMv / 1000).toFixed(2)} V · ${latest.usbTypeRaw}`
               : 'Menunggu bacaan USB/AC'}
           </div>
-        </div>
+        </motion.div>
 
-        <div className="rounded-lg border border-slate-800 bg-[#0B0E15] p-3.5 space-y-1">
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.26, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
+          whileHover={{
+            y: -3,
+            scale: 1.012,
+            transition: { type: 'spring', stiffness: 420, damping: 26 },
+          }}
+          whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+          className="group relative overflow-hidden rounded-lg border border-slate-800 bg-[#0B0E15] p-3.5 space-y-1 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-emerald-500/45 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(16,185,129,0.22)]"
+        >
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-emerald-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
           <div className="flex items-center justify-between text-[11px] text-slate-400">
             <span>Level &amp; Kesehatan</span>
-            <BatteryCharging className="w-3.5 h-3.5 text-emerald-400" />
+            <BatteryCharging className="w-3.5 h-3.5 text-emerald-400 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3" />
           </div>
-          <div className="text-xl font-display font-bold font-mono tabular-nums text-emerald-400">
+          <div className="text-xl font-display font-bold font-mono tabular-nums text-emerald-400 transition-colors duration-200 group-hover:text-emerald-300">
             {latest?.level !== null && latest?.level !== undefined
               ? `${latest.level}%`
               : '-'}
@@ -463,14 +500,26 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
               ? `Health ${latest.healthPercent}% (~${latest.estimatedFullMah ?? '-'} mAh)`
               : `Desain ${latest?.designCapacityMah ?? 5000} mAh`}
           </div>
-        </div>
+        </motion.div>
 
-        <div className="rounded-lg border border-slate-800 bg-[#0B0E15] p-3.5 space-y-1">
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.26, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
+          whileHover={{
+            y: -3,
+            scale: 1.012,
+            transition: { type: 'spring', stiffness: 420, damping: 26 },
+          }}
+          whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+          className="group relative overflow-hidden rounded-lg border border-slate-800 bg-[#0B0E15] p-3.5 space-y-1 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-red-400/45 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(248,113,113,0.2)]"
+        >
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-red-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
           <div className="flex items-center justify-between text-[11px] text-slate-400">
             <span>Suhu &amp; Siklus</span>
-            <Flame className="w-3.5 h-3.5 text-red-400" />
+            <Flame className="w-3.5 h-3.5 text-red-400 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3" />
           </div>
-          <div className="text-xl font-display font-bold font-mono tabular-nums text-slate-100">
+          <div className="text-xl font-display font-bold font-mono tabular-nums text-slate-100 transition-colors duration-200 group-hover:text-white">
             {latest?.batteryTempC !== null && latest?.batteryTempC !== undefined
               ? `${latest.batteryTempC.toFixed(1)} °C`
               : '-'}
@@ -481,7 +530,7 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
               ? `${latest.cycleCount}x`
               : '-'}
           </div>
-        </div>
+        </motion.div>
       </div>
 
       {/* Mode & Window Controls */}
@@ -535,7 +584,7 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
             Belum ada data kurva pengisian daya yang terekam.
           </p>
           <p className="text-[11px] text-slate-500 max-w-md mx-auto">
-            Hubungkan POCO M4 Pro via USB atau Wi-Fi ADB, colokkan charger (atau gunakan USB port berdaya tinggi), lalu klik <strong className="text-amber-300">Pantau Live 33W</strong>.
+            Hubungkan perangkat Android Anda via USB atau Wi-Fi ADB, colokkan charger (atau gunakan USB port berdaya tinggi), lalu klik <strong className="text-amber-300">Pantau Live 33W</strong>.
           </p>
         </div>
       ) : (
@@ -815,5 +864,6 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
         </motion.div>
       )}
     </div>
+    </MotionConfig>
   );
 };

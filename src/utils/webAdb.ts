@@ -84,6 +84,15 @@ interface NavigatorWithUsb {
   };
 }
 
+export type DetectedAndroidBrand =
+  | 'xiaomi'
+  | 'samsung'
+  | 'oppo'
+  | 'vivo'
+  | 'transsion'
+  | 'google'
+  | 'other';
+
 export interface AdbDeviceInfo {
   productName: string;
   serial: string;
@@ -91,6 +100,56 @@ export interface AdbDeviceInfo {
   modelName: string;
   androidVersion: string;
   miuiVersion: string;
+  brand: string;
+  manufacturer: string;
+  platform: string;
+  hardware: string;
+  detectedBrandId: DetectedAndroidBrand;
+  isXiaomiFamily: boolean;
+  socDisplayName: string;
+}
+
+export function detectAndroidBrandFromProps(
+  brandRaw: string,
+  manufacturerRaw: string,
+  modelRaw: string
+): DetectedAndroidBrand {
+  const combined = `${brandRaw} ${manufacturerRaw} ${modelRaw}`.toLowerCase();
+  if (/(xiaomi|poco|redmi|blackshark)/i.test(combined)) return 'xiaomi';
+  if (/(samsung|galaxy)/i.test(combined)) return 'samsung';
+  if (/(oppo|realme|oneplus|oplus)/i.test(combined)) return 'oppo';
+  if (/(vivo|iqoo)/i.test(combined)) return 'vivo';
+  if (/(infinix|tecno|itel|transsion)/i.test(combined)) return 'transsion';
+  if (/(google|pixel)/i.test(combined)) return 'google';
+  return 'other';
+}
+
+export function detectSocDisplayName(
+  platformRaw: string,
+  hardwareRaw: string,
+  codenameRaw: string
+): string {
+  const combined = `${platformRaw} ${hardwareRaw} ${codenameRaw}`.toLowerCase();
+  if (/(fleur|miel|mt6781)/i.test(combined)) return 'MediaTek Helio G96';
+  if (/(evergreen|mt6833)/i.test(combined)) return 'MediaTek Dimensity 810';
+  if (/(mt6\d{3}|mt8\d{3}|mediatek)/i.test(combined)) {
+    const mtMatch = combined.match(/mt\d{4}[a-z]?/i);
+    return mtMatch ? `MediaTek (${mtMatch[0].toUpperCase()})` : 'MediaTek SoC';
+  }
+  if (/(qcom|qualcomm|sm\d{4}|sdm\d+|msm\d+|lahaina|taro|kalama|pineapple|kona|bengal|trinket)/i.test(combined)) {
+    const qMatch = combined.match(/sm\d{4}/i);
+    return qMatch ? `Qualcomm Snapdragon (${qMatch[0].toUpperCase()})` : 'Qualcomm Snapdragon';
+  }
+  if (/(exynos|s5e\d+|universal\d+)/i.test(combined)) {
+    return 'Samsung Exynos';
+  }
+  if (/(gs\d{3}|tensor|zuma|cloudripper|oriole|cheetah)/i.test(combined)) {
+    return 'Google Tensor';
+  }
+  if (/(unisoc|ums\d+|sp\d+)/i.test(combined)) {
+    return 'UNISOC SoC';
+  }
+  return platformRaw ? platformRaw.toUpperCase() : 'Android SoC';
 }
 
 interface AdbPacket {
@@ -511,7 +570,7 @@ export class WebAdbClient {
           await this.writePacket(CMD_AUTH, AUTH_SIGNATURE, 0, sig);
         } else {
           onStatus?.(
-            'Menunggu persetujuan "Izinkan USB Debugging" di layar POCO M4 Pro Anda...'
+            'Menunggu persetujuan "Izinkan USB Debugging" di layar perangkat Android Anda...'
           );
           const pubBytes = encoder.encode(rsaKey.adbPublicKey);
           await this.writePacket(CMD_AUTH, AUTH_RSAPUBLICKEY, 0, pubBytes);
@@ -523,7 +582,7 @@ export class WebAdbClient {
 
     onStatus?.('Membaca informasi perangkat...');
     const propsOutput = await this.shell(
-      'echo "DEVICE=$(getprop ro.product.device)"; echo "MODEL=$(getprop ro.product.model)"; echo "ANDROID=$(getprop ro.build.version.release)"; echo "MIUI=$(getprop ro.miui.ui.version.name)"'
+      'echo "DEVICE=$(getprop ro.product.device)"; echo "MODEL=$(getprop ro.product.model)"; echo "BRAND=$(getprop ro.product.brand)"; echo "MANUFACTURER=$(getprop ro.product.manufacturer)"; echo "ANDROID=$(getprop ro.build.version.release)"; echo "MIUI=$(getprop ro.miui.ui.version.name)"; echo "ONEUI=$(getprop ro.build.version.oneui)"; echo "OPPOROM=$(getprop ro.build.version.opporom)"; echo "VIVOOS=$(getprop ro.vivo.os.version)"; echo "PLATFORM=$(getprop ro.board.platform)"; echo "HARDWARE=$(getprop ro.hardware)"'
     );
 
     const parseProp = (key: string) => {
@@ -531,13 +590,41 @@ export class WebAdbClient {
       return match ? match[1].trim() : '';
     };
 
+    const codename = parseProp('DEVICE') || 'unknown';
+    const modelName = parseProp('MODEL') || device.productName || 'Android Device';
+    const brand = parseProp('BRAND') || device.manufacturerName || '';
+    const manufacturer = parseProp('MANUFACTURER') || brand || '';
+    const platform = parseProp('PLATFORM');
+    const hardware = parseProp('HARDWARE');
+    const miuiRaw = parseProp('MIUI');
+    const oneUiRaw = parseProp('ONEUI');
+    const oppoRomRaw = parseProp('OPPOROM');
+    const vivoOsRaw = parseProp('VIVOOS');
+    const detectedBrandId = detectAndroidBrandFromProps(brand, manufacturer, modelName);
+    const isXiaomiFamily = detectedBrandId === 'xiaomi';
+
+    let uiLabel = miuiRaw || '';
+    if (!uiLabel && oneUiRaw) uiLabel = `One UI (${oneUiRaw})`;
+    if (!uiLabel && oppoRomRaw) uiLabel = `ColorOS / Realme UI (${oppoRomRaw})`;
+    if (!uiLabel && vivoOsRaw) uiLabel = `Funtouch / OriginOS (${vivoOsRaw})`;
+    if (!uiLabel) {
+      uiLabel = isXiaomiFamily ? 'MIUI / HyperOS' : `Android ${parseProp('ANDROID') || '-'}`;
+    }
+
     return {
-      productName: device.productName || 'POCO / Xiaomi Device',
+      productName: device.productName || modelName || 'Android Device',
       serial: device.serialNumber || '-',
-      deviceCodename: parseProp('DEVICE') || 'unknown',
-      modelName: parseProp('MODEL') || device.productName || 'Android Device',
+      deviceCodename: codename,
+      modelName,
       androidVersion: parseProp('ANDROID') || '-',
-      miuiVersion: parseProp('MIUI') || 'MIUI/HyperOS',
+      miuiVersion: uiLabel,
+      brand: brand || manufacturer || '-',
+      manufacturer: manufacturer || brand || '-',
+      platform,
+      hardware,
+      detectedBrandId,
+      isXiaomiFamily,
+      socDisplayName: detectSocDisplayName(platform, hardware, codename),
     };
   }
 
@@ -977,7 +1064,7 @@ export class WebAdbClient {
     }
     const remoteTar = `/data/local/tmp/poco_restore_data_${Date.now()}.tar`;
     try {
-      onProgress?.(`Mengirim arsip data ${packageId} ke POCO M4 Pro...`);
+      onProgress?.(`Mengirim arsip data ${packageId} ke perangkat Android...`);
       await this.pushFile(remoteTar, archiveData, (bytes) => {
         onProgress?.(
           `Mengirim data ${packageId}: ${(bytes / (1024 * 1024)).toFixed(1)} MB...`
@@ -1415,7 +1502,7 @@ export class WebAdbClient {
     const quoted = safeRelItems.map((item) => `"${item}"`).join(' ');
 
     try {
-      onProgress?.(`Mengarsipkan ${safeRelItems.length} item di POCO M4 Pro...`);
+      onProgress?.(`Mengarsipkan ${safeRelItems.length} item di perangkat Android...`);
       const tarOut = await this.shell(
         `tar -cf "${remoteTar}" -C "${safeBase}" ${quoted}`
       );
@@ -2735,7 +2822,7 @@ export class WebAdbClient {
 
     try {
       onProgress?.(
-        `Merekam layar POCO M4 Pro (${sec} detik · ${mbps} Mbps)...`
+        `Merekam layar perangkat Android (${sec} detik · ${mbps} Mbps)...`
       );
       await this.shell(
         `screenrecord --time-limit ${sec} --bit-rate ${bitRate}${sizeArg} "${remoteMp4}"`
@@ -3055,7 +3142,7 @@ export class WebAdbClient {
       const out = await this.shell(
         `monkey -p ${val} -c android.intent.category.LAUNCHER 1`
       );
-      return out || `Aplikasi ${val} dibuka di layar POCO M4 Pro.`;
+      return out || `Aplikasi ${val} dibuka di layar perangkat Android.`;
     }
 
     if (payload.type === 'url') {
@@ -3757,6 +3844,185 @@ export class WebAdbClient {
     return sensors;
   }
 
+  public async scanInstalledAppPermissionsAudit(): Promise<SpywareRiskEntry[]> {
+    const raw = await this.shell(
+      [
+        'echo "===USERPKGS==="',
+        'pm list packages -i -3 2>/dev/null || pm list packages -3 2>/dev/null || true',
+        'echo "===ACCESS==="',
+        'settings get secure enabled_accessibility_services 2>/dev/null || true',
+        'for op in SYSTEM_ALERT_WINDOW REQUEST_INSTALL_PACKAGES CAMERA RECORD_AUDIO FINE_LOCATION READ_SMS READ_CONTACTS; do echo "===OP:$op==="; cmd appops query-op --user 0 $op allow 2>/dev/null || appops query-op $op allow 2>/dev/null || true; done',
+      ].join('; ')
+    );
+
+    const sectionMatch = (marker: string): string => {
+      const escaped = marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`===${escaped}===([\\s\\S]*?)(?====(?:USERPKGS|ACCESS|OP:[A-Z_]+)===|$)`);
+      return (raw.match(re)?.[1] ?? '').trim();
+    };
+
+    const userPkgsRaw = sectionMatch('USERPKGS');
+    const accessRaw = sectionMatch('ACCESS');
+
+    const parseOpSet = (opName: string): Set<string> => {
+      const block = sectionMatch(`OP:${opName}`);
+      const set = new Set<string>();
+      for (const line of block.split(/\r?\n/)) {
+        const cleaned = line.trim().replace(/^package:/i, '').split(/\s+/)[0];
+        if (cleaned && isValidPackageId(cleaned)) {
+          set.add(cleaned);
+        }
+      }
+      return set;
+    };
+
+    const overlaySet = parseOpSet('SYSTEM_ALERT_WINDOW');
+    const installPkgSet = parseOpSet('REQUEST_INSTALL_PACKAGES');
+    const cameraSet = parseOpSet('CAMERA');
+    const micSet = parseOpSet('RECORD_AUDIO');
+    const locationSet = parseOpSet('FINE_LOCATION');
+    const smsSet = parseOpSet('READ_SMS');
+    const contactsSet = parseOpSet('READ_CONTACTS');
+
+    const accessibilitySet = new Set<string>();
+    if (accessRaw && !/^null$/i.test(accessRaw)) {
+      for (const item of accessRaw.split(':')) {
+        const pkg = item.split('/')[0]?.trim();
+        if (pkg && isValidPackageId(pkg)) {
+          accessibilitySet.add(pkg);
+        }
+      }
+    }
+
+    const oemStorePackages = new Set([
+      'com.xiaomi.market',
+      'com.xiaomi.mipicks',
+      'com.sec.android.app.samsungapps',
+      'com.heytap.market',
+      'com.oppo.market',
+      'com.vivo.appstore',
+      'com.transsion.palmstore',
+      'com.afmobi.palmplay',
+      'com.huawei.appmarket',
+      'com.amazon.venezia',
+    ]);
+
+    const entries: SpywareRiskEntry[] = [];
+    const seen = new Set<string>();
+
+    for (const rawLine of userPkgsRaw.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line.startsWith('package:')) continue;
+      const pkgMatch = line.match(/^package:([^\s]+)/);
+      if (!pkgMatch) continue;
+      const pkgId = pkgMatch[1].trim();
+      if (!isValidPackageId(pkgId) || seen.has(pkgId)) continue;
+      seen.add(pkgId);
+
+      const instMatch = line.match(/installer=([^\s]+)/);
+      const rawInst = instMatch ? instMatch[1].trim() : '';
+      const installerPackage =
+        !rawInst || rawInst === 'null' ? null : rawInst;
+
+      let installerCategory: SpywareRiskEntry['installerCategory'] =
+        'sideloaded';
+      let installerLabel = 'Sideload / APK Eksternal';
+
+      if (installerPackage === 'com.android.vending') {
+        installerCategory = 'play_store';
+        installerLabel = 'Google Play Store';
+      } else if (installerPackage && oemStorePackages.has(installerPackage)) {
+        installerCategory = 'oem_store';
+        installerLabel = `Toko Bawaan (${installerPackage})`;
+      } else if (installerPackage) {
+        installerCategory = 'sideloaded';
+        if (/whatsapp/i.test(installerPackage)) {
+          installerLabel = 'Sideload via WhatsApp';
+        } else if (/telegram/i.test(installerPackage)) {
+          installerLabel = 'Sideload via Telegram';
+        } else if (/chrome|browser|opera|firefox|phoenix/i.test(installerPackage)) {
+          installerLabel = `Sideload via Browser (${installerPackage})`;
+        } else if (/packageinstaller|files|documentsui/i.test(installerPackage)) {
+          installerLabel = 'Sideload Installer Lokal (APK)';
+        } else {
+          installerLabel = `Sumber: ${installerPackage}`;
+        }
+      }
+
+      const overlay = overlaySet.has(pkgId);
+      const accessibility = accessibilitySet.has(pkgId);
+      const installPackages = installPkgSet.has(pkgId);
+      const camera = cameraSet.has(pkgId);
+      const microphone = micSet.has(pkgId);
+      const location = locationSet.has(pkgId);
+      const readSmsOrContacts = smsSet.has(pkgId) || contactsSet.has(pkgId);
+
+      let riskScore = 0;
+      const activeRiskFlags: string[] = [];
+
+      if (accessibility) {
+        riskScore += 45;
+        activeRiskFlags.push('Layanan Aksesibilitas Aktif (Kontrol Layar)');
+      }
+      if (installerCategory === 'sideloaded') {
+        riskScore += 30;
+        activeRiskFlags.push('Diinstal di Luar Play Store (APK Eksternal)');
+      }
+      if (overlay) {
+        riskScore += 20;
+        activeRiskFlags.push('Izin Overlay Layar (Tampil di Atas Aplikasi)');
+      }
+      if (installPackages) {
+        riskScore += 20;
+        activeRiskFlags.push('Dapat Memasang APK Lain');
+      }
+      if (readSmsOrContacts) {
+        riskScore += 20;
+        activeRiskFlags.push('Akses Baca SMS / Kontak');
+      }
+      if (camera) {
+        riskScore += 10;
+        activeRiskFlags.push('Akses Kamera');
+      }
+      if (microphone) {
+        riskScore += 12;
+        activeRiskFlags.push('Akses Mikrofon');
+      }
+      if (location) {
+        riskScore += 10;
+        activeRiskFlags.push('Akses Lokasi GPS Presisi');
+      }
+
+      const riskLevel: SpywareRiskEntry['riskLevel'] =
+        riskScore >= 50 || (accessibility && installerCategory === 'sideloaded')
+          ? 'high'
+          : riskScore >= 25
+          ? 'medium'
+          : 'low';
+
+      entries.push({
+        packageId: pkgId,
+        installerPackage,
+        installerCategory,
+        installerLabel,
+        riskLevel,
+        riskScore: Math.min(100, riskScore),
+        permissions: {
+          overlay,
+          accessibility,
+          installPackages,
+          camera,
+          microphone,
+          location,
+          readSmsOrContacts,
+        },
+        activeRiskFlags,
+      });
+    }
+
+    return entries.sort((a, b) => b.riskScore - a.riskScore || a.packageId.localeCompare(b.packageId));
+  }
+
   public async getNetworkSignalAndUsage(): Promise<NetworkSignalUsageInfo> {
     const raw = await this.shell(
       [
@@ -4259,7 +4525,7 @@ export class WebAdbClient {
     const status = await this.getShizukuStatus();
     if (!status.installed) {
       throw new Error(
-        'Aplikasi Shizuku (moe.shizuku.privileged.api) belum terpasang di POCO M4 Pro.'
+        'Aplikasi Shizuku (moe.shizuku.privileged.api) belum terpasang di perangkat Android.'
       );
     }
 
@@ -5021,3 +5287,27 @@ export function buildRestoreCommandsFromSnapshot(
 
   return cmds;
 }
+
+export interface SpywareRiskEntry {
+  packageId: string;
+  installerPackage: string | null;
+  installerCategory: 'play_store' | 'oem_store' | 'sideloaded' | 'system_or_unknown';
+  installerLabel: string;
+  riskLevel: 'high' | 'medium' | 'low';
+  riskScore: number;
+  permissions: {
+    overlay: boolean;
+    accessibility: boolean;
+    installPackages: boolean;
+    camera: boolean;
+    microphone: boolean;
+    location: boolean;
+    readSmsOrContacts: boolean;
+  };
+  activeRiskFlags: string[];
+}
+
+export interface SpywareAuditMethodMixin {
+  scanInstalledAppPermissionsAudit(): Promise<SpywareRiskEntry[]>;
+}
+

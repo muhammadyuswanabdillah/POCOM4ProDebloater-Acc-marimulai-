@@ -28,8 +28,8 @@ import {
   ZapOff,
 } from 'lucide-react';
 import {
+  ALL_CURATED_PACKAGES,
   COMMON_BACKGROUND_TARGETS,
-  POCO_PACKAGES,
 } from '../data/pocoPackages';
 import { isValidPackageId } from '../utils/security';
 import {
@@ -183,7 +183,7 @@ export const BackgroundWakelockAuditPanel: React.FC<
   const friendlyNameMap = useMemo(() => {
     const map = new Map<string, string>();
     COMMON_BACKGROUND_TARGETS.forEach((t) => map.set(t.id, t.name));
-    POCO_PACKAGES.forEach((p) => {
+    ALL_CURATED_PACKAGES.forEach((p) => {
       if (!map.has(p.id)) map.set(p.id, p.name);
     });
     map.set('com.facebook.orca', 'Facebook Messenger');

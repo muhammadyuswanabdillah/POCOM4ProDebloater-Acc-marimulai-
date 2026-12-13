@@ -7,6 +7,11 @@ import {
 
 export type ActionMode = 'uninstall' | 'disable' | 'restore';
 
+function formatModelLabel(model: DeviceModel): string {
+  if (model === 'universal') return 'Android Universal (Multi-OEM)';
+  return `POCO M4 Pro (${model.toUpperCase()})`;
+}
+
 export function buildShellCommand(packageId: string, mode: ActionMode): string {
   const cleanPkg = packageId.trim();
   if (!isValidPackageId(cleanPkg)) {
@@ -42,9 +47,9 @@ export function generateWindowsBatScript(
   const lines = [
     '@echo off',
     'chcp 65001 >nul',
-    `title POCO M4 Pro (${model.toUpperCase()}) Debloater - ${modeLabel}`,
+    `title ${formatModelLabel(model)} Debloater - ${modeLabel}`,
     'echo ============================================================',
-    `echo   POCO M4 Pro (${model.toUpperCase()}) - Mode: ${modeLabel}`,
+    `echo   ${formatModelLabel(model)} - Mode: ${modeLabel}`,
     `echo   Total paket diproses: ${packages.length}`,
     'echo ============================================================',
     'echo.',
@@ -97,7 +102,7 @@ export function generateUnixShellScript(
 
   const lines = [
     '#!/usr/bin/env bash',
-    `# POCO M4 Pro (${model.toUpperCase()}) Debloater - ${modeLabel}`,
+    `# ${formatModelLabel(model)} Debloater - ${modeLabel}`,
     'set -u',
     '',
     'if ! command -v adb >/dev/null 2>&1; then',
@@ -105,7 +110,7 @@ export function generateUnixShellScript(
     '  exit 1',
     'fi',
     '',
-    `echo "POCO M4 Pro (${model.toUpperCase()}) - Mode: ${modeLabel} (${packages.length} paket)"`,
+    `echo "${formatModelLabel(model)} - Mode: ${modeLabel} (${packages.length} paket)"`,
     'adb devices',
     'read -rp "Tekan Enter jika perangkat sudah berstatus device..."',
     '',
@@ -122,7 +127,7 @@ export function generateUnixShellScript(
   });
 
   lines.push('');
-  lines.push('echo "Selesai! Disarankan restart POCO M4 Pro Anda."');
+  lines.push('echo "Selesai! Disarankan restart perangkat Android Anda."');
 
   return lines.join('\n');
 }
@@ -135,9 +140,9 @@ export function generateWindowsBackupScript(
   const lines = [
     '@echo off',
     'chcp 65001 >nul',
-    `title POCO M4 Pro (${model.toUpperCase()}) - Backup APK ke Folder Lokal`,
+    `title ${formatModelLabel(model)} - Backup APK ke Folder Lokal`,
     'echo ============================================================',
-    `echo   Backup APK POCO M4 Pro (${model.toUpperCase()})`,
+    `echo   Backup APK ${formatModelLabel(model)}`,
     `echo   Total paket: ${packages.length}`,
     'echo ============================================================',
     'echo.',
@@ -194,7 +199,7 @@ export function generateUnixBackupScript(
   const packages = sanitizePackageIdList(rawPackages);
   const lines = [
     '#!/usr/bin/env bash',
-    `# POCO M4 Pro (${model.toUpperCase()}) - Backup APK ke Folder Lokal`,
+    `# ${formatModelLabel(model)} - Backup APK ke Folder Lokal`,
     'set -u',
     '',
     'if ! command -v adb >/dev/null 2>&1; then',
@@ -236,9 +241,9 @@ export function generateWindowsRestoreApkScript(
   const lines = [
     '@echo off',
     'chcp 65001 >nul',
-    `title POCO M4 Pro (${model.toUpperCase()}) - Pulihkan APK dari Folder Lokal`,
+    `title ${formatModelLabel(model)} - Pulihkan APK dari Folder Lokal`,
     'echo ============================================================',
-    `echo   Pulihkan APK POCO M4 Pro (${model.toUpperCase()})`,
+    `echo   Pulihkan APK ${formatModelLabel(model)}`,
     'echo   Mencari APK di folder "poco_apk_backup" atau fallback sistem',
     'echo ============================================================',
     'echo.',
@@ -277,7 +282,7 @@ export function generateUnixRestoreApkScript(
   const packages = sanitizePackageIdList(rawPackages);
   const lines = [
     '#!/usr/bin/env bash',
-    `# POCO M4 Pro (${model.toUpperCase()}) - Pulihkan APK dari Folder Lokal`,
+    `# ${formatModelLabel(model)} - Pulihkan APK dari Folder Lokal`,
     'set -u',
     '',
     'BACKUP_DIR="./poco_apk_backup"',
@@ -317,9 +322,9 @@ export function generateWindowsDataBackupScript(
   const lines = [
     '@echo off',
     'chcp 65001 >nul',
-    `title POCO M4 Pro (${model.toUpperCase()}) - Backup Data Aplikasi`,
+    `title ${formatModelLabel(model)} - Backup Data Aplikasi`,
     'echo ============================================================',
-    `echo   Backup Data Aplikasi POCO M4 Pro (${model.toUpperCase()})`,
+    `echo   Backup Data Aplikasi ${formatModelLabel(model)}`,
     `echo   Total paket: ${packages.length}`,
     'echo ============================================================',
     'echo.',
@@ -364,7 +369,7 @@ export function generateUnixDataBackupScript(
   const packages = sanitizePackageIdList(rawPackages);
   const lines = [
     '#!/usr/bin/env bash',
-    `# POCO M4 Pro (${model.toUpperCase()}) - Backup Data Aplikasi`,
+    `# ${formatModelLabel(model)} - Backup Data Aplikasi`,
     'set -u',
     '',
     'if ! command -v adb >/dev/null 2>&1; then',
@@ -403,9 +408,9 @@ export function generateWindowsDataRestoreScript(
   const lines = [
     '@echo off',
     'chcp 65001 >nul',
-    `title POCO M4 Pro (${model.toUpperCase()}) - Pulihkan Data Aplikasi`,
+    `title ${formatModelLabel(model)} - Pulihkan Data Aplikasi`,
     'echo ============================================================',
-    `echo   Pulihkan Data Aplikasi POCO M4 Pro (${model.toUpperCase()})`,
+    `echo   Pulihkan Data Aplikasi ${formatModelLabel(model)}`,
     'echo   Mengembalikan folder dari "poco_data_backup" ke /sdcard/Android/',
     'echo ============================================================',
     'echo.',
@@ -441,7 +446,7 @@ export function generateUnixDataRestoreScript(
   const packages = sanitizePackageIdList(rawPackages);
   const lines = [
     '#!/usr/bin/env bash',
-    `# POCO M4 Pro (${model.toUpperCase()}) - Pulihkan Data Aplikasi`,
+    `# ${formatModelLabel(model)} - Pulihkan Data Aplikasi`,
     'set -u',
     '',
     'DATA_DIR="./poco_data_backup"',
@@ -476,13 +481,13 @@ export function generateBackgroundLimitScript(
     ? [
         '@echo off',
         'chcp 65001 >nul',
-        `title POCO M4 Pro - ${action === 'limit' ? 'Batasi Background' : 'Pulihkan Background'}`,
+        `title Android Debloater Pro - ${action === 'limit' ? 'Batasi Background' : 'Pulihkan Background'}`,
         'adb devices',
         'pause',
       ]
     : [
         '#!/usr/bin/env bash',
-        `# POCO M4 Pro - ${action === 'limit' ? 'Batasi Background' : 'Pulihkan Background'}`,
+        `# Android Debloater Pro - ${action === 'limit' ? 'Batasi Background' : 'Pulihkan Background'}`,
         'adb devices',
         'read -rp "Tekan Enter untuk melanjutkan..."',
       ];
@@ -515,13 +520,13 @@ export function generatePermissionScript(
     ? [
         '@echo off',
         'chcp 65001 >nul',
-        'title POCO M4 Pro - Pengaturan Izin Massal',
+        'title Android Debloater Pro - Pengaturan Izin Massal',
         'adb devices',
         'pause',
       ]
     : [
         '#!/usr/bin/env bash',
-        '# POCO M4 Pro - Pengaturan Izin Massal',
+        '# Android Debloater Pro - Pengaturan Izin Massal',
         'adb devices',
         'read -rp "Tekan Enter untuk melanjutkan..."',
       ];
@@ -543,13 +548,13 @@ export function generateJunkCleanScript(platform: 'bat' | 'sh'): string {
     ? [
         '@echo off',
         'chcp 65001 >nul',
-        'title POCO M4 Pro - Pembersih Log MIUI & Cache',
+        'title Android Debloater Pro - Pembersih Log Sistem & Cache',
         'adb devices',
         'pause',
       ]
     : [
         '#!/usr/bin/env bash',
-        '# POCO M4 Pro - Pembersih Log MIUI & Cache',
+        '# Android Debloater Pro - Pembersih Log Sistem & Cache',
         'adb devices',
         'read -rp "Tekan Enter untuk membersihkan log & cache..."',
       ];
@@ -592,7 +597,7 @@ export function generatePhoneMediaBackupScript(
     ? [
         '@echo off',
         'chcp 65001 >nul',
-        'title POCO M4 Pro - Backup File Memori HP ke PC',
+        'title Android Debloater Pro - Backup File Memori HP ke PC',
         'echo ============================================================',
         'echo   Backup File Memori Internal HP ke Folder "poco_files_backup"',
         'echo ============================================================',
@@ -604,7 +609,7 @@ export function generatePhoneMediaBackupScript(
       ]
     : [
         '#!/usr/bin/env bash',
-        '# POCO M4 Pro - Backup File Memori HP ke PC',
+        '# Android Debloater Pro - Backup File Memori HP ke PC',
         'set -u',
         'BACKUP_DIR="./poco_files_backup"',
         'mkdir -p "$BACKUP_DIR"',
@@ -644,7 +649,7 @@ export function generatePhoneMediaRestoreScript(
     ? [
         '@echo off',
         'chcp 65001 >nul',
-        'title POCO M4 Pro - Kirim Backup File dari PC ke HP Lain',
+        'title Android Debloater Pro - Kirim Backup File dari PC ke HP Lain',
         'echo ============================================================',
         'echo   Pulihkan File dari "poco_files_backup" ke Memori Internal HP',
         'echo ============================================================',
@@ -655,7 +660,7 @@ export function generatePhoneMediaRestoreScript(
       ]
     : [
         '#!/usr/bin/env bash',
-        '# POCO M4 Pro - Kirim Backup File dari PC ke HP Lain',
+        '# Android Debloater Pro - Kirim Backup File dari PC ke HP Lain',
         'set -u',
         'BACKUP_DIR="./poco_files_backup"',
         'adb devices',
@@ -868,9 +873,9 @@ export function generateAllInOneMaintenanceScript(
     ? [
         '@echo off',
         'chcp 65001 >nul',
-        `title POCO M4 Pro (${options.model.toUpperCase()}) - Paket Pemeliharaan All-in-One`,
+        `title ${formatModelLabel(options.model)} - Paket Pemeliharaan All-in-One`,
         'echo ============================================================',
-        `echo   POCO M4 Pro (${options.model.toUpperCase()}) - All-in-One Setup Bundle`,
+        `echo   ${formatModelLabel(options.model)} - All-in-One Setup Bundle`,
         'echo ============================================================',
         'where adb >nul 2>nul',
         'if %errorlevel% neq 0 (',
@@ -883,7 +888,7 @@ export function generateAllInOneMaintenanceScript(
       ]
     : [
         '#!/usr/bin/env bash',
-        `# POCO M4 Pro (${options.model.toUpperCase()}) - Paket Pemeliharaan All-in-One`,
+        `# ${formatModelLabel(options.model)} - Paket Pemeliharaan All-in-One`,
         'set -u',
         'command -v adb >/dev/null 2>&1 || { echo "[ERROR] adb tidak ditemukan."; exit 1; }',
         'adb devices',

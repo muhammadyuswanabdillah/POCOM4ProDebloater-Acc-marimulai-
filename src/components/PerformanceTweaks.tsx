@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
   Play,
   Copy,
@@ -31,8 +31,10 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  ALL_CURATED_PACKAGES,
   COMMON_BACKGROUND_TARGETS,
   DeviceModel,
+  doesPackageMatchModel,
   DPI_PRESETS,
   GAMING_OPTIMIZATION_PROFILES,
   GamingOptimizationProfile,
@@ -40,14 +42,15 @@ import {
   PERFORMANCE_TWEAKS,
   PERMISSION_RULES,
   PerformanceTweak,
-  POCO_PACKAGES,
   POPULAR_POCO_GAMES,
+  UNIVERSAL_REFRESH_RATES,
 } from '../data/pocoPackages';
 import {
   downloadTextFile,
   generatePermissionScript,
 } from '../utils/scriptGenerator';
 import {
+  AdbDeviceInfo,
   AppOpEntry,
   ArtDexoptEntry,
   AudioBluetoothState,
@@ -73,6 +76,7 @@ import {
   QuickDisplayDemoState,
   ShizukuStatusInfo,
   SpecialAccessEntry,
+  SpywareRiskEntry,
   SurfaceFlingerFloatingSample,
   SystemSettingsSnapshot,
   ThermalFpsSnapshot,
@@ -101,6 +105,7 @@ import { SystemSnapshotPanel } from './SystemSnapshotPanel';
 import { ArtCompilerPanel } from './ArtCompilerPanel';
 import { BackgroundWakelockAuditPanel } from './BackgroundWakelockAuditPanel';
 import { GameOverlayStudioPanel } from './GameOverlayStudioPanel';
+import { SpywareAuditPanel } from './SpywareAuditPanel';
 import { CustomFpsTarget } from './FloatingFpsOverlay';
 import { useProcessNotification } from './ProcessNotificationContext';
 
@@ -109,6 +114,7 @@ type OptimSubTab =
   | 'art_compiler'
   | 'background'
   | 'permissions'
+  | 'spyware'
   | 'monitor'
   | 'logcat'
   | 'cleaner'
@@ -122,15 +128,68 @@ const SUBTAB_ORDER: OptimSubTab[] = [
   'tweaks',
   'art_compiler',
   'background',
+  'spyware',
   'permissions',
   'monitor',
   'logcat',
   'cleaner',
+  'warranty',
   'remote',
   'diagnostics',
   'rom_theme',
   'utilities',
-  'warranty',
+];
+
+interface OptimSubTabItem {
+  id: OptimSubTab;
+  label: string;
+  Icon: React.ComponentType<{ className?: string }>;
+}
+
+interface OptimSubTabGroup {
+  id: string;
+  title: string;
+  items: ReadonlyArray<OptimSubTabItem>;
+}
+
+const OPTIM_SUBTAB_GROUPS: ReadonlyArray<OptimSubTabGroup> = [
+  {
+    id: 'perf',
+    title: 'Performa & Daya',
+    items: [
+      { id: 'tweaks', label: 'Performa & 60–144Hz', Icon: Gauge },
+      { id: 'art_compiler', label: 'Akselerasi ART', Icon: Zap },
+      { id: 'background', label: 'Background & Wakelock', Icon: Moon },
+    ],
+  },
+  {
+    id: 'security_monitor',
+    title: 'Keamanan & Monitor',
+    items: [
+      { id: 'spyware', label: 'Audit Spyware & Izin', Icon: ShieldAlert },
+      { id: 'permissions', label: 'Pembersih Izin Massal', Icon: ShieldCheck },
+      { id: 'monitor', label: 'Monitor HP & Baterai', Icon: Activity },
+    ],
+  },
+  {
+    id: 'diag_maint',
+    title: 'Log & Pemeliharaan',
+    items: [
+      { id: 'logcat', label: 'Live Logcat & Crash', Icon: FileWarning },
+      { id: 'cleaner', label: 'Log & Sideloader', Icon: Trash2 },
+      { id: 'warranty', label: 'Garansi & Uji Hardware', Icon: BadgeCheck },
+    ],
+  },
+  {
+    id: 'system_util',
+    title: 'Sistem & Utilitas',
+    items: [
+      { id: 'remote', label: 'Kontrol & Terminal', Icon: Terminal },
+      { id: 'diagnostics', label: 'Menu Rahasia & Wi-Fi', Icon: Compass },
+      { id: 'rom_theme', label: 'Custom ROM & Tema', Icon: Palette },
+      { id: 'utilities', label: 'Jaringan, Audio & Utilitas', Icon: Radio },
+    ],
+  },
 ];
 
 const SUBTAB_VARIANTS = {
@@ -161,6 +220,7 @@ const SUBTAB_VARIANTS = {
 
 interface PerformanceTweaksProps {
   model: DeviceModel;
+  deviceInfo?: AdbDeviceInfo | null;
   isUsbConnected: boolean;
   isExecuting: boolean;
   userPackages: Set<string> | null;
@@ -205,7 +265,7 @@ interface PerformanceTweaksProps {
   onScanRamProcesses: () => void;
   onSampleThermalFps: (silent?: boolean) => Promise<void> | void;
   onResetThermalHistory: () => void;
-  onTriggerPhoneVibration?: () => Promise<void> | void;
+  onTriggerPhoneVibration?: (durationMs?: number) => Promise<void> | void;
   onDetectForeground: (silent?: boolean) => Promise<void> | void;
   onFetchLogcat: (silent?: boolean) => Promise<void> | void;
   onClearLogcat: () => Promise<void> | void;
@@ -329,10 +389,13 @@ interface PerformanceTweaksProps {
   onScanGameOverlays?: () => Promise<void> | void;
   deviceSensors?: DeviceSensorEntry[] | null;
   onScanDeviceSensors?: () => Promise<void> | void;
+  spywareAuditEntries?: SpywareRiskEntry[] | null;
+  onScanSpywareAudit?: () => Promise<void> | void;
 }
 
 export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   model,
+  deviceInfo = null,
   isUsbConnected,
   isExecuting,
   userPackages,
@@ -466,8 +529,19 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   onScanGameOverlays,
   deviceSensors = null,
   onScanDeviceSensors,
+  spywareAuditEntries = null,
+  onScanSpywareAudit,
 }) => {
   const { notifyQuickProcess, confirmAction } = useProcessNotification();
+  const isCrossOemNonXiaomi =
+    model === 'universal' && Boolean(deviceInfo && !deviceInfo.isXiaomiFamily);
+  const deviceHeadline =
+    model === 'universal'
+      ? deviceInfo?.modelName || 'Semua HP Android (Universal)'
+      : `POCO M4 Pro (${model.toUpperCase()})`;
+  const [selectedUniversalHz, setSelectedUniversalHz] = useState<
+    'auto' | 60 | 90 | 120 | 144
+  >(90);
   const [subTab, setSubTabState] = useState<OptimSubTab>('tweaks');
   const [subTabDirection, setSubTabDirection] = useState<number>(1);
   const setSubTab = (next: OptimSubTab) => {
@@ -533,9 +607,9 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
 
   const safeGamingBgIds = useMemo(
     () =>
-      POCO_PACKAGES.filter(
+      ALL_CURATED_PACKAGES.filter(
         (pkg) =>
-          (pkg.models === 'both' || pkg.models === model) &&
+          doesPackageMatchModel(pkg, model) &&
           pkg.safety === 'safe' &&
           pkg.presets.includes('gaming-background')
       ).map((pkg) => pkg.id),
@@ -563,13 +637,15 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
         'wm size reset',
         'settings delete system min_refresh_rate',
         'settings delete system peak_refresh_rate',
-        'settings put system user_refresh_rate 90',
+        ...(isCrossOemNonXiaomi
+          ? []
+          : ['settings put system user_refresh_rate 90']),
         'settings put global window_animation_scale 1.0',
         'settings put global transition_animation_scale 1.0',
         'settings put global animator_duration_scale 1.0',
         'settings delete global background_process_limit',
         'cmd power set-fixed-performance-mode-enabled false',
-        'settings put system speed_mode 0',
+        ...(isCrossOemNonXiaomi ? [] : ['settings put system speed_mode 0']),
         'cmd thermalservice reset',
         'for g in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do echo schedutil > "$g" 2>/dev/null || true; done',
         'for p in /sys/devices/system/cpu/cpufreq/policy*; do min=$(cat "$p/cpuinfo_min_freq" 2>/dev/null); [ -n "$min" ] && echo "$min" > "$p/scaling_min_freq" 2>/dev/null || true; done; true',
@@ -610,7 +686,9 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
     if (gamingFlags.lock90Hz) {
       const animScale = gamingFlags.extremeBgAndGovernorLock ? '0.25' : '0.5';
       pushUnique(
-        'settings put system user_refresh_rate 90',
+        ...(isCrossOemNonXiaomi
+          ? []
+          : ['settings put system user_refresh_rate 90']),
         'settings put system min_refresh_rate 90',
         'settings put system peak_refresh_rate 90',
         `settings put global window_animation_scale ${animScale}`,
@@ -624,8 +702,12 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
     if (gamingFlags.perfCpuMode || gamingFlags.extremeBgAndGovernorLock) {
       pushUnique(
         'cmd power set-fixed-performance-mode-enabled true',
-        'settings put system speed_mode 1',
-        'settings put global persist.sys.miui.extm.enable 0',
+        ...(isCrossOemNonXiaomi
+          ? []
+          : [
+              'settings put system speed_mode 1',
+              'settings put global persist.sys.miui.extm.enable 0',
+            ]),
         'for g in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do echo performance > "$g" 2>/dev/null || true; done'
       );
       if (gamingFlags.extremeBgAndGovernorLock) {
@@ -656,7 +738,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
       pushUnique('pm trim-caches 999G', 'sm fstrim');
     }
     return cmds;
-  }, [activeGamingProfileId, gamingFlags, targetGamePkg]);
+  }, [activeGamingProfileId, gamingFlags, targetGamePkg, isCrossOemNonXiaomi]);
 
   const combinedPreGamingCommands = useMemo(() => {
     const cmds: string[] = [];
@@ -757,7 +839,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
     if (userPackages) {
       userPackages.forEach((id) => {
         if (!map.has(id)) {
-          const matched = POCO_PACKAGES.find((p) => p.id === id);
+          const matched = ALL_CURATED_PACKAGES.find((p) => p.id === id);
           map.set(id, matched ? matched.name : id);
         }
       });
@@ -867,65 +949,100 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   };
 
   return (
-    <div className="space-y-5">
+    <MotionConfig reducedMotion="user">
+      <div className="space-y-5">
       <div className="bg-[#12161F] border border-slate-800/90 rounded-xl p-5 sm:p-6">
         <div className="flex flex-col gap-4 pb-5 border-b border-slate-800/80">
-          <div>
-            <h1 className="text-xl sm:text-2xl font-display font-bold text-slate-50">
-              Optimasi Performa, Layar &amp; Pemeliharaan HP
-            </h1>
-            <p className="text-sm text-slate-300 mt-1 max-w-3xl">
-              Sesuaikan refresh rate 90Hz, skala DPI layar, pembatas aplikasi latar belakang, izin sensitif, monitor suhu &amp; RAM, pembersih log MIUI, hingga sideload APK massal tanpa akses root.
-            </p>
+          <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-2">
+            <div>
+              <h1 className="text-xl sm:text-2xl font-display font-bold text-slate-50">
+                Optimasi Performa, Layar &amp; Pemeliharaan HP
+              </h1>
+              <p className="text-sm text-slate-300 mt-1 max-w-3xl">
+                Sesuaikan refresh rate 60–144Hz, skala DPI layar, pembatas aplikasi latar belakang, audit izin spyware, monitor suhu &amp; RAM, pembersih log, hingga sideload APK massal tanpa akses root untuk semua HP Android.
+              </p>
+            </div>
+            {(() => {
+              const activeGroup = OPTIM_SUBTAB_GROUPS.find((g) =>
+                g.items.some((i) => i.id === subTab)
+              );
+              const activeItem = activeGroup?.items.find((i) => i.id === subTab);
+              if (!activeGroup || !activeItem) return null;
+              return (
+                <div className="text-xs text-slate-400 whitespace-nowrap shrink-0">
+                  <span>{activeGroup.title}</span>
+                  <span aria-hidden="true" className="mx-1.5 text-slate-600">
+                    ·
+                  </span>
+                  <span className="font-medium text-amber-300">
+                    {activeItem.label}
+                  </span>
+                </div>
+              );
+            })()}
           </div>
 
-          <div className="flex flex-wrap gap-1 p-1 bg-[#0B0E15] border border-slate-800 rounded-lg self-start">
-            {(
-              [
-                { id: 'tweaks', label: 'Performa, 90Hz & DPI', Icon: Gauge },
-                { id: 'art_compiler', label: 'Akselerasi ART', Icon: Zap },
-                { id: 'background', label: 'Background & Wakelock', Icon: Moon },
-                { id: 'permissions', label: 'Pembersih Izin Massal', Icon: ShieldCheck },
-                { id: 'monitor', label: 'Monitor HP & Baterai', Icon: Activity },
-                { id: 'logcat', label: 'Live Logcat & Crash', Icon: FileWarning },
-                { id: 'cleaner', label: 'Log & Sideloader', Icon: Trash2 },
-                { id: 'remote', label: 'Kontrol & Terminal', Icon: Terminal },
-                { id: 'diagnostics', label: 'Menu Rahasia & Wi-Fi ADB', Icon: Compass },
-                { id: 'rom_theme', label: 'Custom ROM & Tema', Icon: Palette },
-                { id: 'utilities', label: 'Jaringan, Audio & Utilitas', Icon: Radio },
-                { id: 'warranty', label: 'Garansi & Uji Hardware', Icon: BadgeCheck },
-              ] as const
-            ).map(({ id, label, Icon }) => {
-              const isActive = subTab === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setSubTab(id)}
-                  className={`relative inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                    isActive
-                      ? 'text-slate-950'
-                      : 'text-slate-400 hover:text-slate-100'
+          <nav
+            aria-label="Menu Optimasi & Pemeliharaan HP"
+            className="w-full p-2.5 bg-[#0B0E15] border border-slate-800 rounded-xl"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 lg:gap-0">
+              {OPTIM_SUBTAB_GROUPS.map((group, groupIdx) => (
+                <div
+                  key={group.id}
+                  className={`min-w-0 flex flex-col gap-1 ${
+                    groupIdx > 0
+                      ? 'lg:border-l lg:border-slate-800/80 lg:pl-3'
+                      : ''
+                  } ${
+                    groupIdx < OPTIM_SUBTAB_GROUPS.length - 1
+                      ? 'lg:pr-3'
+                      : ''
                   }`}
                 >
-                  {isActive && (
-                    <motion.span
-                      layoutId="optim-subtab-pill"
-                      transition={{
-                        type: 'spring',
-                        stiffness: 520,
-                        damping: 38,
-                        mass: 0.7,
-                      }}
-                      className="absolute inset-0 rounded-md bg-amber-400"
-                    />
-                  )}
-                  <Icon className="relative z-10 w-3.5 h-3.5 shrink-0" />
-                  <span className="relative z-10">{label}</span>
-                </button>
-              );
-            })}
-          </div>
+                  <div className="flex items-center justify-between px-2 pb-1.5 mb-0.5 border-b border-slate-800/70 text-[11px] font-medium text-slate-400">
+                    <span className="truncate">{group.title}</span>
+                    <span className="font-mono tabular-nums text-slate-500">
+                      {group.items.length}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-1 gap-1">
+                    {group.items.map(({ id, label, Icon }) => {
+                      const isActive = subTab === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          title={label}
+                          onClick={() => setSubTab(id)}
+                          className={`relative w-full min-w-0 flex items-center justify-start gap-2 px-2.5 py-2 text-xs font-semibold rounded-lg transition-colors duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400/70 ${
+                            isActive
+                              ? 'text-slate-950'
+                              : 'text-slate-300 hover:text-slate-100 hover:bg-slate-800/55'
+                          }`}
+                        >
+                          {isActive && (
+                            <motion.span
+                              layoutId="optim-subtab-pill"
+                              transition={{
+                                type: 'spring',
+                                stiffness: 520,
+                                damping: 38,
+                                mass: 0.7,
+                              }}
+                              className="absolute inset-0 rounded-lg bg-amber-400"
+                            />
+                          )}
+                          <Icon className="relative z-10 w-3.5 h-3.5 shrink-0" />
+                          <span className="relative z-10 truncate">{label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </nav>
         </div>
 
         <div className="relative overflow-x-clip">
@@ -942,7 +1059,175 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
         {/* === SUB-TAB 1: TWEAKS, 90HZ, SCENARIOS & DPI === */}
         {subTab === 'tweaks' && (
           <div className="pt-5 space-y-6">
-            {/* Dedicated POCO M4 Pro Gaming Optimization Preset Studio */}
+            {/* Cross-OEM Universal Refresh Rate (60–144Hz) & AOSP Optimizer */}
+            <div className="border border-sky-500/35 bg-[#0D1018] rounded-xl p-5 space-y-4">
+              <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 pb-3 border-b border-slate-800/80">
+                <div>
+                  <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
+                    <span className="font-medium text-sky-400">
+                      Optimasi Universal Lintas Merek (AOSP Standar)
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono text-slate-300">
+                      {deviceHeadline}
+                    </span>
+                    {deviceInfo && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-emerald-400">
+                          {deviceInfo.socDisplayName} ({deviceInfo.miuiVersion})
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  <h2 className="text-base sm:text-lg font-semibold text-slate-100 mt-1">
+                    Pengatur Refresh Rate Universal (60 / 90 / 120 / 144 Hz) &amp; AOSP Cepat
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-1 max-w-3xl leading-relaxed">
+                    Kompatibel dengan semua HP Android (Samsung One UI, OPPO/Realme, vivo/iQOO, Infinix/Tecno, Pixel, hingga Xiaomi/POCO) menggunakan perintah standar Android tanpa modul khusus MIUI.
+                    {isCrossOemNonXiaomi
+                      ? ' Perangkat non-Xiaomi terdeteksi—opsi khusus MIUI otomatis dilewati.'
+                      : ''}
+                  </p>
+                </div>
+
+                {(() => {
+                  const chosenRate =
+                    UNIVERSAL_REFRESH_RATES.find((r) => r.hz === selectedUniversalHz) ??
+                    UNIVERSAL_REFRESH_RATES[2];
+                  const rateCmds = isCrossOemNonXiaomi
+                    ? chosenRate.commands.filter((c) => !c.includes('user_refresh_rate'))
+                    : chosenRate.commands;
+                  return (
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {isUsbConnected && (
+                        <button
+                          type="button"
+                          disabled={isExecuting}
+                          onClick={() =>
+                            void onRunCommands(
+                              `Terapkan Refresh Rate ${chosenRate.label}`,
+                              rateCmds
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-sky-400 text-slate-950 hover:bg-sky-300 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                        >
+                          <Play className="w-3.5 h-3.5" />
+                          <span>Terapkan {chosenRate.label}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyText(
+                            'universal-hz-cmd',
+                            rateCmds.map((c) => `adb shell ${c}`).join('\n')
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-100 text-slate-950 hover:bg-white transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        {copiedId === 'universal-hz-cmd' ? (
+                          <>
+                            <Check className="w-3.5 h-3.5 text-emerald-700" />
+                            <span>Tersalin</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" />
+                            <span>Salin ADB</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                {UNIVERSAL_REFRESH_RATES.map((rate) => {
+                  const active = selectedUniversalHz === rate.hz;
+                  return (
+                    <button
+                      key={String(rate.hz)}
+                      type="button"
+                      onClick={() => setSelectedUniversalHz(rate.hz)}
+                      className={`text-left p-3 rounded-lg border transition-colors cursor-pointer ${
+                        active
+                          ? 'border-sky-400 bg-sky-400/10'
+                          : 'border-slate-800 bg-[#0B0E15] hover:border-slate-600'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold text-slate-100 tabular-nums">
+                        {rate.label}
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5 leading-snug">
+                        {rate.note}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-800/70">
+                <span className="text-[11px] text-slate-400 mr-1">
+                  Aksi Cepat Universal (Semua Merek):
+                </span>
+                {[
+                  {
+                    id: 'aosp-anim-05',
+                    label: 'Animasi 0.5x Gesit',
+                    cmds: [
+                      'settings put global window_animation_scale 0.5',
+                      'settings put global transition_animation_scale 0.5',
+                      'settings put global animator_duration_scale 0.5',
+                    ],
+                  },
+                  {
+                    id: 'aosp-adguard-dns',
+                    label: 'Blokir Iklan DNS AdGuard',
+                    cmds: [
+                      'settings put global private_dns_mode hostname',
+                      'settings put global private_dns_specifier dns.adguard-dns.com',
+                    ],
+                  },
+                  {
+                    id: 'aosp-bg-scan-off',
+                    label: 'Matikan Scan Wi-Fi/BLE',
+                    cmds: [
+                      'settings put global wifi_scan_always_enabled 0',
+                      'settings put global ble_scan_always_enabled 0',
+                    ],
+                  },
+                  {
+                    id: 'aosp-trim-art',
+                    label: 'Bersih Cache & fstrim',
+                    cmds: ['pm trim-caches 999G', 'sm fstrim'],
+                  },
+                ].map((act) => (
+                  <button
+                    key={act.id}
+                    type="button"
+                    disabled={isExecuting}
+                    onClick={() => {
+                      if (isUsbConnected) {
+                        void onRunCommands(act.label, act.cmds);
+                      } else {
+                        handleCopyText(
+                          act.id,
+                          act.cmds.map((c) => `adb shell ${c}`).join('\n')
+                        );
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-sky-400/70 transition-colors cursor-pointer disabled:opacity-45 whitespace-nowrap"
+                  >
+                    <Play className="w-3 h-3 text-sky-400" />
+                    <span>{act.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Dedicated Gaming Optimization Preset Studio */}
             <div className="border border-amber-400/35 bg-[#0D1018] rounded-xl p-5 space-y-4">
               <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 pb-3 border-b border-slate-800/80">
                 <div>
@@ -953,16 +1238,19 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                     </span>
                     <span aria-hidden="true">·</span>
                     <span className="font-mono text-slate-300">
-                      {model === '4g'
-                        ? 'MediaTek Helio G96 · Mali-G57 MC2'
-                        : 'MediaTek Dimensity 810 · Mali-G57 MC2'}
+                      {deviceInfo?.socDisplayName ||
+                        (model === '4g'
+                          ? 'MediaTek Helio G96 · Mali-G57 MC2'
+                          : model === '5g'
+                          ? 'MediaTek Dimensity 810 · Mali-G57 MC2'
+                          : 'Multi-Chipset Android (Snapdragon / MediaTek / Exynos)')}
                     </span>
                   </div>
                   <h2 className="text-base sm:text-lg font-semibold text-slate-100 mt-1">
-                    POCO M4 Pro Gaming Booster Presets (Tanpa Root · 1-Klik ADB)
+                    {deviceHeadline} Gaming Booster Presets (Tanpa Root · 1-Klik ADB)
                   </h2>
                   <p className="text-xs text-slate-400 mt-1 max-w-3xl leading-relaxed">
-                    Pilih preset sesuai jenis game yang dimainkan untuk memaksimalkan performa CPU/GPU, mengunci 90Hz, menghilangkan spike ping Wi-Fi, membebaskan RAM/UFS, dan mengaktifkan Android Game Mode API secara terarah.
+                    Pilih preset sesuai jenis game yang dimainkan untuk memaksimalkan performa CPU/GPU, mengunci refresh rate tinggi, menghilangkan spike ping Wi-Fi, membebaskan RAM/UFS, dan mengaktifkan Android Game Mode API secara terarah.
                   </p>
                 </div>
 
@@ -1012,16 +1300,20 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                   <button
                     type="button"
                     disabled={gamingPresetCommands.length === 0}
-                    onClick={() =>
+                    onClick={() => {
+                      const prefix =
+                        model === 'universal'
+                          ? 'android-universal'
+                          : `poco-m4-pro-${model}`;
                       handleDownloadTweakScript(
                         `Skrip Gaming (${selectedGamingProfile.title})`,
-                        `poco-m4-pro-${model}-${activeGamingProfileId}.bat`,
-                        `@echo off\necho === POCO M4 Pro (${model.toUpperCase()}) ${selectedGamingProfile.title} ===\n${gamingPresetCommands
+                        `${prefix}-${activeGamingProfileId}.bat`,
+                        `@echo off\necho === ${deviceHeadline} ${selectedGamingProfile.title} ===\n${gamingPresetCommands
                           .map((c) => `adb shell ${c}`)
                           .join('\n')}\necho Selesai!\npause\n`,
                         gamingPresetCommands.length
-                      )
-                    }
+                      );
+                    }}
                     className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
                   >
                     <Download className="w-3.5 h-3.5" />
@@ -1030,16 +1322,20 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                   <button
                     type="button"
                     disabled={gamingPresetCommands.length === 0}
-                    onClick={() =>
+                    onClick={() => {
+                      const prefix =
+                        model === 'universal'
+                          ? 'android-universal'
+                          : `poco-m4-pro-${model}`;
                       handleDownloadTweakScript(
                         `Skrip Gaming (${selectedGamingProfile.title})`,
-                        `poco-m4-pro-${model}-${activeGamingProfileId}.sh`,
-                        `#!/usr/bin/env bash\nset -e\necho "=== POCO M4 Pro (${model.toUpperCase()}) ${selectedGamingProfile.title} ==="\n${gamingPresetCommands
+                        `${prefix}-${activeGamingProfileId}.sh`,
+                        `#!/usr/bin/env bash\nset -e\necho "=== ${deviceHeadline} ${selectedGamingProfile.title} ==="\n${gamingPresetCommands
                           .map((c) => `adb shell ${c}`)
                           .join('\n')}\necho "Selesai!"\n`,
                         gamingPresetCommands.length
-                      )
-                    }
+                      );
+                    }}
                     className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
                   >
                     <Download className="w-3.5 h-3.5" />
@@ -1384,7 +1680,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                   Profil 1-Klik &amp; Rollback ke Pengaturan Pabrik
                 </h2>
                 <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-                  Gabungkan penghentian layanan latar belakang berat, kunci 90Hz, optimasi governor CPU, pelindung batas suhu MediaTek (Thermal Throttle Guard), resolusi, Doze baterai, dan DNS AdGuard sekaligus dalam satu klik, atau kembalikan seluruh tweak ke setelan pabrik POCO M4 Pro kapan saja.
+                  Gabungkan penghentian layanan latar belakang berat, kunci refresh rate tinggi, optimasi governor CPU, pelindung suhu, resolusi, Doze baterai, dan DNS AdGuard sekaligus dalam satu klik, atau kembalikan seluruh tweak ke setelan pabrik {deviceHeadline} kapan saja.
                 </p>
               </div>
 
@@ -1539,7 +1835,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                     )}
                   </div>
                   <h2 className="text-base font-semibold text-slate-100 mt-1">
-                    Atur Kerapatan Layar POCO M4 Pro ({targetDpi} DPI)
+                    Atur Kerapatan Layar {deviceHeadline} ({targetDpi} DPI)
                   </h2>
                   <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
                     Angka DPI lebih rendah membuat tampilan antarmuka lebih ringkas sehingga muat lebih banyak konten di layar. Angka lebih tinggi memperbesar teks dan ikon.
@@ -1667,7 +1963,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                     Turunkan Resolusi ke 720×1600 untuk FPS Lebih Stabil &amp; Hemat Baterai
                   </h2>
                   <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-                    Mengurangi beban GPU Helio G96 / Dimensity 810 saat bermain game berat (Genshin, PUBG, Mobile Legends) dengan menurunkan resolusi sementara dari FHD+ ke HD+. Kembalikan ke FHD+ kapan saja dengan satu klik.
+                    Mengurangi beban GPU {deviceInfo?.socDisplayName || 'perangkat Anda'} saat bermain game berat (Genshin, PUBG, Mobile Legends) dengan menurunkan resolusi sementara ke 720×1600. Kembalikan ke resolusi bawaan kapan saja dengan satu klik.
                   </p>
                 </div>
 
@@ -1925,7 +2221,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                     </span>
                   </h2>
                   <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-                    Sesuaikan skala font sistem secara presisi, paksa Mode Gelap AMOLED di seluruh menu untuk hemat daya layar POCO M4 Pro, serta atur bahasa khusus per-aplikasi (Android 13 / HyperOS).
+                    Sesuaikan skala font sistem secara presisi, paksa Mode Gelap AMOLED di seluruh menu untuk hemat daya layar {deviceHeadline}, serta atur bahasa khusus per-aplikasi (Android 13+).
                   </p>
                 </div>
 
@@ -2583,7 +2879,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                 </p>
               ) : specialAccessEntries === null ? (
                 <p className="text-xs text-slate-400">
-                  Klik &ldquo;Pindai Izin Spesial&rdquo; untuk membaca layanan sensitif aktif di sistem POCO M4 Pro.
+                  Klik &ldquo;Pindai Izin Spesial&rdquo; untuk membaca layanan sensitif aktif di sistem {deviceHeadline}.
                 </p>
               ) : specialAccessEntries.length === 0 ? (
                 <p className="text-xs text-emerald-400 font-medium">
@@ -2967,6 +3263,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
         {/* === SUB-TAB 11: CEK GARANSI RESMI, IMEI & DIAGNOSTIC HARDWARE === */}
         {subTab === 'warranty' && (
           <WarrantyImeiPanel
+            deviceInfo={deviceInfo}
             isUsbConnected={isUsbConnected}
             isExecuting={isExecuting}
             warrantyInfo={warrantyInfo}
@@ -2977,6 +3274,20 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             onScanSensors={() => onScanDeviceSensors?.()}
             onTestVibration={onTestVibration}
             onRunCommands={onRunCommands}
+          />
+        )}
+
+        {/* === SUB-TAB: AUDIT SPYWARE & IZIN TERSEMBUNYI === */}
+        {subTab === 'spyware' && (
+          <SpywareAuditPanel
+            isUsbConnected={isUsbConnected}
+            isExecuting={isExecuting}
+            entries={spywareAuditEntries}
+            selectedIds={selectedIds}
+            onConnectUsb={onConnectUsb}
+            onScanSpywareAudit={() => onScanSpywareAudit?.()}
+            onRunCommands={onRunCommands}
+            onAddToQueue={onAddToQueue}
           />
         )}
 
@@ -2998,5 +3309,6 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
         </div>
       </div>
     </div>
+    </MotionConfig>
   );
 };

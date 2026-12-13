@@ -169,8 +169,8 @@ export function buildMtzXmlPreviews(
   lockscreenValuesXml: string;
   iconsTransformXml: string;
 } {
-  const safeTitle = escapeXml(meta.title.trim() || 'POCO AMOLED Theme');
-  const safeAuthor = escapeXml(meta.author.trim() || 'POCO M4 Pro Studio');
+  const safeTitle = escapeXml(meta.title.trim() || 'Android AMOLED Theme');
+  const safeAuthor = escapeXml(meta.author.trim() || 'Android Debloater Studio');
   const safeAccent = sanitizeHex(meta.accentHex, '#F59E0B');
   const safeSecondary = sanitizeHex(meta.secondaryHex ?? '#0EA5E9', '#0EA5E9');
   const safeSurface = sanitizeHex(meta.surfaceHex, '#05070B');
@@ -218,7 +218,7 @@ export function buildMtzXmlPreviews(
   <author>${safeAuthor}</author>
   <version>2.2</version>
   <uiVersion>${uiVersion}</uiVersion>
-  <description>Paket tema &amp; custom interface AMOLED (${safeAccent}) dibuat dari POCO M4 Pro Tema Studio: ${
+  <description>Paket tema &amp; custom interface AMOLED (${safeAccent}) dibuat dari Android Debloater Pro Tema Studio: ${
     iface.controlCenterStyle === 'hyperos_cards' ? 'Control Center HyperOS' : 'Panel Klasik'
   }, Lockscreen ${iface.lockscreenClockStyle}, Grid ${iface.homeGridCols} kolom${
     meta.customIconCount && meta.customIconCount > 0

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   Activity,
   AlertTriangle,
@@ -496,24 +497,60 @@ export const GamingSessionReportPanel: React.FC<GamingSessionReportPanelProps> =
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="rounded-lg bg-[#090B10] border border-slate-800 p-2.5">
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.26, delay: 0, ease: [0.16, 1, 0.3, 1] }}
+              whileHover={{
+                y: -3,
+                scale: 1.012,
+                transition: { type: 'spring', stiffness: 420, damping: 26 },
+              }}
+              whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+              className="group relative overflow-hidden rounded-lg bg-[#090B10] border border-slate-800 p-2.5 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-emerald-500/45 hover:bg-[#0D111A] hover:shadow-[0_12px_24px_-12px_rgba(16,185,129,0.22)]"
+            >
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-emerald-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
               <div className="text-[10px] text-slate-400">Rata-rata / Min FPS</div>
-              <div className="text-sm font-mono font-bold tabular-nums text-emerald-300 mt-0.5">
+              <div className="text-sm font-mono font-bold tabular-nums text-emerald-300 mt-0.5 transition-colors duration-200 group-hover:text-emerald-200">
                 {liveMetrics.avgFps !== null ? liveMetrics.avgFps.toFixed(1) : '-'} /{' '}
                 {liveMetrics.minFps !== null ? liveMetrics.minFps.toFixed(1) : '-'}
               </div>
-            </div>
-            <div className="rounded-lg bg-[#090B10] border border-slate-800 p-2.5">
+            </motion.div>
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.26, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
+              whileHover={{
+                y: -3,
+                scale: 1.012,
+                transition: { type: 'spring', stiffness: 420, damping: 26 },
+              }}
+              whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+              className="group relative overflow-hidden rounded-lg bg-[#090B10] border border-slate-800 p-2.5 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-amber-400/50 hover:bg-[#0D111A] hover:shadow-[0_12px_24px_-12px_rgba(245,158,11,0.22)]"
+            >
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-amber-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
               <div className="text-[10px] text-slate-400">1% Low FPS</div>
-              <div className="text-sm font-mono font-bold tabular-nums text-amber-300 mt-0.5">
+              <div className="text-sm font-mono font-bold tabular-nums text-amber-300 mt-0.5 transition-colors duration-200 group-hover:text-amber-200">
                 {liveMetrics.onePercentLowAvg !== null
                   ? `${liveMetrics.onePercentLowAvg.toFixed(1)} FPS`
                   : '-'}
               </div>
-            </div>
-            <div className="rounded-lg bg-[#090B10] border border-slate-800 p-2.5">
+            </motion.div>
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.26, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
+              whileHover={{
+                y: -3,
+                scale: 1.012,
+                transition: { type: 'spring', stiffness: 420, damping: 26 },
+              }}
+              whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+              className="group relative overflow-hidden rounded-lg bg-[#090B10] border border-slate-800 p-2.5 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-red-400/50 hover:bg-[#0D111A] hover:shadow-[0_12px_24px_-12px_rgba(248,113,113,0.22)]"
+            >
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-red-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
               <div className="text-[10px] text-slate-400">Puncak Suhu SoC</div>
-              <div className="text-sm font-mono font-bold tabular-nums text-red-300 mt-0.5">
+              <div className="text-sm font-mono font-bold tabular-nums text-red-300 mt-0.5 transition-colors duration-200 group-hover:text-red-200">
                 {liveMetrics.peakSocTempC !== null
                   ? `${liveMetrics.peakSocTempC.toFixed(1)} °C`
                   : '-'}
@@ -521,15 +558,27 @@ export const GamingSessionReportPanel: React.FC<GamingSessionReportPanelProps> =
                   ? ` (+${liveMetrics.socTempRiseC.toFixed(1)}°)`
                   : ''}
               </div>
-            </div>
-            <div className="rounded-lg bg-[#090B10] border border-slate-800 p-2.5">
+            </motion.div>
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.26, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
+              whileHover={{
+                y: -3,
+                scale: 1.012,
+                transition: { type: 'spring', stiffness: 420, damping: 26 },
+              }}
+              whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+              className="group relative overflow-hidden rounded-lg bg-[#090B10] border border-slate-800 p-2.5 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-sky-400/50 hover:bg-[#0D111A] hover:shadow-[0_12px_24px_-12px_rgba(56,189,248,0.22)]"
+            >
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-sky-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
               <div className="text-[10px] text-slate-400">Drop Clock CPU Big</div>
-              <div className="text-sm font-mono font-bold tabular-nums text-sky-300 mt-0.5">
+              <div className="text-sm font-mono font-bold tabular-nums text-sky-300 mt-0.5 transition-colors duration-200 group-hover:text-sky-200">
                 {liveMetrics.cpuClockDropPct !== null
                   ? `${liveMetrics.cpuClockDropPct.toFixed(1)}%`
                   : '-'}
               </div>
-            </div>
+            </motion.div>
           </div>
           <p className="text-[11px] text-slate-300">{liveMetrics.throttlingReason}</p>
         </div>
@@ -605,7 +654,17 @@ export const GamingSessionReportPanel: React.FC<GamingSessionReportPanelProps> =
 
               return (
                 <>
-                  <div className="rounded-lg bg-[#090B10] border border-slate-800 p-2.5">
+                  <motion.div
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.24, delay: 0, ease: [0.16, 1, 0.3, 1] }}
+                    whileHover={{
+                      y: -2.5,
+                      scale: 1.012,
+                      transition: { type: 'spring', stiffness: 420, damping: 26 },
+                    }}
+                    className="group relative overflow-hidden rounded-lg bg-[#090B10] border border-slate-800 p-2.5 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-emerald-500/45 hover:bg-[#0D111A] hover:shadow-[0_10px_24px_-12px_rgba(16,185,129,0.2)]"
+                  >
                     <div className="text-[10px] font-sans text-slate-400">Selisih Avg FPS</div>
                     <div
                       className={`text-sm font-bold mt-0.5 ${
@@ -620,8 +679,18 @@ export const GamingSessionReportPanel: React.FC<GamingSessionReportPanelProps> =
                         ? `${fpsDiff > 0 ? '+' : ''}${fpsDiff.toFixed(1)} FPS`
                         : '-'}
                     </div>
-                  </div>
-                  <div className="rounded-lg bg-[#090B10] border border-slate-800 p-2.5">
+                  </motion.div>
+                  <motion.div
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.24, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
+                    whileHover={{
+                      y: -2.5,
+                      scale: 1.012,
+                      transition: { type: 'spring', stiffness: 420, damping: 26 },
+                    }}
+                    className="group relative overflow-hidden rounded-lg bg-[#090B10] border border-slate-800 p-2.5 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-amber-400/50 hover:bg-[#0D111A] hover:shadow-[0_10px_24px_-12px_rgba(245,158,11,0.2)]"
+                  >
                     <div className="text-[10px] font-sans text-slate-400">Selisih 1% Low</div>
                     <div
                       className={`text-sm font-bold mt-0.5 ${
@@ -636,8 +705,18 @@ export const GamingSessionReportPanel: React.FC<GamingSessionReportPanelProps> =
                         ? `${lowDiff > 0 ? '+' : ''}${lowDiff.toFixed(1)} FPS`
                         : '-'}
                     </div>
-                  </div>
-                  <div className="rounded-lg bg-[#090B10] border border-slate-800 p-2.5">
+                  </motion.div>
+                  <motion.div
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.24, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
+                    whileHover={{
+                      y: -2.5,
+                      scale: 1.012,
+                      transition: { type: 'spring', stiffness: 420, damping: 26 },
+                    }}
+                    className="group relative overflow-hidden rounded-lg bg-[#090B10] border border-slate-800 p-2.5 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-red-400/45 hover:bg-[#0D111A] hover:shadow-[0_10px_24px_-12px_rgba(248,113,113,0.2)]"
+                  >
                     <div className="text-[10px] font-sans text-slate-400">Selisih Puncak SoC</div>
                     <div
                       className={`text-sm font-bold mt-0.5 ${
@@ -652,8 +731,18 @@ export const GamingSessionReportPanel: React.FC<GamingSessionReportPanelProps> =
                         ? `${tempDiff > 0 ? '+' : ''}${tempDiff.toFixed(1)} °C`
                         : '-'}
                     </div>
-                  </div>
-                  <div className="rounded-lg bg-[#090B10] border border-slate-800 p-2.5">
+                  </motion.div>
+                  <motion.div
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.24, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
+                    whileHover={{
+                      y: -2.5,
+                      scale: 1.012,
+                      transition: { type: 'spring', stiffness: 420, damping: 26 },
+                    }}
+                    className="group relative overflow-hidden rounded-lg bg-[#090B10] border border-slate-800 p-2.5 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-sky-400/50 hover:bg-[#0D111A] hover:shadow-[0_10px_24px_-12px_rgba(56,189,248,0.2)]"
+                  >
                     <div className="text-[10px] font-sans text-slate-400">Selisih Drop Clock</div>
                     <div
                       className={`text-sm font-bold mt-0.5 ${
@@ -668,7 +757,7 @@ export const GamingSessionReportPanel: React.FC<GamingSessionReportPanelProps> =
                         ? `${dropDiff > 0 ? '+' : ''}${dropDiff.toFixed(1)}%`
                         : '-'}
                     </div>
-                  </div>
+                  </motion.div>
                 </>
               );
             })()}

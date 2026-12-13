@@ -193,13 +193,13 @@ export const CustomRomAndThemePanel: React.FC<CustomRomAndThemePanelProps> = ({
   // Monet & Theme Studio state
   const [monetHex, setMonetHex] = useState('#F59E0B');
   const [monetStyle, setMonetStyle] = useState('TONAL_SPOT');
-  const [themeTitle, setThemeTitle] = useState('Obsidian Amber POCO');
-  const [themeAuthor, setThemeAuthor] = useState('POCO M4 Pro Studio');
+  const [themeTitle, setThemeTitle] = useState('Obsidian Amber Pro');
+  const [themeAuthor, setThemeAuthor] = useState('Android Debloater Studio');
   const [wallPattern, setWallPattern] = useState<WallpaperPattern>('obsidian_glow');
   const [secondaryHex, setSecondaryHex] = useState('#0EA5E9');
   const [surfaceHex, setSurfaceHex] = useState('#05070B');
   const [glowIntensity, setGlowIntensity] = useState(78);
-  const [monogram, setMonogram] = useState('POCO M4 PRO');
+  const [monogram, setMonogram] = useState('ANDROID PRO');
   const [subtitleText, setSubtitleText] = useState('AMOLED EDITION');
   const [showMonogram, setShowMonogram] = useState(true);
   const [monogramPosition, setMonogramPosition] =
@@ -500,8 +500,8 @@ export const CustomRomAndThemePanel: React.FC<CustomRomAndThemePanelProps> = ({
   const handleSaveCurrentThemePreset = () => {
     const item: SavedCustomTheme = {
       id: `custom-${Date.now()}`,
-      name: themeTitle.trim() || 'POCO Custom Theme',
-      author: themeAuthor.trim() || 'POCO M4 Pro Studio',
+      name: themeTitle.trim() || 'Android Custom Theme',
+      author: themeAuthor.trim() || 'Android Debloater Studio',
       accentHex: sanitizeHex(monetHex, '#F59E0B'),
       secondaryHex: sanitizeHex(secondaryHex, '#0EA5E9'),
       surfaceHex: sanitizeHex(surfaceHex, '#05070B'),
@@ -897,7 +897,7 @@ export const CustomRomAndThemePanel: React.FC<CustomRomAndThemePanelProps> = ({
     const fileName = `${cleanName}-1080x2400.png`;
     const confirmed = await confirmAction({
       title: 'Unduh Wallpaper AMOLED (1080×2400)?',
-      message: 'Gambar PNG beresolusi penuh layar POCO M4 Pro akan diunduh ke komputer Anda.',
+      message: 'Gambar PNG beresolusi penuh layar FHD+ perangkat Android akan diunduh ke komputer Anda.',
       details: `File: ${fileName}`,
       confirmLabel: 'Unduh Wallpaper',
     });
@@ -1006,7 +1006,7 @@ export const CustomRomAndThemePanel: React.FC<CustomRomAndThemePanelProps> = ({
               Mode Generator Aktif — Hubungkan USB untuk Kontrol Langsung di HP
             </h2>
             <p className="text-xs text-slate-400 max-w-2xl leading-relaxed">
-              Anda sudah dapat menyusun skrip flash Custom ROM (.bat/.sh) serta mendesain wallpaper &amp; paket tema .MTZ secara offline, atau hubungkan USB untuk memeriksa kesiapan Bootloader serta menerapkan tema Material You langsung ke POCO M4 Pro.
+              Anda sudah dapat menyusun skrip flash Custom ROM (.bat/.sh) serta mendesain wallpaper &amp; paket tema .MTZ secara offline, atau hubungkan USB untuk memeriksa kesiapan Bootloader serta menerapkan tema Material You langsung ke perangkat Android Anda.
             </p>
           </div>
           <button
@@ -1272,7 +1272,7 @@ export const CustomRomAndThemePanel: React.FC<CustomRomAndThemePanelProps> = ({
               <span>Tema Generator Studio (Monet SystemUI, Wallpaper AMOLED &amp; .MTZ)</span>
             </h2>
             <p className="text-xs text-slate-400 mt-1 max-w-3xl leading-relaxed">
-              Pilih paket tema satu-klik, ekstrak warna langsung dari foto Anda, pratinjau tampilan Lockscreen &amp; Control Center POCO M4 Pro secara real-time, lalu terapkan warna sistem + wallpaper via USB atau ekspor menjadi arsip <code className="font-mono text-amber-300">.mtz</code>.
+              Pilih paket tema satu-klik, ekstrak warna langsung dari foto Anda, pratinjau tampilan Lockscreen &amp; Control Center secara real-time, lalu terapkan warna sistem + wallpaper via USB atau ekspor menjadi arsip <code className="font-mono text-amber-300">.mtz</code>.
             </p>
           </div>
 
@@ -1700,7 +1700,7 @@ export const CustomRomAndThemePanel: React.FC<CustomRomAndThemePanelProps> = ({
                             09:41
                           </div>
                           <div className="text-[9px] text-slate-200/85 mt-0.5">
-                            Kam, 11 Des · POCO M4 Pro
+                            Kam, 11 Des · Android Pro
                           </div>
                         </div>
 
@@ -1855,7 +1855,7 @@ export const CustomRomAndThemePanel: React.FC<CustomRomAndThemePanelProps> = ({
                             41
                           </div>
                           <div className="text-[10px] font-medium text-slate-200/90 pt-1">
-                            Kam, 11 Des · POCO M4 Pro
+                            Kam, 11 Des · Android Pro
                           </div>
                         </div>
                       ) : customInterface.lockscreenClockStyle === 'compact_left' ? (
@@ -1870,7 +1870,7 @@ export const CustomRomAndThemePanel: React.FC<CustomRomAndThemePanelProps> = ({
                             09:41
                           </div>
                           <div className="text-[9px] text-slate-300/85">
-                            {customInterface.showNetSpeed ? '1.4 MB/s · ' : ''}POCO M4 Pro
+                            {customInterface.showNetSpeed ? '1.4 MB/s · ' : ''}Android Pro
                           </div>
                         </div>
                       ) : (
@@ -1882,7 +1882,7 @@ export const CustomRomAndThemePanel: React.FC<CustomRomAndThemePanelProps> = ({
                             09:41
                           </div>
                           <div className="text-[10px] font-medium text-slate-200/90">
-                            Kam, 11 Des · POCO M4 Pro
+                            Kam, 11 Des · Android Pro
                           </div>
                         </div>
                       )}
@@ -2509,7 +2509,7 @@ export const CustomRomAndThemePanel: React.FC<CustomRomAndThemePanelProps> = ({
                       value={monogram}
                       onChange={(e) => setMonogram(e.target.value)}
                       maxLength={24}
-                      placeholder="Teks utama (mis. POCO M4 PRO)"
+                      placeholder="Teks utama (mis. ANDROID PRO)"
                       className="px-3 py-1.5 font-mono bg-[#07090D] border border-slate-800 rounded-lg text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-400"
                     />
                     <input

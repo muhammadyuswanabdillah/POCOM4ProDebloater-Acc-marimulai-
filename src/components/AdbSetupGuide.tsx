@@ -7,10 +7,10 @@ export const AdbSetupGuide: React.FC = () => {
       <div className="bg-[#12161F] border border-slate-800/90 rounded-xl p-6 space-y-6">
         <div className="pb-5 border-b border-slate-800/80">
           <h1 className="text-xl sm:text-2xl font-display font-bold text-slate-50">
-            Panduan Koneksi ADB di POCO M4 Pro
+            Panduan Koneksi ADB (Semua HP Android)
           </h1>
           <p className="text-sm text-slate-300 mt-1 max-w-2xl">
-            Ikuti langkah berikut untuk menyiapkan POCO M4 Pro (4G maupun 5G) sebelum menjalankan pembersihan melalui WebUSB browser atau skrip komputer.
+            Ikuti langkah berikut untuk menyiapkan HP Android Anda (Samsung, OPPO/Realme, vivo/iQOO, Infinix/Tecno, Xiaomi/POCO/Redmi, hingga Google Pixel) sebelum menjalankan pembersihan via WebUSB atau skrip komputer.
           </p>
         </div>
 
@@ -19,17 +19,17 @@ export const AdbSetupGuide: React.FC = () => {
           <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-3">
             <div className="flex items-center gap-2.5 text-slate-100 font-semibold text-sm">
               <Smartphone className="w-4 h-4 text-amber-400 shrink-0" />
-              <span>01. Aktifkan Opsi Pengembang</span>
+              <span>01. Aktifkan Opsi Pengembang (Sesuai Merek)</span>
             </div>
             <ol className="text-xs text-slate-300 space-y-2 list-decimal list-inside leading-relaxed">
               <li>
-                Buka <span className="font-medium text-slate-100">Setelan → Tentang ponsel</span>.
+                Buka <span className="font-medium text-slate-100">Setelan → Tentang ponsel</span> (di Samsung: <span className="font-medium text-slate-100">Informasi perangkat lunak</span>).
               </li>
               <li>
-                Ketuk bagian <span className="font-medium text-slate-100">Versi MIUI</span> atau <span className="font-medium text-slate-100">Versi OS (HyperOS)</span> sebanyak 7 kali sampai muncul tulisan &ldquo;Anda sekarang adalah seorang developer&rdquo;.
+                Ketuk 7 kali pada: <span className="font-medium text-slate-100">Nomor build / Build number</span> (Samsung/Pixel/AOSP), <span className="font-medium text-slate-100">Versi / Nomor kompilasi</span> (OPPO/Realme/vivo/Infinix), atau <span className="font-medium text-slate-100">Versi MIUI / HyperOS</span> (Xiaomi/POCO/Redmi).
               </li>
               <li>
-                Kembali ke <span className="font-medium text-slate-100">Setelan → Setelan tambahan → Opsi pengembang</span>.
+                Masuk ke <span className="font-medium text-slate-100">Setelan → Sistem / Setelan tambahan → Opsi pengembang</span>.
               </li>
             </ol>
           </div>
@@ -45,10 +45,10 @@ export const AdbSetupGuide: React.FC = () => {
                 Di dalam <span className="font-medium text-slate-100">Opsi pengembang</span>, aktifkan sakelar <span className="font-medium text-slate-100">USB Debugging</span>.
               </li>
               <li>
-                Untuk MIUI/HyperOS, gulir sedikit ke bawah dan aktifkan juga <span className="font-medium text-slate-100">Debugging USB (Setelan keamanan)</span> jika Anda ingin menjalankan optimasi <code className="font-mono text-amber-300">settings put</code>.
+                Khusus <span className="font-medium text-slate-100">Xiaomi/POCO</span>: aktifkan juga <span className="font-medium text-slate-100">Debugging USB (Setelan keamanan)</span>. Khusus <span className="font-medium text-slate-100">OPPO/Realme</span>: aktifkan <span className="font-medium text-slate-100">Nonaktifkan pemantauan izin</span> bila muncul error izin.
               </li>
               <li>
-                Sambungkan kabel USB ke laptop/PC (gunakan mode <span className="font-medium text-slate-100">Transfer File / MTP</span>), lalu ketuk <span className="font-medium text-slate-100">Izinkan</span> saat pop-up RSA muncul di layar HP.
+                Sambungkan kabel USB ke komputer (mode <span className="font-medium text-slate-100">Transfer File / MTP</span>), lalu ketuk <span className="font-medium text-slate-100">Izinkan</span> saat pop-up RSA muncul di layar HP.
               </li>
             </ol>
           </div>
@@ -77,7 +77,7 @@ export const AdbSetupGuide: React.FC = () => {
             </div>
             <ol className="text-xs text-slate-300 space-y-2 list-decimal list-inside leading-relaxed">
               <li>
-                Hubungkan POCO M4 Pro ke Wi-Fi, buka <span className="font-medium text-slate-100">Opsi pengembang → Wireless debugging</span>.
+                Hubungkan HP Android ke Wi-Fi, buka <span className="font-medium text-slate-100">Opsi pengembang → Wireless debugging</span> (Android 11+).
               </li>
               <li>
                 Gunakan aplikasi terminal lokal seperti <span className="font-medium text-slate-100">LADB</span> atau <span className="font-medium text-slate-100">Shizuku + Termux</span> untuk melakukan pairing lewat kode 6 digit di layar split-screen.

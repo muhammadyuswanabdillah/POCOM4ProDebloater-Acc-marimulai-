@@ -352,7 +352,7 @@ export const FloatingFpsOverlay: React.FC<FloatingFpsOverlayProps> = ({
 
       {!isUsbConnected ? (
         <div className="p-3.5 text-xs text-slate-400 leading-relaxed">
-          Hubungkan POCO M4 Pro lewat USB untuk membaca frame SurfaceFlinger secara real-time saat bermain game.
+          Hubungkan perangkat Android Anda lewat USB untuk membaca frame SurfaceFlinger secara real-time saat bermain game.
         </div>
       ) : isCompact ? (
         /* COMPACT MODE */

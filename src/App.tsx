@@ -41,9 +41,10 @@ import {
 } from './components/ProcessNotificationContext';
 import {
   AD_SETTINGS_CHECKLIST,
+  ALL_CURATED_PACKAGES,
   COMMON_BACKGROUND_TARGETS,
   DeviceModel,
-  POCO_PACKAGES,
+  doesPackageMatchModel,
   PocoPackage,
   PresetId,
   SAFETY_LABELS,
@@ -93,6 +94,7 @@ import {
   QuickDisplayDemoState,
   ShizukuStatusInfo,
   SpecialAccessEntry,
+  SpywareRiskEntry,
   SurfaceFlingerFloatingSample,
   SystemSettingsSnapshot,
   ThermalFpsSnapshot,
@@ -232,9 +234,9 @@ function loadSavedDebloatTelemetry30m(): DebloatSessionTelemetryPoint[] {
 }
 
 function getPresetIds(preset: PresetId, model: DeviceModel): string[] {
-  return POCO_PACKAGES.filter(
+  return ALL_CURATED_PACKAGES.filter(
     (pkg) =>
-      (pkg.models === 'both' || pkg.models === model) &&
+      doesPackageMatchModel(pkg, model) &&
       pkg.safety !== 'critical' &&
       (preset !== 'gaming-background' || pkg.safety === 'safe') &&
       pkg.presets.includes(preset)
@@ -316,11 +318,13 @@ function AppContent() {
   const [model, setModel] = useState<DeviceModel>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEYS.model);
-      if (saved === '4g' || saved === '5g') return saved;
+      if (saved === '4g' || saved === '5g' || saved === 'universal') {
+        return saved;
+      }
     } catch {
       // Ignore storage errors
     }
-    return '4g';
+    return 'universal';
   });
 
   const [customPackages, setCustomPackages] = useState<PocoPackage[]>(() => {
@@ -340,7 +344,15 @@ function AppContent() {
     } catch {
       // Ignore storage errors
     }
-    return getPresetIds('recommended', '4g');
+    try {
+      const savedModel = localStorage.getItem(STORAGE_KEYS.model);
+      if (savedModel === '4g' || savedModel === '5g' || savedModel === 'universal') {
+        return getPresetIds('recommended', savedModel);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return getPresetIds('recommended', 'universal');
   });
 
   const [completedAdSteps, setCompletedAdSteps] = useState<string[]>(() => {
@@ -579,6 +591,9 @@ function AppContent() {
   const [deviceSensors, setDeviceSensors] = useState<
     DeviceSensorEntry[] | null
   >(null);
+  const [spywareAuditEntries, setSpywareAuditEntries] = useState<
+    SpywareRiskEntry[] | null
+  >(null);
   const [isFloatingFpsOpen, setIsFloatingFpsOpen] = useState(false);
   const [isFloatingFpsPolling, setIsFloatingFpsPolling] = useState(false);
   const [floatingFpsIntervalMs, setFloatingFpsIntervalMs] = useState(1500);
@@ -601,7 +616,7 @@ function AppContent() {
     open: false,
     phase: 'prompt',
     activeStep: 'pick',
-    statusDetail: 'Siap menghubungkan POCO M4 Pro lewat WebUSB ADB.',
+    statusDetail: 'Siap menghubungkan semua HP Android lewat WebUSB ADB.',
     errorMessage: null,
   });
 
@@ -759,7 +774,7 @@ function AppContent() {
   }, [isAppLocked, isConnecting, isUsbConnected]);
 
   const allPackages = useMemo(
-    () => [...POCO_PACKAGES, ...customPackages],
+    () => [...ALL_CURATED_PACKAGES, ...customPackages],
     [customPackages]
   );
 
@@ -879,6 +894,7 @@ function AppContent() {
     setBackgroundAuditEntries(null);
     setGameOverlayStates(null);
     setDeviceSensors(null);
+    setSpywareAuditEntries(null);
     setIsFloatingFpsPolling(false);
     setIsFloatingFpsOpen(false);
     setFloatingFpsSample(null);
@@ -900,7 +916,7 @@ function AppContent() {
     const confirmed = await confirmAction({
       title: 'Pindai Ulang Paket HP?',
       message:
-        'Aplikasi akan membaca ulang daftar seluruh paket aplikasi pengguna dan sistem dari POCO M4 Pro melalui ADB.',
+        'Aplikasi akan membaca ulang daftar seluruh paket aplikasi pengguna dan sistem dari perangkat Android Anda melalui ADB.',
       confirmLabel: 'Ya, Pindai Ulang',
     });
     if (!confirmed) return;
@@ -935,7 +951,7 @@ function AppContent() {
       const confirmed = await confirmAction({
         title: 'Putuskan Koneksi USB?',
         message:
-          'Sesi WebUSB ADB dengan POCO M4 Pro akan ditutup. Anda perlu menghubungkan ulang untuk menjalankan aksi langsung.',
+          'Sesi WebUSB ADB dengan perangkat Android Anda akan ditutup. Anda perlu menghubungkan ulang untuk menjalankan aksi langsung.',
         confirmLabel: 'Putuskan Koneksi',
       });
       if (!confirmed) return;
@@ -968,11 +984,11 @@ function AppContent() {
       open: true,
       phase: 'connecting',
       activeStep: 'pick',
-      statusDetail: 'Menunggu Anda memilih POCO M4 Pro di jendela browser...',
+      statusDetail: 'Menunggu Anda memilih perangkat Android di jendela browser...',
       errorMessage: null,
     });
     const nId = startProcess(
-      'Menghubungkan POCO M4 Pro (WebUSB)',
+      'Menghubungkan Perangkat Android (WebUSB)',
       'Menunggu Anda memilih perangkat di jendela browser...'
     );
     const client = new WebAdbClient();
@@ -1016,6 +1032,8 @@ function AppContent() {
         setModel('5g');
       } else if (codename.includes('fleur') || codename.includes('miel')) {
         setModel('4g');
+      } else {
+        setModel('universal');
       }
 
       setUsbModalState({
@@ -1138,7 +1156,11 @@ function AppContent() {
       appName,
       createdAt: Date.now(),
       totalBytes,
-      deviceModel: deviceInfo?.modelName || `POCO M4 Pro (${model.toUpperCase()})`,
+      deviceModel:
+        deviceInfo?.modelName ||
+        (model === 'universal'
+          ? 'Perangkat Android (Universal)'
+          : `POCO M4 Pro (${model.toUpperCase()})`),
       files,
     };
 
@@ -1166,7 +1188,7 @@ function AppContent() {
 
     const nId = startProcess(
       `Backup APK (${pkgIds.length} Paket)`,
-      'Menyiapkan penarikan file APK dari POCO M4 Pro...'
+      'Menyiapkan penarikan file APK dari perangkat Android...'
     );
     setIsExecuting(true);
     setUsbError(null);
@@ -1220,7 +1242,7 @@ function AppContent() {
 
     const confirmed = await confirmAction({
       title: 'Pulihkan Aplikasi ke HP?',
-      message: `Aplikasi ${record.appName} akan diinstal ulang ke POCO M4 Pro melalui koneksi ADB.`,
+      message: `Aplikasi ${record.appName} akan diinstal ulang ke perangkat Android Anda melalui koneksi ADB.`,
       details: `Paket: ${record.packageId}\nJumlah file: ${record.files.length} APK (${formatBytes(record.totalBytes)})`,
       confirmLabel: 'Pulihkan ke HP',
     });
@@ -1253,7 +1275,7 @@ function AppContent() {
       finishProcess(
         nId,
         'success',
-        `${record.appName} berhasil dipulihkan ke POCO M4 Pro.`
+        `${record.appName} berhasil dipulihkan ke perangkat Android.`
       );
     } catch (err) {
       const msg =
@@ -1447,7 +1469,10 @@ function AppContent() {
             createdAt: Date.now(),
             totalBytes: archiveData.length,
             deviceModel:
-              deviceInfo?.modelName || `POCO M4 Pro (${model.toUpperCase()})`,
+              deviceInfo?.modelName ||
+              (model === 'universal'
+                ? 'Perangkat Android (Universal)'
+                : `POCO M4 Pro (${model.toUpperCase()})`),
             includedPaths,
             archiveFilename: `${id}_data.tar`,
             archiveData,
@@ -1658,7 +1683,12 @@ function AppContent() {
       title: 'Ekspor Bundel Konfigurasi Total (.JSON v2)?',
       message:
         'Daftar paket pilihan, paket kustom, progres iklan, tema/interface kustom, snapshot sistem, laporan sesi gaming, dan pengaturan ambang suhu akan digabung ke satu file JSON.',
-      details: `Model: POCO M4 Pro (${model.toUpperCase()})\nPaket terpilih: ${selectedIds.length} paket\nTema kustom: ${savedThemes.length} · Snapshot sistem: ${systemSnapshots.length} · Laporan gaming: ${gamingSessionReports.length}`,
+      details: `Mode Profil: ${
+        deviceInfo?.modelName ||
+        (model === 'universal'
+          ? 'Android Universal (Multi-OEM)'
+          : `POCO M4 Pro (${model.toUpperCase()})`)
+      }\nPaket terpilih: ${selectedIds.length} paket\nTema kustom: ${savedThemes.length} · Snapshot sistem: ${systemSnapshots.length} · Laporan gaming: ${gamingSessionReports.length}`,
       confirmLabel: 'Unduh Bundel JSON',
     });
     if (!confirmed) return;
@@ -1677,7 +1707,7 @@ function AppContent() {
       gamingSessionReports,
       thermalPulseSettings,
     };
-    const filename = `poco-m4-pro-${model}-bundel-konfigurasi-v2.json`;
+    const filename = `android-debloater-${model}-bundel-konfigurasi-v2.json`;
     downloadTextFile(filename, JSON.stringify(payload, null, 2));
     notifyQuickProcess(
       'Ekspor Bundel Konfigurasi (.JSON v2)',
@@ -1727,7 +1757,11 @@ function AppContent() {
         throw new Error('Format file bundel profil JSON tidak valid.');
       }
 
-      if (parsed.model === '4g' || parsed.model === '5g') {
+      if (
+        parsed.model === '4g' ||
+        parsed.model === '5g' ||
+        parsed.model === 'universal'
+      ) {
         setModel(parsed.model);
       }
 
@@ -1755,7 +1789,9 @@ function AppContent() {
                 : 'vendor',
               safety: allowedSafety.has(item.safety) ? item.safety : 'caution',
               models:
-                item.models === '4g' || item.models === '5g'
+                item.models === '4g' ||
+                item.models === '5g' ||
+                item.models === 'universal'
                   ? item.models
                   : 'both',
               ramImpactMb:
@@ -1809,12 +1845,15 @@ function AppContent() {
           parsed.thermalPulseSettings &&
           typeof parsed.thermalPulseSettings === 'object'
         ) {
-          const rawThermal = parsed.thermalPulseSettings;
+          const rawThermal = parsed.thermalPulseSettings as Record<
+            string,
+            unknown
+          >;
           saveThermalPulseSettings({
             thresholdC:
               typeof rawThermal.thresholdC === 'number'
                 ? clampThermalThresholdC(rawThermal.thresholdC)
-                : 42.0,
+                : 43.0,
             pulseEnabled:
               typeof rawThermal.pulseEnabled === 'boolean'
                 ? rawThermal.pulseEnabled
@@ -1829,7 +1868,36 @@ function AppContent() {
               rawThermal.sensorTarget === 'soc' ||
               rawThermal.sensorTarget === 'soc_or_battery'
                 ? rawThermal.sensorTarget
-                : 'soc',
+                : 'soc_or_battery',
+            alertChannel:
+              rawThermal.alertChannel === 'both' ||
+              rawThermal.alertChannel === 'sound' ||
+              rawThermal.alertChannel === 'vibrate' ||
+              rawThermal.alertChannel === 'off'
+                ? rawThermal.alertChannel
+                : 'both',
+            soundPreset:
+              rawThermal.soundPreset === 'chime' ||
+              rawThermal.soundPreset === 'radar' ||
+              rawThermal.soundPreset === 'pulse_alarm' ||
+              rawThermal.soundPreset === 'siren'
+                ? rawThermal.soundPreset
+                : 'radar',
+            soundVolume:
+              typeof rawThermal.soundVolume === 'number'
+                ? rawThermal.soundVolume
+                : 0.75,
+            vibrationPattern:
+              rawThermal.vibrationPattern === 'short' ||
+              rawThermal.vibrationPattern === 'double' ||
+              rawThermal.vibrationPattern === 'triple' ||
+              rawThermal.vibrationPattern === 'intense'
+                ? rawThermal.vibrationPattern
+                : 'double',
+            cooldownSec:
+              typeof rawThermal.cooldownSec === 'number'
+                ? rawThermal.cooldownSec
+                : 12,
           });
         }
       }
@@ -1865,7 +1933,7 @@ function AppContent() {
     setSelectedIds((prev) =>
       prev.filter((id) => {
         const pkg = allPackages.find((p) => p.id === id);
-        return !pkg || pkg.models === 'both' || pkg.models === nextModel;
+        return !pkg || doesPackageMatchModel(pkg, nextModel);
       })
     );
   };
@@ -1892,7 +1960,11 @@ function AppContent() {
   };
 
   const handleApplyPreset = (preset: PresetId) => {
-    setMode(preset === 'gaming-background' ? 'disable' : 'uninstall');
+    setMode(
+      preset === 'gaming-background' || preset === 'gaming-fps-disable'
+        ? 'disable'
+        : 'uninstall'
+    );
     setSelectedIds(getPresetIds(preset, model));
   };
 
@@ -1951,7 +2023,7 @@ function AppContent() {
 
     const nId = startProcess(
       `${modeTitle} (${selectedIds.length} Paket)`,
-      'Menyiapkan eksekusi ADB langsung ke POCO M4 Pro...'
+      'Menyiapkan eksekusi ADB langsung ke perangkat Android...'
     );
     setIsExecuting(true);
     setUsbError(null);
@@ -2064,7 +2136,7 @@ function AppContent() {
 
     const confirmed = await confirmAction({
       title: 'Terapkan Perintah Sistem ADB?',
-      message: `Konfigurasi "${title}" akan dijalankan langsung ke POCO M4 Pro via WebUSB ADB.`,
+      message: `Konfigurasi "${title}" akan dijalankan langsung ke perangkat Android Anda via WebUSB ADB.`,
       details: commands.join('\n'),
       confirmLabel: 'Terapkan ke HP',
     });
@@ -2149,7 +2221,7 @@ function AppContent() {
     const confirmed = await confirmAction({
       title: 'Ambil Screenshot Layar HP?',
       message:
-        'Tangkapan layar POCO M4 Pro saat ini akan diambil melalui ADB dan ditampilkan untuk diunduh sebagai file PNG.',
+        'Tangkapan layar perangkat Android Anda saat ini akan diambil melalui ADB dan ditampilkan untuk diunduh sebagai file PNG.',
       confirmLabel: 'Ambil Screenshot',
     });
     if (!confirmed) return;
@@ -2192,7 +2264,7 @@ function AppContent() {
         : 'Reboot ke Fastboot';
     const confirmed = await confirmAction({
       title: 'Konfirmasi Reboot Perangkat?',
-      message: `POCO M4 Pro akan menjalankan perintah "${label}". Koneksi WebUSB akan terputus sementara HP menyala ulang.`,
+      message: `Perangkat Android Anda akan menjalankan perintah "${label}". Koneksi WebUSB akan terputus sementara HP menyala ulang.`,
       details: `adb reboot${target === 'system' ? '' : ` ${target}`}`,
       confirmLabel: 'Ya, Reboot Sekarang',
       tone: 'danger',
@@ -2207,7 +2279,7 @@ function AppContent() {
       adbRef.current = null;
       resetDeviceSessionStates();
       const msg =
-        'Perintah reboot dikirim ke POCO M4 Pro. Hubungkan ulang USB setelah HP menyala.';
+        'Perintah reboot dikirim ke perangkat Android. Hubungkan ulang USB setelah HP menyala.';
       appendLog(`adb reboot ${target === 'system' ? '' : target}`.trim(), msg, 'ok');
       finishProcess(nId, 'success', msg);
     } catch (err) {
@@ -2327,7 +2399,7 @@ function AppContent() {
     if (files.length === 0) return [];
     const confirmed = await confirmAction({
       title: 'Instal Massal File .APK?',
-      message: `Sebanyak ${files.length} file APK dari komputer akan dikirim dan dipasang langsung ke POCO M4 Pro via ADB.`,
+      message: `Sebanyak ${files.length} file APK dari komputer akan dikirim dan dipasang langsung ke perangkat Android Anda via ADB.`,
       details: files
         .map((f) => `${f.name} (${formatBytes(f.size)})`)
         .join('\n'),
@@ -2337,7 +2409,7 @@ function AppContent() {
     const results: Array<{ filename: string; ok: boolean; message: string }> = [];
     const nId = startProcess(
       `Sideload Massal (${files.length} APK)`,
-      'Menyiapkan pengiriman file APK ke POCO M4 Pro...'
+      'Menyiapkan pengiriman file APK ke perangkat Android...'
     );
     setIsExecuting(true);
 
@@ -2460,7 +2532,7 @@ function AppContent() {
     );
     const confirmed = await confirmAction({
       title: 'Unduh File dari Memori HP ke PC?',
-      message: `Sebanyak ${entriesToPull.length} file dari POCO M4 Pro akan disalin ke komputer Anda.`,
+      message: `Sebanyak ${entriesToPull.length} file dari perangkat Android Anda akan disalin ke komputer Anda.`,
       details:
         entriesToPull
           .slice(0, 6)
@@ -2702,14 +2774,14 @@ function AppContent() {
     const confirmed = await confirmAction({
       title: 'Pindai Proses Rakus RAM & Baterai?',
       message:
-        'Aplikasi akan membaca 25 proses teratas yang paling banyak memakan RAM di POCO M4 Pro melalui dumpsys meminfo.',
+        'Aplikasi akan membaca 25 proses teratas yang paling banyak memakan RAM di perangkat Android Anda melalui dumpsys meminfo.',
       confirmLabel: 'Pindai Proses RAM',
     });
     if (!confirmed) return;
 
     const nId = startProcess(
       'Audit Proses RAM Aktif',
-      'Membaca dumpsys meminfo dari POCO M4 Pro...'
+      'Membaca dumpsys meminfo dari perangkat Android...'
     );
     setIsExecuting(true);
     try {
@@ -2813,7 +2885,7 @@ function AppContent() {
     const confirmed = await confirmAction({
       title: 'Bersihkan Buffer Logcat HP?',
       message:
-        'Seluruh isi buffer logcat sementara di memori sistem POCO M4 Pro akan dikosongkan agar memudahkan pelacakan crash baru.',
+        'Seluruh isi buffer logcat sementara di memori sistem perangkat Android Anda akan dikosongkan agar memudahkan pelacakan crash baru.',
       confirmLabel: 'Bersihkan Buffer',
       tone: 'danger',
     });
@@ -2905,7 +2977,7 @@ function AppContent() {
     const confirmed = await confirmAction({
       title: 'Periksa Status DNS & IP HP?',
       message:
-        'Aplikasi akan membaca pengaturan Private DNS aktif, IP Wi-Fi, dan status scan latar belakang di POCO M4 Pro.',
+        'Aplikasi akan membaca pengaturan Private DNS aktif, IP Wi-Fi, dan status scan latar belakang di perangkat Android Anda.',
       confirmLabel: 'Periksa Sekarang',
     });
     if (!confirmed) return;
@@ -2983,7 +3055,7 @@ function AppContent() {
     const confirmed = await confirmAction({
       title: 'Jalankan Perintah ADB Shell?',
       message:
-        'Perintah di bawah akan dijalankan langsung di shell perangkat POCO M4 Pro Anda.',
+        'Perintah di bawah akan dijalankan langsung di shell perangkat Android Anda.',
       details: cleanCmd,
       confirmLabel: 'Jalankan Perintah',
       tone: isDangerous ? 'danger' : 'default',
@@ -3083,7 +3155,7 @@ function AppContent() {
     const confirmed = await confirmAction({
       title: `Ekspor Daftar Aplikasi Terpasang (.${format.toUpperCase()})?`,
       message: `Daftar seluruh ${installedPackages.size} aplikasi pengguna dan sistem dari HP beserta lokasi APK akan diekspor ke komputer Anda.`,
-      details: `Format: .${format.toUpperCase()}\nNama file: poco-m4-pro-${model}-aplikasi-terpasang.${format}`,
+      details: `Format: .${format.toUpperCase()}\nNama file: android-debloater-${model}-aplikasi-terpasang.${format}`,
       confirmLabel: `Ekspor .${format.toUpperCase()}`,
     });
     if (!confirmed) return;
@@ -3131,7 +3203,7 @@ function AppContent() {
         })
         .sort((a, b) => a.name.localeCompare(b.name, 'id-ID'));
 
-      const filename = `poco-m4-pro-${model}-aplikasi-terpasang.${format}`;
+      const filename = `android-debloater-${model}-aplikasi-terpasang.${format}`;
       if (format === 'csv') {
         const header = 'Nama Aplikasi,Package ID,Tipe,Status Kurasi,Path APK';
         const lines = records.map((r) =>
@@ -3146,7 +3218,7 @@ function AppContent() {
         downloadTextFile(filename, [header, ...lines].join('\n'));
       } else {
         const lines = [
-          `DAFTAR APLIKASI TERPASANG - POCO M4 PRO (${model.toUpperCase()})`,
+          `DAFTAR APLIKASI TERPASANG - ANDROID DEBLOATER PRO (${model.toUpperCase()})`,
           `Diekspor pada: ${new Date().toLocaleString('id-ID')}`,
           `Total Paket: ${records.length} (${userPackages?.size ?? 0} Pengguna, ${systemPackages?.size ?? 0} Sistem)`,
           '='.repeat(72),
@@ -3186,7 +3258,7 @@ function AppContent() {
       ? null
       : startProcess(
           'Tangkap Frame Mirror Layar',
-          'Mengambil pratinjau layar POCO M4 Pro...'
+          'Mengambil pratinjau layar perangkat Android...'
         );
     if (!silent) setIsExecuting(true);
     try {
@@ -3262,7 +3334,7 @@ function AppContent() {
     const confirmed = await confirmAction({
       title: `Aktifkan Wireless ADB pada Port ${port}?`,
       message:
-        'Daemon ADB di POCO M4 Pro akan dialihkan ke mode TCP/IP agar Anda dapat mencabut kabel USB dan terhubung lewat Wi-Fi dari komputer.',
+        'Daemon ADB di perangkat Android Anda akan dialihkan ke mode TCP/IP agar Anda dapat mencabut kabel USB dan terhubung lewat Wi-Fi dari komputer.',
       details: `adb tcpip ${port}`,
       confirmLabel: 'Aktifkan Wireless ADB',
     });
@@ -3297,7 +3369,7 @@ function AppContent() {
     const confirmed = await confirmAction({
       title: `Tes Latensi Ping ke "${host}"?`,
       message:
-        'Ponsel POCO M4 Pro akan mengirim 3 paket ping ICMP melalui koneksi Wi-Fi/seluler aktif untuk mengecek kestabilan DNS & jaringan.',
+        'Perangkat Android Anda akan mengirim 3 paket ping ICMP melalui koneksi Wi-Fi/seluler aktif untuk mengecek kestabilan DNS & jaringan.',
       details: `ping -c 3 -W 2 ${host}`,
       confirmLabel: 'Jalankan Tes Ping',
     });
@@ -3512,15 +3584,19 @@ function AppContent() {
     [finishProcess, startProcess]
   );
 
-  const handleSilentThermalVibrateAlert = useCallback(async () => {
-    const client = adbRef.current;
-    if (!client || !client.isConnected()) return;
-    try {
-      await client.testDeviceVibration(280);
-    } catch {
-      // Ignore silent haptic pulse errors during live polling
-    }
-  }, []);
+  const handleSilentThermalVibrateAlert = useCallback(
+    async (durationMs = 280) => {
+      const client = adbRef.current;
+      if (!client || !client.isConnected()) return;
+      const safeDuration = Math.max(100, Math.min(800, Math.round(durationMs)));
+      try {
+        await client.testDeviceVibration(safeDuration);
+      } catch {
+        // Ignore silent haptic pulse errors during live polling
+      }
+    },
+    []
+  );
 
   const handleSampleFloatingFps = useCallback(
     async (silent = false) => {
@@ -3533,7 +3609,7 @@ function AppContent() {
         ? null
         : startProcess(
             'Ukur SurfaceFlinger Gaming FPS',
-            'Membaca layer SurfaceView & latency frame POCO M4 Pro...'
+            'Membaca layer SurfaceView & latency frame perangkat Android...'
           );
       try {
         const sample = await client.getSurfaceFlingerGamingFps();
@@ -3603,8 +3679,8 @@ function AppContent() {
         ? 'Aktifkan Overlay Refresh Rate di Layar HP?'
         : 'Matikan Overlay Refresh Rate di Layar HP?',
       message: enabled
-        ? 'Android akan menampilkan indikator Hz/SurfaceFlinger langsung di pojok layar POCO M4 Pro melalui ADB (show_refresh_rate & SurfaceFlinger 1034).'
-        : 'Indikator refresh rate sistem pada layar POCO M4 Pro akan disembunyikan kembali.',
+        ? 'Android akan menampilkan indikator Hz/SurfaceFlinger langsung di pojok layar perangkat Anda melalui ADB (show_refresh_rate & SurfaceFlinger 1034).'
+        : 'Indikator refresh rate sistem pada layar perangkat Anda akan disembunyikan kembali.',
       confirmLabel: enabled ? 'Aktifkan di HP' : 'Matikan di HP',
     });
     if (!confirmed) return;
@@ -3775,7 +3851,7 @@ function AppContent() {
 
     const nId = startProcess(
       `Hapus File: ${file.name}`,
-      'Menghapus file dari penyimpanan internal POCO M4 Pro...'
+      'Menghapus file dari penyimpanan internal perangkat Android...'
     );
     setIsExecuting(true);
     try {
@@ -3805,7 +3881,7 @@ function AppContent() {
     const confirmed = await confirmAction({
       title: 'Audit Izin Spesial Perangkat?',
       message:
-        'Aplikasi akan memeriksa layanan Aksesibilitas, Pembaca Notifikasi, dan Device Admin yang aktif di POCO M4 Pro.',
+        'Aplikasi akan memeriksa layanan Aksesibilitas, Pembaca Notifikasi, dan Device Admin yang aktif di perangkat Android Anda.',
       confirmLabel: 'Audit Sekarang',
     });
     if (!confirmed) return;
@@ -3885,7 +3961,7 @@ function AppContent() {
     const confirmed = await confirmAction({
       title: `Rekam Layar HP (${options.durationSec} Detik)?`,
       message:
-        'Pastikan layar POCO M4 Pro dalam keadaan menyala & tidak terkunci selama proses perekaman berlangsung. File video .MP4 akan otomatis diunduh ke komputer setelah selesai.',
+        'Pastikan layar perangkat Android dalam keadaan menyala & tidak terkunci selama proses perekaman berlangsung. File video .MP4 akan otomatis diunduh ke komputer setelah selesai.',
       details: `Durasi: ${options.durationSec} detik\nBitrate: ${options.bitrateMbps} Mbps\nResolusi: ${resLabel}`,
       confirmLabel: 'Mulai Rekam Layar',
     });
@@ -3908,7 +3984,7 @@ function AppContent() {
         if (prev) URL.revokeObjectURL(prev);
         return nextUrl;
       });
-      const filename = `poco-m4-pro-screenrecord-${Date.now()}.mp4`;
+      const filename = `android-screenrecord-${Date.now()}.mp4`;
       downloadBinaryFile(filename, mp4Bytes, 'video/mp4');
       const summary = `Rekaman layar ${filename} (${formatBytes(mp4Bytes.length)}) selesai dan diunduh ke PC.`;
       appendLog(
@@ -3941,7 +4017,7 @@ function AppContent() {
 
     const nId = startProcess(
       'Audit Sumber Instalasi APK',
-      'Membaca pm list packages -i -3 dari POCO M4 Pro...'
+      'Membaca pm list packages -i -3 dari perangkat Android...'
     );
     setIsExecuting(true);
     try {
@@ -4152,7 +4228,7 @@ function AppContent() {
         : 'Matikan Mode Demo Status Bar?',
       message: enable
         ? 'Ikon status bar di atas layar HP akan dibuat bersih sementara (Jam 12:00, Baterai 100%, Wi-Fi & 5G penuh, tanpa notifikasi) agar rapi saat screenshot atau rekam layar.'
-        : 'Status bar POCO M4 Pro akan dikembalikan menampilkan jam, baterai, dan notifikasi asli.',
+        : 'Status bar perangkat Android Anda akan dikembalikan menampilkan jam, baterai, dan notifikasi asli.',
       confirmLabel: enable ? 'Aktifkan Status Bar Bersih' : 'Kembalikan Normal',
     });
     if (!confirmed) return;
@@ -4189,7 +4265,7 @@ function AppContent() {
       title: 'Luncurkan Target di Layar HP?',
       message:
         payload.type === 'package'
-          ? `Aplikasi ${payload.value} akan dibuka langsung di layar POCO M4 Pro.`
+          ? `Aplikasi ${payload.value} akan dibuka langsung di layar perangkat Android Anda.`
           : payload.type === 'url'
           ? `Tautan ${payload.value} akan dibuka di browser perangkat.`
           : `Layar panggilan akan dibuka dengan nomor ${payload.value}.`,
@@ -4392,7 +4468,7 @@ function AppContent() {
     setIsExecuting(true);
     try {
       await waitBriefUiBeat();
-      progressProcess(nId, 'Menjalankan pm trim-caches di POCO M4 Pro...', 55);
+      progressProcess(nId, 'Menjalankan pm trim-caches di perangkat Android...', 55);
       const res = await client.trimAllAppCaches();
       let summary = res.output;
       if (res.beforeFreeKb !== null && res.afterFreeKb !== null) {
@@ -4711,10 +4787,10 @@ function AppContent() {
   const handlePushWallpaper = async (pngBytes: Uint8Array, fileName: string) => {
     const client = adbRef.current;
     if (!client || !client.isConnected()) return;
-    const safeName = sanitizeLocalFilename(fileName) || 'POCO_Wallpaper_AMOLED.png';
+    const safeName = sanitizeLocalFilename(fileName) || 'Android_Wallpaper_AMOLED.png';
     const confirmed = await confirmAction({
       title: 'Kirim Wallpaper AMOLED & Buka Pemilih Wallpaper?',
-      message: `Wallpaper FHD+ (${safeName}) akan dikirim ke /sdcard/Pictures/POCO_Themes/ di POCO M4 Pro dan layar HP akan membuka dialog pasang wallpaper.`,
+      message: `Wallpaper FHD+ (${safeName}) akan dikirim ke /sdcard/Pictures/POCO_Themes/ di perangkat Android Anda dan layar HP akan membuka dialog pasang wallpaper.`,
       confirmLabel: 'Kirim ke HP Sekarang',
     });
     if (!confirmed) return;
@@ -4743,9 +4819,9 @@ function AppContent() {
   const handlePushMtzTheme = async (mtzBytes: Uint8Array, fileName: string) => {
     const client = adbRef.current;
     if (!client || !client.isConnected()) return;
-    const safeName = sanitizeLocalFilename(fileName) || 'POCO_Custom_Theme.mtz';
+    const safeName = sanitizeLocalFilename(fileName) || 'Android_Custom_Theme.mtz';
     const confirmed = await confirmAction({
-      title: 'Kirim Paket Tema .MTZ ke POCO M4 Pro?',
+      title: 'Kirim Paket Tema .MTZ ke Perangkat?',
       message: `Paket tema ${safeName} (${formatBytes(mtzBytes.length)}) akan disalin ke /sdcard/MIUI/theme/ untuk diimpor lewat aplikasi Tema MIUI/HyperOS.`,
       confirmLabel: 'Kirim Paket .MTZ',
     });
@@ -4959,7 +5035,7 @@ function AppContent() {
           ? 'Aktifkan Navigasi Gestur Layar Penuh?'
           : 'Aktifkan Navigasi 3-Tombol Klasik?',
       message:
-        'Mode bilah navigasi sistem di POCO M4 Pro akan langsung beralih.',
+        'Mode bilah navigasi sistem di perangkat Android Anda akan langsung beralih.',
       confirmLabel: 'Ubah Navigasi',
     });
     if (!confirmed) return;
@@ -4992,7 +5068,7 @@ function AppContent() {
         ? 'Pasang Teks Info Pemilik di Layar Kunci?'
         : 'Hapus Teks Info Pemilik dari Layar Kunci?',
       message: text.trim()
-        ? `Teks "${text.trim().slice(0, 80)}" akan ditampilkan pada Layar Kunci POCO M4 Pro.`
+        ? `Teks "${text.trim().slice(0, 80)}" akan ditampilkan pada Layar Kunci perangkat Android Anda.`
         : 'Pesan pemilik pada Layar Kunci akan dikosongkan.',
       confirmLabel: 'Simpan Perubahan',
     });
@@ -5230,6 +5306,36 @@ function AppContent() {
     }
   };
 
+  const handleScanSpywareAudit = async () => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected()) return;
+    const nId = startProcess(
+      'Audit APK Berbahaya & Izin Tersembunyi',
+      'Memeriksa sumber installer aplikasi pihak ketiga, layanan Accessibility aktif, serta izin AppOps berisiko (Kamera, Mikrofon, GPS, Overlay, SMS)...'
+    );
+    setIsExecuting(true);
+    try {
+      await waitBriefUiBeat(60);
+      const entries = await client.scanInstalledAppPermissionsAudit();
+      setSpywareAuditEntries(entries);
+      const highCount = entries.filter((e) => e.riskLevel === 'high').length;
+      const summary = `${entries.length} aplikasi pihak ketiga diaudit (${highCount} berisiko tinggi, ${
+        entries.filter((e) => e.installerCategory === 'sideloaded').length
+      } APK sideload).`;
+      appendLog('audit spyware & appops', summary, 'info');
+      finishProcess(nId, 'success', summary);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal menjalankan audit spyware dan izin tersembunyi.';
+      appendLog('audit spyware & appops', msg, 'error');
+      finishProcess(nId, 'error', msg);
+    } finally {
+      setIsExecuting(false);
+    }
+  };
+
   const handleToggleAdStep = (stepId: string) => {
     setCompletedAdSteps((prev) =>
       prev.includes(stepId)
@@ -5303,6 +5409,7 @@ function AppContent() {
                 {activeTab === 'packages' && (
                   <PackageManager
                     model={model}
+                    deviceInfo={deviceInfo}
                     onChangeModel={handleChangeModel}
                     packages={allPackages}
                     selectedIds={selectedIds}
@@ -5391,6 +5498,7 @@ function AppContent() {
                 {activeTab === 'performance' && (
                   <PerformanceTweaks
                     model={model}
+                    deviceInfo={deviceInfo}
                     isUsbConnected={isUsbConnected}
                     isExecuting={isExecuting}
                     userPackages={userPackages}
@@ -5520,6 +5628,8 @@ function AppContent() {
                     onScanGameOverlays={handleScanGameOverlays}
                     deviceSensors={deviceSensors}
                     onScanDeviceSensors={handleScanDeviceSensors}
+                    spywareAuditEntries={spywareAuditEntries}
+                    onScanSpywareAudit={handleScanSpywareAudit}
                     isFloatingFpsOpen={isFloatingFpsOpen}
                     isFloatingFpsPolling={isFloatingFpsPolling}
                     targetFpsLimit={targetFpsLimit}
@@ -5622,7 +5732,7 @@ function AppContent() {
       <footer className="border-t border-slate-800/90 bg-[#0B0E15] mt-12">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-slate-400">
           <span>
-            POCO M4 Pro Debloater · Pembersihan aman tanpa root untuk MIUI 13/14 &amp; HyperOS
+            Android Debloater Pro · Universal Optimizer &amp; WebUSB ADB tanpa root untuk Samsung One UI, OPPO/Realme, vivo/iQOO, Infinix/Tecno, Xiaomi/POCO &amp; Pixel
           </span>
           <span>
             Cadangan APK &amp; data disimpan secara lokal di perangkat Anda dan dapat dipulihkan kapan saja.

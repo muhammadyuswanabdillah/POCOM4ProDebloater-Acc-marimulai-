@@ -170,7 +170,7 @@ export const AppDiffTracker: React.FC<AppDiffTrackerProps> = ({
 
     const confirmed = await confirmAction({
       title: 'Simpan Snapshot Daftar Aplikasi HP?',
-      message: `Sebanyak ${installedPackages.size} paket yang saat ini terpasang di POCO M4 Pro akan disimpan sebagai titik pembanding "${label}".`,
+      message: `Sebanyak ${installedPackages.size} paket yang saat ini terpasang di perangkat Android akan disimpan sebagai titik pembanding "${label}".`,
       confirmLabel: 'Simpan Snapshot',
     });
     if (!confirmed) return;
@@ -301,7 +301,7 @@ export const AppDiffTracker: React.FC<AppDiffTrackerProps> = ({
               Belum ada snapshot pembanding tersimpan.
             </p>
             <p className="text-[11px] text-slate-400 max-w-md mx-auto leading-relaxed">
-              Hubungkan POCO M4 Pro via USB lalu klik &ldquo;Simpan Snapshot&rdquo; untuk merekam kondisi paket aplikasi saat ini.
+              Hubungkan perangkat Android via USB lalu klik &ldquo;Simpan Snapshot&rdquo; untuk merekam kondisi paket aplikasi saat ini.
             </p>
           </div>
         ) : (
@@ -359,7 +359,7 @@ export const AppDiffTracker: React.FC<AppDiffTrackerProps> = ({
                 Hubungkan USB untuk Membandingkan Kondisi HP Saat Ini
               </p>
               <p className="text-[11px] text-slate-400 max-w-md mx-auto">
-                Snapshot &ldquo;{activeSnapshot.label}&rdquo; ({activeSnapshot.totalCount} paket) siap dibandingkan segera setelah POCO M4 Pro terhubung.
+                Snapshot &ldquo;{activeSnapshot.label}&rdquo; ({activeSnapshot.totalCount} paket) siap dibandingkan segera setelah perangkat Android terhubung.
               </p>
             </div>
           ) : (

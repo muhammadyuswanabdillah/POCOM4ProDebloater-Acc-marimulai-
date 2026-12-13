@@ -171,7 +171,7 @@ export const UtilitiesAndConnectivityPanel: React.FC<
               Hubungkan USB untuk Membaca Sinyal, Audio &amp; Shizuku Langsung
             </h2>
             <p className="text-xs text-slate-400 max-w-2xl leading-relaxed">
-              Koneksikan POCO M4 Pro lewat WebUSB ADB untuk memantau sinyal seluler/Wi-Fi, mengatur slider volume audio, mengganti navigasi layar, dan mengaktifkan Shizuku. Generator Skrip All-in-One di bawah tetap dapat diunduh kapan saja tanpa USB.
+              Koneksikan perangkat Android lewat WebUSB ADB untuk memantau sinyal seluler/Wi-Fi, mengatur slider volume audio, mengganti navigasi layar, dan mengaktifkan Shizuku. Generator Skrip All-in-One di bawah tetap dapat diunduh kapan saja tanpa USB.
             </p>
           </div>
           <button
@@ -664,7 +664,7 @@ export const UtilitiesAndConnectivityPanel: React.FC<
                 <span>Asisten Aktivasi Shizuku</span>
               </h2>
               <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                Deteksi aplikasi Shizuku di POCO M4 Pro dan jalankan layanan daemon-nya langsung lewat WebUSB agar aplikasi seperti Canta, Hail, atau Swift Backup siap pakai tanpa PC berulang kali.
+                Deteksi aplikasi Shizuku di perangkat Android dan jalankan layanan daemon-nya langsung lewat WebUSB agar aplikasi seperti Canta, Hail, atau Swift Backup siap pakai tanpa PC berulang kali.
               </p>
             </div>
           </div>

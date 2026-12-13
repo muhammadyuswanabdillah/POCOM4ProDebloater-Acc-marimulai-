@@ -93,7 +93,7 @@ export const LogcatViewerPanel: React.FC<LogcatViewerPanelProps> = ({
     if (!confirmed) return;
 
     const lines = [
-      `POCO M4 PRO LIVE LOGCAT EXPORT (${new Date().toLocaleString('id-ID')})`,
+      `ANDROID DEBLOATER PRO LIVE LOGCAT EXPORT (${new Date().toLocaleString('id-ID')})`,
       `Filter Level: ${levelFilter} | Total Baris: ${filteredEntries.length}`,
       '='.repeat(72),
       '',
@@ -118,7 +118,7 @@ export const LogcatViewerPanel: React.FC<LogcatViewerPanelProps> = ({
               Live Logcat &amp; Pelacak Crash Aplikasi
             </h2>
             <p className="text-xs text-slate-400 max-w-xl leading-relaxed">
-              Hubungkan POCO M4 Pro lewat USB untuk memantau log sistem Android secara real-time, mendeteksi penyebab aplikasi force close atau ANR setelah debloat, dan mengekspor log ke komputer.
+              Hubungkan perangkat Android lewat USB untuk memantau log sistem Android secara real-time, mendeteksi penyebab aplikasi force close atau ANR setelah debloat, dan mengekspor log ke komputer.
             </p>
           </div>
           <button
@@ -272,7 +272,7 @@ export const LogcatViewerPanel: React.FC<LogcatViewerPanelProps> = ({
         {/* Log Output Table */}
         {!entries ? (
           <div className="py-8 text-center text-xs text-slate-400">
-            Klik &ldquo;Ambil Logcat&rdquo; atau aktifkan &ldquo;Mode Live Auto&rdquo; untuk membaca 300 entri log terbaru dari POCO M4 Pro.
+            Klik &ldquo;Ambil Logcat&rdquo; atau aktifkan &ldquo;Mode Live Auto&rdquo; untuk membaca 300 entri log terbaru dari perangkat Android.
           </div>
         ) : filteredEntries.length === 0 ? (
           <div className="py-8 text-center text-xs text-slate-400">

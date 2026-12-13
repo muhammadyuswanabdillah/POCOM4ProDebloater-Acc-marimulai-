@@ -193,7 +193,7 @@ export const JunkAndSideloaderPanel: React.FC<JunkAndSideloaderPanelProps> = ({
 
         {!isUsbConnected ? (
           <p className="text-xs text-slate-400">
-            Hubungkan USB untuk memindai ukuran folder sampah langsung dari POCO M4 Pro, atau unduh skrip pembersih otomatis di atas.
+            Hubungkan USB untuk memindai ukuran folder sampah langsung dari perangkat Android Anda, atau unduh skrip pembersih otomatis di atas.
           </p>
         ) : junkItems === null ? (
           <p className="text-xs text-slate-400">
@@ -247,7 +247,7 @@ export const JunkAndSideloaderPanel: React.FC<JunkAndSideloaderPanelProps> = ({
               <span>Pemburu File Jumbo &amp; Pemakan Memori (/sdcard)</span>
             </h2>
             <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-              Temukan video besar, arsip WhatsApp/Telegram, atau file APK lawas di penyimpanan internal POCO M4 Pro yang diam-diam memenuhi memori, lalu pindahkan ke PC atau hapus aman.
+              Temukan video besar, arsip WhatsApp/Telegram, atau file APK lawas di penyimpanan internal perangkat Android yang diam-diam memenuhi memori, lalu pindahkan ke PC atau hapus aman.
             </p>
           </div>
 
@@ -282,7 +282,7 @@ export const JunkAndSideloaderPanel: React.FC<JunkAndSideloaderPanelProps> = ({
 
         {!isUsbConnected ? (
           <p className="text-xs text-slate-400">
-            Hubungkan USB untuk memindai file berukuran jumbo di penyimpanan internal POCO M4 Pro.
+            Hubungkan USB untuk memindai file berukuran jumbo di penyimpanan internal perangkat Android.
           </p>
         ) : largeFiles === null ? (
           <p className="text-xs text-slate-400">
@@ -444,7 +444,7 @@ export const JunkAndSideloaderPanel: React.FC<JunkAndSideloaderPanelProps> = ({
               <span>Pengganti Aplikasi Bebas Iklan &amp; Batch APK Sideloader</span>
             </h2>
             <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-              Setelah menghapus Mi Browser, Mi Video, Mi Music, atau Cleaner, gunakan alternatif ringan tanpa iklan di bawah, atau instal beberapa file <code className="font-mono text-amber-300">.apk</code> sekaligus dari komputer ke POCO M4 Pro lewat WebUSB.
+              Setelah menghapus browser, pemutar media, atau pembersih bawaan penuh iklan, gunakan alternatif ringan di bawah, atau instal beberapa file <code className="font-mono text-amber-300">.apk</code> sekaligus dari komputer ke HP Android lewat WebUSB.
             </p>
           </div>
 

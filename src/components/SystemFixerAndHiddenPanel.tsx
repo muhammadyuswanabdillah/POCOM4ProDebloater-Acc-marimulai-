@@ -542,7 +542,7 @@ export const SystemFixerAndHiddenPanel: React.FC<
           </p>
         ) : defaultRoles === null ? (
           <p className="text-xs text-slate-400">
-            Klik &ldquo;Periksa Aplikasi Default&rdquo; untuk membaca pemegang role aktif di POCO M4 Pro.
+            Klik &ldquo;Periksa Aplikasi Default&rdquo; untuk membaca pemegang role aktif di perangkat Android Anda.
           </p>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -558,6 +558,8 @@ export const SystemFixerAndHiddenPanel: React.FC<
                     ]
                   : item.role === 'android.app.role.HOME'
                   ? [
+                      { label: 'One UI Home', pkg: 'com.sec.android.app.launcher' },
+                      { label: 'Pixel Launcher', pkg: 'com.google.android.apps.nexuslauncher' },
                       { label: 'POCO Launcher', pkg: 'com.mi.android.globallauncher' },
                       { label: 'Nova Launcher', pkg: 'com.teslacoilsw.launcher' },
                       { label: 'Lawnchair', pkg: 'app.lawnchair' },

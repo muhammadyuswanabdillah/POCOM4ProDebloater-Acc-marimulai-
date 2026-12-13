@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'motion/react';
+import { motion, MotionConfig } from 'motion/react';
 import {
   Activity,
   Clock,
@@ -33,8 +33,12 @@ import { DebloatSessionTelemetryPoint } from '../utils/webAdb';
 import { downloadTextFile } from '../utils/scriptGenerator';
 import { escapeCsvCell } from '../utils/security';
 import {
+  evaluateThermalAlertTrigger,
   getThermalPulseClassName,
   isThermalPulseTriggered,
+  playCustomThermalAlertSound,
+  triggerCustomBrowserVibration,
+  tryAcquireGlobalThermalAlertLock,
   useThermalPulseSettings,
 } from '../utils/thermalAlertSettings';
 
@@ -54,6 +58,29 @@ const WINDOW_DURATION_MS: Record<Exclude<TimeWindowFilter, 'all'>, number> = {
   '5m': 5 * 60 * 1000,
   '15m': 15 * 60 * 1000,
   '30m': 30 * 60 * 1000,
+};
+
+const KPI_GRID_VARIANTS = {
+  hidden: {},
+  visible: {
+    transition: {
+      staggerChildren: 0.065,
+      delayChildren: 0.03,
+    },
+  },
+};
+
+const KPI_CARD_VARIANTS = {
+  hidden: { opacity: 0, y: 12, scale: 0.98 },
+  visible: {
+    opacity: 1,
+    y: 0,
+    scale: 1,
+    transition: {
+      duration: 0.3,
+      ease: [0.16, 1, 0.3, 1] as const,
+    },
+  },
 };
 
 interface ChartRow {
@@ -463,6 +490,65 @@ export const DebloatRamThermalChartPanel: React.FC<
     ? getThermalPulseClassName(pulseSettings.pulseSpeed)
     : '';
 
+  const lastDebloatAlertKeyRef = useRef<string | null>(null);
+  const lastDebloatAlertAtMsRef = useRef<number>(0);
+  const wasDebloatAboveRef = useRef(false);
+
+  useEffect(() => {
+    if (!isAutoPolling || pulseSettings.alertChannel === 'off') return;
+    const latest = summary.latest;
+    if (!latest) return;
+
+    const evalResult = evaluateThermalAlertTrigger(
+      pulseSettings,
+      latest.socTempC,
+      latest.batteryTempC
+    );
+    if (evalResult.maxTempC === null) return;
+
+    const sampleKey = `${latest.id}-${pulseSettings.thresholdC}-${pulseSettings.sensorTarget}`;
+    if (lastDebloatAlertKeyRef.current === sampleKey) return;
+    lastDebloatAlertKeyRef.current = sampleKey;
+
+    if (
+      !evalResult.triggered &&
+      evalResult.maxTempC < pulseSettings.thresholdC - 0.5
+    ) {
+      wasDebloatAboveRef.current = false;
+      return;
+    }
+
+    if (evalResult.triggered) {
+      const nowMs = Date.now();
+      const cooldownMs = pulseSettings.cooldownSec * 1000;
+      const crossedFreshly = !wasDebloatAboveRef.current;
+      const cooldownElapsed =
+        nowMs - lastDebloatAlertAtMsRef.current >= cooldownMs;
+      if (
+        (crossedFreshly || cooldownElapsed) &&
+        tryAcquireGlobalThermalAlertLock(cooldownMs)
+      ) {
+        wasDebloatAboveRef.current = true;
+        lastDebloatAlertAtMsRef.current = nowMs;
+        if (
+          pulseSettings.alertChannel === 'both' ||
+          pulseSettings.alertChannel === 'sound'
+        ) {
+          playCustomThermalAlertSound(
+            pulseSettings.soundPreset,
+            pulseSettings.soundVolume
+          );
+        }
+        if (
+          pulseSettings.alertChannel === 'both' ||
+          pulseSettings.alertChannel === 'vibrate'
+        ) {
+          triggerCustomBrowserVibration(pulseSettings.vibrationPattern);
+        }
+      }
+    }
+  }, [isAutoPolling, summary.latest, pulseSettings]);
+
   const handleExportCsv = () => {
     if (filteredPoints.length === 0) return;
     const header = [
@@ -507,7 +593,8 @@ export const DebloatRamThermalChartPanel: React.FC<
     ramMode === 'usedPct' ? '%' : ' MB';
 
   return (
-    <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
+    <MotionConfig reducedMotion="user">
+      <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
       <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 pb-3 border-b border-slate-800/80">
         <div>
           <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
@@ -597,32 +684,61 @@ export const DebloatRamThermalChartPanel: React.FC<
       </div>
 
       {/* 4 Precision KPI Summary Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="rounded-lg border border-slate-800 bg-[#0B0E15] p-3.5 space-y-1">
-          <div className="flex items-center justify-between text-[11px] text-slate-400">
+      <motion.div
+        variants={KPI_GRID_VARIANTS}
+        initial="hidden"
+        animate="visible"
+        className="grid grid-cols-2 lg:grid-cols-4 gap-3"
+      >
+        <motion.div
+          variants={KPI_CARD_VARIANTS}
+          whileHover={{
+            y: -3,
+            scale: 1.014,
+            transition: { type: 'spring', stiffness: 420, damping: 25 },
+          }}
+          whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+          className="group relative overflow-hidden rounded-lg border border-slate-800 bg-[#0B0E15] p-3.5 space-y-1 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-sky-400/65 hover:bg-[#0E131D] hover:shadow-[0_0_24px_-4px_rgba(56,189,248,0.28)]"
+        >
+          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(56,189,248,0.12),transparent_65%)] opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+          <div className="pointer-events-none absolute inset-x-3 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-sky-400/90 to-transparent opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100 transition-all duration-300 ease-out" />
+          <div className="pointer-events-none absolute inset-x-6 bottom-0 h-[1px] bg-gradient-to-r from-transparent via-sky-400/45 to-transparent opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100 transition-all duration-300 ease-out" />
+          <div className="relative z-10 flex items-center justify-between text-[11px] text-slate-400">
             <span>RAM Terpakai Saat Ini</span>
-            <MemoryStick className="w-3.5 h-3.5 text-sky-400" />
+            <MemoryStick className="w-3.5 h-3.5 text-sky-400 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3" />
           </div>
-          <div className="text-xl font-display font-bold font-mono tabular-nums text-sky-300">
+          <div className="relative z-10 text-xl font-display font-bold font-mono tabular-nums text-sky-300 transition-colors duration-200 group-hover:text-sky-200">
             {summary.latest?.memUsedMb !== null &&
             summary.latest?.memUsedMb !== undefined
               ? `${summary.latest.memUsedMb.toLocaleString('id-ID')} MB`
               : '-'}
           </div>
-          <div className="text-[11px] font-mono tabular-nums text-slate-400">
+          <div className="relative z-10 text-[11px] font-mono tabular-nums text-slate-400">
             {summary.latest?.memTotalMb
               ? `Dari ${summary.latest.memTotalMb.toLocaleString('id-ID')} MB (${summary.latest.memUsedPct?.toFixed(1) ?? '-'}%)`
               : 'Belum ada bacaan RAM'}
           </div>
-        </div>
+        </motion.div>
 
-        <div className="rounded-lg border border-slate-800 bg-[#0B0E15] p-3.5 space-y-1">
-          <div className="flex items-center justify-between text-[11px] text-slate-400">
+        <motion.div
+          variants={KPI_CARD_VARIANTS}
+          whileHover={{
+            y: -3,
+            scale: 1.014,
+            transition: { type: 'spring', stiffness: 420, damping: 25 },
+          }}
+          whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+          className="group relative overflow-hidden rounded-lg border border-slate-800 bg-[#0B0E15] p-3.5 space-y-1 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-emerald-400/65 hover:bg-[#0E131D] hover:shadow-[0_0_24px_-4px_rgba(16,185,129,0.28)]"
+        >
+          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(16,185,129,0.12),transparent_65%)] opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+          <div className="pointer-events-none absolute inset-x-3 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-emerald-400/90 to-transparent opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100 transition-all duration-300 ease-out" />
+          <div className="pointer-events-none absolute inset-x-6 bottom-0 h-[1px] bg-gradient-to-r from-transparent via-emerald-400/45 to-transparent opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100 transition-all duration-300 ease-out" />
+          <div className="relative z-10 flex items-center justify-between text-[11px] text-slate-400">
             <span>Selisih RAM Sesi Debloat</span>
-            <Activity className="w-3.5 h-3.5 text-emerald-400" />
+            <Activity className="w-3.5 h-3.5 text-emerald-400 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3" />
           </div>
           <div
-            className={`text-xl font-display font-bold font-mono tabular-nums ${
+            className={`relative z-10 text-xl font-display font-bold font-mono tabular-nums ${
               summary.ramUsedDeltaMb === null
                 ? 'text-slate-200'
                 : summary.ramUsedDeltaMb <= 0
@@ -634,7 +750,7 @@ export const DebloatRamThermalChartPanel: React.FC<
               ? `${summary.ramUsedDeltaMb > 0 ? '+' : ''}${summary.ramUsedDeltaMb.toLocaleString('id-ID')} MB`
               : '-'}
           </div>
-          <div className="text-[11px] text-slate-400">
+          <div className="relative z-10 text-[11px] text-slate-400">
             {summary.ramUsedDeltaMb === null
               ? 'Butuh min. 2 titik sampel'
               : summary.ramUsedDeltaMb < 0
@@ -643,25 +759,49 @@ export const DebloatRamThermalChartPanel: React.FC<
               ? 'Pemakaian RAM stabil'
               : 'Beban RAM bertambah'}
           </div>
-        </div>
+        </motion.div>
 
-        <div
-          className={`rounded-lg border bg-[#0B0E15] p-3.5 space-y-1 transition-colors ${
+        <motion.div
+          variants={KPI_CARD_VARIANTS}
+          whileHover={{
+            y: -3,
+            scale: 1.014,
+            transition: { type: 'spring', stiffness: 420, damping: 25 },
+          }}
+          whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+          className={`group relative overflow-hidden rounded-lg border bg-[#0B0E15] p-3.5 space-y-1 transition-[border-color,box-shadow,background-color] duration-250 ease-out ${
             isSocPulseActive
-              ? `border-red-500/75 bg-red-500/[0.06] ${pulseClassName}`
-              : 'border-slate-800'
+              ? `border-red-500/75 bg-red-500/[0.06] hover:border-red-400 hover:shadow-[0_0_26px_-4px_rgba(248,113,113,0.34)] ${pulseClassName}`
+              : 'border-slate-800 hover:border-amber-400/65 hover:bg-[#0E131D] hover:shadow-[0_0_24px_-4px_rgba(245,158,11,0.28)]'
           }`}
         >
-          <div className="flex items-center justify-between text-[11px] text-slate-400">
+          <div
+            className={`pointer-events-none absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-300 ${
+              isSocPulseActive
+                ? 'bg-[radial-gradient(ellipse_at_top_right,rgba(248,113,113,0.14),transparent_65%)]'
+                : 'bg-[radial-gradient(ellipse_at_top_right,rgba(245,158,11,0.12),transparent_65%)]'
+            }`}
+          />
+          <div
+            className={`pointer-events-none absolute inset-x-3 top-0 h-[1.5px] bg-gradient-to-r from-transparent ${
+              isSocPulseActive ? 'via-red-400/90' : 'via-amber-400/90'
+            } to-transparent opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100 transition-all duration-300 ease-out`}
+          />
+          <div
+            className={`pointer-events-none absolute inset-x-6 bottom-0 h-[1px] bg-gradient-to-r from-transparent ${
+              isSocPulseActive ? 'via-red-400/45' : 'via-amber-400/45'
+            } to-transparent opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100 transition-all duration-300 ease-out`}
+          />
+          <div className="relative z-10 flex items-center justify-between text-[11px] text-slate-400">
             <span>Suhu CPU / SoC</span>
             <Thermometer
-              className={`w-3.5 h-3.5 ${
+              className={`w-3.5 h-3.5 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3 ${
                 isSocPulseActive ? 'text-red-400' : 'text-amber-400'
               }`}
             />
           </div>
           <div
-            className={`text-xl font-display font-bold font-mono tabular-nums ${
+            className={`relative z-10 text-xl font-display font-bold font-mono tabular-nums ${
               isSocPulseActive ? 'text-red-400' : 'text-amber-300'
             }`}
           >
@@ -670,32 +810,44 @@ export const DebloatRamThermalChartPanel: React.FC<
               ? `${summary.latest.socTempC.toFixed(1)} °C`
               : '-'}
           </div>
-          <div className="text-[11px] font-mono tabular-nums text-slate-400">
+          <div className="relative z-10 text-[11px] font-mono tabular-nums text-slate-400">
             Puncak:{' '}
             {summary.peakSocTempC !== null
               ? `${summary.peakSocTempC.toFixed(1)} °C`
               : '-'}{' '}
             · Batas: {pulseSettings.thresholdC.toFixed(1)}°C
           </div>
-        </div>
+        </motion.div>
 
-        <div className="rounded-lg border border-slate-800 bg-[#0B0E15] p-3.5 space-y-1">
-          <div className="flex items-center justify-between text-[11px] text-slate-400">
+        <motion.div
+          variants={KPI_CARD_VARIANTS}
+          whileHover={{
+            y: -3,
+            scale: 1.014,
+            transition: { type: 'spring', stiffness: 420, damping: 25 },
+          }}
+          whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+          className="group relative overflow-hidden rounded-lg border border-slate-800 bg-[#0B0E15] p-3.5 space-y-1 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-amber-400/55 hover:bg-[#0E131D] hover:shadow-[0_0_24px_-4px_rgba(245,158,11,0.24)]"
+        >
+          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(245,158,11,0.11),transparent_65%)] opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+          <div className="pointer-events-none absolute inset-x-3 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-amber-400/85 to-transparent opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100 transition-all duration-300 ease-out" />
+          <div className="pointer-events-none absolute inset-x-6 bottom-0 h-[1px] bg-gradient-to-r from-transparent via-amber-400/40 to-transparent opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100 transition-all duration-300 ease-out" />
+          <div className="relative z-10 flex items-center justify-between text-[11px] text-slate-400">
             <span>Aksi Debloat Sesi</span>
-            <Cpu className="w-3.5 h-3.5 text-amber-400" />
+            <Cpu className="w-3.5 h-3.5 text-amber-400 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3" />
           </div>
-          <div className="text-xl font-display font-bold font-mono tabular-nums text-slate-100">
+          <div className="relative z-10 text-xl font-display font-bold font-mono tabular-nums text-slate-100 transition-colors duration-200 group-hover:text-white">
             {summary.totalPackagesAffected > 0
               ? `${summary.totalPackagesAffected} Paket`
               : `${eventMarkers.length} Titik`}
           </div>
-          <div className="text-[11px] font-mono tabular-nums text-slate-400">
+          <div className="relative z-10 text-[11px] font-mono tabular-nums text-slate-400">
             {summary.latest?.cpuBigMhz
               ? `CPU Big: ${summary.latest.cpuBigMhz} MHz`
               : 'Menunggu aksi atau sampel'}
           </div>
-        </div>
-      </div>
+        </motion.div>
+      </motion.div>
 
       {/* Mode, Series Toggles & Window Filter */}
       <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5">
@@ -809,13 +961,30 @@ export const DebloatRamThermalChartPanel: React.FC<
           : 'Menunggu minimal 2 titik data sebelum & sesudah debloat';
 
         return (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <motion.div
+            variants={KPI_GRID_VARIANTS}
+            initial="hidden"
+            animate="visible"
+            className="grid grid-cols-1 md:grid-cols-2 gap-3"
+          >
             {/* SoC Temperature Reduction % Card */}
-            <div className="rounded-xl border border-slate-800 bg-[#0B0E15] p-4 flex flex-col justify-between gap-2.5">
-              <div className="flex items-start justify-between gap-3">
+            <motion.div
+              variants={KPI_CARD_VARIANTS}
+              whileHover={{
+                y: -3,
+                scale: 1.01,
+                transition: { type: 'spring', stiffness: 420, damping: 25 },
+              }}
+              whileTap={{ scale: 0.994, transition: { duration: 0.1 } }}
+              className="group relative overflow-hidden rounded-xl border border-slate-800 bg-[#0B0E15] p-4 flex flex-col justify-between gap-2.5 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-amber-400/60 hover:bg-[#0E131D] hover:shadow-[0_0_26px_-4px_rgba(245,158,11,0.26)]"
+            >
+              <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(245,158,11,0.11),transparent_65%)] opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+              <div className="pointer-events-none absolute inset-x-4 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-amber-400/90 to-transparent opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100 transition-all duration-300 ease-out" />
+              <div className="pointer-events-none absolute inset-x-8 bottom-0 h-[1px] bg-gradient-to-r from-transparent via-amber-400/45 to-transparent opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100 transition-all duration-300 ease-out" />
+              <div className="relative z-10 flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 text-xs font-medium text-slate-300">
-                    <Thermometer className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <Thermometer className="w-3.5 h-3.5 text-amber-400 shrink-0 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3" />
                     <span>Selisih Penurunan Suhu SoC (Sebelum vs Sesudah)</span>
                   </div>
                   <p className="text-[11px] font-mono text-slate-400 mt-0.5 truncate">
@@ -887,14 +1056,26 @@ export const DebloatRamThermalChartPanel: React.FC<
                     : 'Sensor SoC: -'}
                 </div>
               </div>
-            </div>
+            </motion.div>
 
             {/* RAM Savings % Card */}
-            <div className="rounded-xl border border-slate-800 bg-[#0B0E15] p-4 flex flex-col justify-between gap-2.5">
-              <div className="flex items-start justify-between gap-3">
+            <motion.div
+              variants={KPI_CARD_VARIANTS}
+              whileHover={{
+                y: -3,
+                scale: 1.01,
+                transition: { type: 'spring', stiffness: 420, damping: 25 },
+              }}
+              whileTap={{ scale: 0.994, transition: { duration: 0.1 } }}
+              className="group relative overflow-hidden rounded-xl border border-slate-800 bg-[#0B0E15] p-4 flex flex-col justify-between gap-2.5 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-sky-400/60 hover:bg-[#0E131D] hover:shadow-[0_0_26px_-4px_rgba(56,189,248,0.26)]"
+            >
+              <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(56,189,248,0.11),transparent_65%)] opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+              <div className="pointer-events-none absolute inset-x-4 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-sky-400/90 to-transparent opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100 transition-all duration-300 ease-out" />
+              <div className="pointer-events-none absolute inset-x-8 bottom-0 h-[1px] bg-gradient-to-r from-transparent via-sky-400/45 to-transparent opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100 transition-all duration-300 ease-out" />
+              <div className="relative z-10 flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 text-xs font-medium text-slate-300">
-                    <MemoryStick className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                    <MemoryStick className="w-3.5 h-3.5 text-sky-400 shrink-0 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3" />
                     <span>Penghematan RAM (Sebelum vs Sesudah)</span>
                   </div>
                   <p className="text-[11px] font-mono text-slate-400 mt-0.5 truncate">
@@ -971,8 +1152,8 @@ export const DebloatRamThermalChartPanel: React.FC<
                     : 'Meminfo: -'}
                 </div>
               </div>
-            </div>
-          </div>
+            </motion.div>
+          </motion.div>
         );
       })()}
 
@@ -1185,13 +1366,24 @@ export const DebloatRamThermalChartPanel: React.FC<
                 {eventMarkers
                   .slice()
                   .reverse()
-                  .map((ev) => (
-                    <div
+                  .map((ev, idx) => (
+                    <motion.div
                       key={ev.id}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-slate-800/90 bg-[#090B10] px-3 py-2 text-[11px]"
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{
+                        duration: 0.22,
+                        delay: Math.min(idx * 0.03, 0.24),
+                        ease: [0.16, 1, 0.3, 1],
+                      }}
+                      whileHover={{
+                        y: -2,
+                        transition: { type: 'spring', stiffness: 440, damping: 28 },
+                      }}
+                      className="group relative overflow-hidden flex items-center justify-between gap-2 rounded-lg border border-slate-800/90 bg-[#090B10] px-3 py-2 text-[11px] transition-[border-color,box-shadow,background-color] duration-200 ease-out hover:border-amber-400/50 hover:bg-[#0D121B] hover:shadow-[0_8px_20px_-10px_rgba(245,158,11,0.22)]"
                     >
                       <div className="min-w-0">
-                        <div className="font-semibold text-slate-200 truncate">
+                        <div className="font-semibold text-slate-200 truncate transition-colors duration-200 group-hover:text-white">
                           {ev.eventLabel}
                         </div>
                         <div className="font-mono text-slate-400 tabular-nums">
@@ -1209,7 +1401,7 @@ export const DebloatRamThermalChartPanel: React.FC<
                           {ev.socTempC !== null ? `${ev.socTempC.toFixed(1)}°C` : '-'}
                         </div>
                       </div>
-                    </div>
+                    </motion.div>
                   ))}
               </div>
             </div>
@@ -1217,5 +1409,6 @@ export const DebloatRamThermalChartPanel: React.FC<
         </motion.div>
       )}
     </div>
+    </MotionConfig>
   );
 };

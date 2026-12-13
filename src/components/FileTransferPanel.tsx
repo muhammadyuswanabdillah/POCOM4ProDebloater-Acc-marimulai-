@@ -209,7 +209,7 @@ export const FileTransferPanel: React.FC<FileTransferPanelProps> = ({
             <span>Backup File Memori HP ke PC &amp; Pindah ke Perangkat Lain</span>
           </div>
           <p className="text-xs text-slate-400 max-w-3xl leading-relaxed">
-            Salin foto, video, dokumen, atau folder penuh dari memori internal POCO M4 Pro langsung ke PC sebagai file biasa atau arsip <code className="font-mono text-amber-300">.tar</code>, lalu kirim atau ekstrak kembali ke HP lain cukup lewat kabel USB tanpa MTP yang sering putus.
+            Salin foto, video, dokumen, atau folder penuh dari memori internal perangkat Android Anda langsung ke PC sebagai file biasa atau arsip <code className="font-mono text-amber-300">.tar</code>, lalu kirim atau ekstrak kembali ke HP lain cukup lewat kabel USB tanpa MTP yang sering putus.
           </p>
         </div>
 
@@ -432,7 +432,7 @@ export const FileTransferPanel: React.FC<FileTransferPanelProps> = ({
 
         {!isUsbConnected ? (
           <div className="py-8 text-center text-xs text-slate-400">
-            Hubungkan POCO M4 Pro lewat USB untuk menelusuri folder memori internal, mengunduh file ke PC, atau mengirim file ke perangkat lain.
+            Hubungkan perangkat Android Anda lewat USB untuk menelusuri folder memori internal, mengunduh file ke PC, atau mengirim file ke perangkat lain.
           </div>
         ) : entries === null ? (
           <div className="py-8 text-center text-xs text-slate-400">

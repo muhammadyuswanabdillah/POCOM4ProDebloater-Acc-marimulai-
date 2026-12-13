@@ -684,7 +684,7 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
                   Belum ada cadangan data aplikasi tersimpan
                 </p>
                 <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto leading-relaxed">
-                  Hubungkan POCO M4 Pro lewat USB dan klik &ldquo;Cadangkan Data Terpilih&rdquo; untuk menarik folder data aplikasi dari penyimpanan internal ke arsip lokal.
+                  Hubungkan perangkat Android Anda lewat USB dan klik &ldquo;Cadangkan Data Terpilih&rdquo; untuk menarik folder data aplikasi dari penyimpanan internal ke arsip lokal.
                 </p>
               </div>
             ) : filteredDataBackups.length === 0 ? (
@@ -997,8 +997,8 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
                       disabled={reSetupCommands.length === 0}
                       onClick={() =>
                         handleDownloadScript(
-                          `poco-m4-pro-${model}-all-in-one-setup.bat`,
-                          `@echo off\necho === POCO M4 Pro (${model.toUpperCase()}) All-in-One Re-Setup ===\n${reSetupCommands
+                          `android-debloater-${model}-all-in-one-setup.bat`,
+                          `@echo off\necho === Android Debloater Pro (${model.toUpperCase()}) All-in-One Re-Setup ===\n${reSetupCommands
                             .map((c) => `adb shell ${c}`)
                             .join('\n')}\necho Selesai!\npause\n`,
                           'Skrip All-in-One Re-Setup (.BAT)'
@@ -1015,8 +1015,8 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
                       disabled={reSetupCommands.length === 0}
                       onClick={() =>
                         handleDownloadScript(
-                          `poco-m4-pro-${model}-all-in-one-setup.sh`,
-                          `#!/usr/bin/env bash\nset -e\necho "=== POCO M4 Pro (${model.toUpperCase()}) All-in-One Re-Setup ==="\n${reSetupCommands
+                          `android-debloater-${model}-all-in-one-setup.sh`,
+                          `#!/usr/bin/env bash\nset -e\necho "=== Android Debloater Pro (${model.toUpperCase()}) All-in-One Re-Setup ==="\n${reSetupCommands
                             .map((c) => `adb shell ${c}`)
                             .join('\n')}\necho "Selesai!"\n`,
                           'Skrip All-in-One Re-Setup (.SH)'
@@ -1131,7 +1131,7 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
                     <span>Ekspor Daftar Kontak Telepon ke File .VCF (vCard)</span>
                   </h2>
                   <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-                    Tarik seluruh nomor telepon &amp; email kontak langsung dari POCO M4 Pro melalui ADB menjadi satu berkas standar <code className="font-mono text-amber-300">.vcf</code> yang dapat diimpor ulang ke Android, MIUI, maupun Custom ROM mana saja.
+                    Tarik seluruh nomor telepon &amp; email kontak langsung dari perangkat Android Anda melalui ADB menjadi satu berkas standar <code className="font-mono text-amber-300">.vcf</code> yang dapat diimpor ulang ke Android, One UI, ColorOS, MIUI/HyperOS, maupun Custom ROM mana saja.
                   </p>
                 </div>
 
@@ -1161,7 +1161,7 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
                     <button
                       type="button"
                       onClick={async () => {
-                        const filename = `poco-m4-pro-kontak-${new Date()
+                        const filename = `android-kontak-${new Date()
                           .toISOString()
                           .slice(0, 10)}.vcf`;
                         const confirmed = await confirmAction({
@@ -1212,7 +1212,7 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
                       <strong className="text-slate-100">
                         {contactBackup.contacts.length}
                       </strong>{' '}
-                      kontak dari POCO M4 Pro
+                      kontak dari perangkat Android
                     </span>
                     <span>Format Standar vCard 3.0 (.VCF)</span>
                   </div>

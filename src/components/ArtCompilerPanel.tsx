@@ -27,8 +27,8 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  ALL_CURATED_PACKAGES,
   DeviceModel,
-  POCO_PACKAGES,
   POPULAR_POCO_GAMES,
 } from '../data/pocoPackages';
 import { isValidPackageId } from '../utils/security';
@@ -276,7 +276,7 @@ export const ArtCompilerPanel: React.FC<ArtCompilerPanelProps> = ({
     const map = new Map<string, string>();
     CORE_UI_TARGETS.forEach((item) => map.set(item.packageId, item.label));
     POPULAR_POCO_GAMES.forEach((g) => map.set(g.id, g.name));
-    POCO_PACKAGES.forEach((p) => {
+    ALL_CURATED_PACKAGES.forEach((p) => {
       if (!map.has(p.id)) map.set(p.id, p.name);
     });
     return map;
@@ -599,7 +599,7 @@ export const ArtCompilerPanel: React.FC<ArtCompilerPanelProps> = ({
     const confirmed = await confirmAction({
       title: 'Jalankan Optimasi ART Sistem (bg-dexopt-job)?',
       message:
-        'Android akan memicu kompilasi latar belakang resmi untuk seluruh paket di POCO M4 Pro. Proses bisa memakan waktu 30–90 detik di perangkat.',
+        'Android akan memicu kompilasi latar belakang resmi untuk seluruh paket di perangkat Android. Proses bisa memakan waktu 30–90 detik di perangkat.',
       details: 'cmd package bg-dexopt-job',
       confirmLabel: 'Jalankan Sekarang',
     });
@@ -613,10 +613,16 @@ export const ArtCompilerPanel: React.FC<ArtCompilerPanelProps> = ({
 
   const handleDownloadScript = async (os: 'bat' | 'sh') => {
     if (selectedCommands.length === 0) return;
+    const prefix =
+      model === 'universal' ? 'android-universal' : `poco-m4-pro-${model}`;
+    const bannerLabel =
+      model === 'universal'
+        ? 'Android Universal (Multi-OEM)'
+        : `POCO M4 Pro (${model.toUpperCase()})`;
     const filename =
       os === 'bat'
-        ? `poco-m4-pro-${model}-art-${compileMode}.bat`
-        : `poco-m4-pro-${model}-art-${compileMode}.sh`;
+        ? `${prefix}-art-${compileMode}.bat`
+        : `${prefix}-art-${compileMode}.sh`;
 
     const confirmed = await confirmAction({
       title: `Unduh Skrip Akselerasi ART (${os.toUpperCase()})?`,
@@ -628,8 +634,8 @@ export const ArtCompilerPanel: React.FC<ArtCompilerPanelProps> = ({
 
     const header =
       os === 'bat'
-        ? `@echo off\necho === POCO M4 Pro (${model.toUpperCase()}) ART Compiler [${compileMode}] ===\n`
-        : `#!/usr/bin/env bash\nset -e\necho "=== POCO M4 Pro (${model.toUpperCase()}) ART Compiler [${compileMode}] ==="\n`;
+        ? `@echo off\necho === ${bannerLabel} ART Compiler [${compileMode}] ===\n`
+        : `#!/usr/bin/env bash\nset -e\necho "=== ${bannerLabel} ART Compiler [${compileMode}] ==="\n`;
     const body = selectedCommands.map((cmd) => `adb shell ${cmd}`).join('\n');
     const footer =
       os === 'bat'
@@ -653,7 +659,11 @@ export const ArtCompilerPanel: React.FC<ArtCompilerPanelProps> = ({
               <span>Non-Root</span>
               <span aria-hidden="true">·</span>
               <span>
-                Chipset {model === '4g' ? 'Helio G96' : 'Dimensity 810'}
+                {model === '4g'
+                  ? 'Chipset Helio G96'
+                  : model === '5g'
+                  ? 'Chipset Dimensity 810'
+                  : 'Semua Chipset Android'}
               </span>
             </div>
             <h2 className="text-base sm:text-lg font-semibold text-slate-100 flex items-center gap-2">

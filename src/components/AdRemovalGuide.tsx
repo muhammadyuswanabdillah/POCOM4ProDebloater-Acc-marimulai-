@@ -117,10 +117,10 @@ export const AdRemovalGuide: React.FC<AdRemovalGuideProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-5 border-b border-slate-800/80">
           <div>
             <h1 className="text-xl sm:text-2xl font-display font-bold text-slate-50">
-              Checklist Hapus Total Iklan MIUI &amp; HyperOS
+              Blokir Iklan Sistem &amp; Private DNS (Semua Android)
             </h1>
             <p className="text-sm text-slate-300 mt-1 max-w-2xl">
-              Selain menghapus paket <span className="font-mono text-amber-300">com.miui.msa.global</span> lewat ADB, atur Private DNS pemblokir iklan dan matikan sakelar rekomendasi di aplikasi bawaan POCO M4 Pro.
+              Atur Private DNS pemblokir iklan untuk semua HP Android (Samsung, OPPO, Realme, vivo, Infinix, Xiaomi/POCO, Pixel), lalu lengkapi checklist sakelar iklan bawaan MIUI/HyperOS jika memakai perangkat Xiaomi.
             </p>
           </div>
           <div className="text-right shrink-0">
@@ -140,7 +140,7 @@ export const AdRemovalGuide: React.FC<AdRemovalGuideProps> = ({
                 <span>Pengaturan DNS Pribadi &amp; Status Jaringan HP</span>
               </div>
               <p className="text-xs text-slate-400 max-w-2xl leading-relaxed">
-                Pilih penyedia DNS pemblokir iklan atau keamanan, gunakan NextDNS / hostname pribadi, atau periksa status DNS dan IP Wi-Fi yang sedang aktif di POCO M4 Pro.
+                Pilih penyedia DNS pemblokir iklan atau keamanan, gunakan NextDNS / hostname pribadi, atau periksa status DNS dan IP Wi-Fi yang sedang aktif di perangkat Android Anda.
               </p>
             </div>
 

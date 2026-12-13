@@ -469,7 +469,7 @@ export const SecurityPanel: React.FC<SecurityPanelProps> = ({
                 <span>Kunci RSA WebUSB ADB</span>
               </div>
               <p className="text-xs text-slate-400 leading-relaxed">
-                Sidik jari kunci RSA-2048 yang dipakai browser untuk mengautentikasi koneksi ADB dengan POCO M4 Pro Anda:
+                Sidik jari kunci RSA-2048 yang dipakai browser untuk mengautentikasi koneksi ADB dengan perangkat Android Anda:
               </p>
               <div className="p-2.5 rounded-lg bg-[#07090D] border border-slate-800 font-mono text-xs text-amber-300 break-all tabular-nums">
                 {rsaFingerprint

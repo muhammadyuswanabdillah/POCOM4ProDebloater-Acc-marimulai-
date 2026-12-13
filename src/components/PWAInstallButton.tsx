@@ -16,7 +16,7 @@ export const PWAInstallButton: React.FC = () => {
     const confirmed = await confirmAction({
       title: 'Pasang Aplikasi Offline (PWA)?',
       message:
-        'POCO M4 Pro Debloater akan dipasang sebagai aplikasi desktop/perangkat terpisah agar tetap dapat dibuka tanpa koneksi internet.',
+        'Android Debloater Pro akan dipasang sebagai aplikasi desktop/perangkat terpisah agar tetap dapat dibuka tanpa koneksi internet.',
       confirmLabel: 'Pasang Sekarang',
     });
     if (!confirmed) return;

@@ -21,10 +21,10 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'POCO M4 Pro Debloater',
-          short_name: 'POCO Debloat',
+          name: 'Android Debloater Pro',
+          short_name: 'Android Debloat',
           description:
-            'Utilitas non-root untuk menghapus bloatware, memblokir iklan MIUI/HyperOS, serta optimasi dan backup POCO M4 Pro via WebUSB ADB.',
+            'Utilitas non-root untuk menghapus bloatware, memblokir iklan sistem, audit keamanan, serta optimasi dan backup semua HP Android via WebUSB ADB.',
           theme_color: '#090B10',
           background_color: '#090B10',
           display: 'standalone',

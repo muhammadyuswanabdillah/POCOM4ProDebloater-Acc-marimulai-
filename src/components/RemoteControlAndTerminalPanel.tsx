@@ -226,7 +226,7 @@ export const RemoteControlAndTerminalPanel: React.FC<
     const confirmed = await confirmAction({
       title: 'Aktifkan Live Mirror & Kontrol Sentuh PC?',
       message:
-        'Layar POCO M4 Pro akan ditangkap berkala tiap 1,8 detik sehingga Anda bisa melihat tampilan layar dan melakukan klik/geser langsung dari mouse komputer.',
+        'Layar perangkat Android akan ditangkap berkala tiap 1,8 detik sehingga Anda bisa melihat tampilan layar dan melakukan klik/geser langsung dari mouse komputer.',
       confirmLabel: 'Aktifkan Live Mirror',
     });
     if (!confirmed) return;
@@ -373,7 +373,7 @@ export const RemoteControlAndTerminalPanel: React.FC<
               Mode Offline: Salin Perintah Remote atau Hubungkan USB
             </h2>
             <p className="text-xs text-slate-400 max-w-xl leading-relaxed">
-              Hubungkan POCO M4 Pro lewat USB untuk menayangkan layar HP ke PC, mengklik &amp; menggeser layar pakai mouse, mengetik langsung dari keyboard PC, dan menjalankan ADB Shell interaktif.
+              Hubungkan perangkat Android Anda lewat USB untuk menayangkan layar HP ke PC, mengklik &amp; menggeser layar pakai mouse, mengetik langsung dari keyboard PC, dan menjalankan ADB Shell interaktif.
             </p>
           </div>
           <button
@@ -396,7 +396,7 @@ export const RemoteControlAndTerminalPanel: React.FC<
               <span>Kontrol Layar &amp; Sentuh dari PC (Mini Screen Mirroring)</span>
             </div>
             <p className="text-xs text-slate-400 mt-1 max-w-2xl">
-              Klik atau seret langsung di pratinjau layar di bawah untuk mengetuk (tap) dan menggeser (swipe) layar POCO M4 Pro lewat mouse komputer.
+              Klik atau seret langsung di pratinjau layar di bawah untuk mengetuk (tap) dan menggeser (swipe) layar perangkat Android lewat mouse komputer.
             </p>
           </div>
 
@@ -455,7 +455,7 @@ export const RemoteControlAndTerminalPanel: React.FC<
             {screenshotUrl ? (
               <img
                 src={screenshotUrl}
-                alt="Pratinjau Layar POCO M4 Pro Interaktif"
+                alt="Pratinjau Layar Perangkat Android Interaktif"
                 referrerPolicy="no-referrer"
                 draggable={false}
                 onPointerDown={handleMirrorPointerDown}
@@ -580,7 +580,7 @@ export const RemoteControlAndTerminalPanel: React.FC<
               <span>Perekam Layar USB Tanpa Lag (ADB Screen Recorder .MP4)</span>
             </div>
             <p className="text-xs text-slate-400 mt-1 max-w-2xl">
-              Rekam layar POCO M4 Pro langsung melalui engine sistem <code className="font-mono text-amber-300">screenrecord</code> tanpa iklan aplikasi perekam bawaan, lalu unduh otomatis sebagai file video MP4 ke PC.
+              Rekam layar perangkat Android langsung melalui engine sistem <code className="font-mono text-amber-300">screenrecord</code> tanpa iklan aplikasi perekam bawaan, lalu unduh otomatis sebagai file video MP4 ke PC.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -711,7 +711,7 @@ export const RemoteControlAndTerminalPanel: React.FC<
             <span>Ketik dari Keyboard PC ke HP</span>
           </div>
           <p className="text-xs text-slate-400 leading-relaxed">
-            Berguna untuk menempelkan kata sandi panjang, tautan panjang, atau teks ke kolom input yang sedang aktif di layar POCO M4 Pro.
+            Berguna untuk menempelkan kata sandi panjang, tautan panjang, atau teks ke kolom input yang sedang aktif di layar perangkat Android.
           </p>
           <form onSubmit={handleSendTextToPhone} className="space-y-3">
             <input
@@ -1045,7 +1045,7 @@ export const RemoteControlAndTerminalPanel: React.FC<
               <span>Terminal ADB Shell Langsung (Konsol Browser)</span>
             </div>
             <p className="text-xs text-slate-400 mt-1">
-              Jalankan perintah <code className="font-mono text-amber-300">adb shell</code> kustom langsung ke POCO M4 Pro tanpa perlu membuka Command Prompt di PC.
+              Jalankan perintah <code className="font-mono text-amber-300">adb shell</code> kustom langsung ke perangkat Android tanpa perlu membuka Command Prompt di PC.
             </p>
           </div>
           {terminalHistory.length > 0 && (

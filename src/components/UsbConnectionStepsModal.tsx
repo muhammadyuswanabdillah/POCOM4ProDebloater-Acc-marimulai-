@@ -48,28 +48,28 @@ const USB_STEPS: StepDef[] = [
     number: 1,
     title: 'Colok Kabel USB & Pilih Perangkat',
     description:
-      'Aktifkan USB Debugging di Opsi Pengembang POCO M4 Pro, ubah mode USB ke Transfer File (MTP), lalu pilih perangkat pada jendela browser.',
+      'Aktifkan USB Debugging di Opsi Pengembang HP Android Anda, ubah mode USB ke Transfer File (MTP), lalu pilih perangkat pada jendela browser.',
   },
   {
     id: 'auth',
     number: 2,
     title: 'Setujui Pop-up "Izinkan USB Debugging" di Layar HP',
     description:
-      'Buka kunci layar HP Anda. Saat muncul dialog kunci RSA di layar POCO M4 Pro, centang "Selalu izinkan dari komputer ini" lalu ketuk OK.',
+      'Buka kunci layar HP Anda. Saat muncul dialog kunci RSA di layar HP, centang "Selalu izinkan dari komputer ini" lalu ketuk OK.',
   },
   {
     id: 'scan',
     number: 3,
-    title: 'Sinkronisasi Sistem, Daftar Paket & Sensor HP',
+    title: 'Deteksi Merek, Sistem, Daftar Paket & Sensor HP',
     description:
-      'Membaca versi MIUI/HyperOS, model 4G/5G, daftar aplikasi pengguna & sistem, resolusi layar, dan kondisi baterai.',
+      'Membaca merek OEM (Samsung/OPPO/vivo/Infinix/Xiaomi), chipset SoC, versi Android/OS, daftar aplikasi, resolusi layar, dan kondisi baterai.',
   },
   {
     id: 'ready',
     number: 4,
     title: 'Perangkat Terhubung & Siap Dikelola',
     description:
-      'Koneksi WebUSB ADB aktif! Anda dapat langsung melakukan backup, menghapus bloatware, memblokir iklan, atau mengoptimalkan performa.',
+      'Koneksi WebUSB ADB aktif! Anda dapat langsung melakukan backup, menghapus bloatware, audit izin spyware, atau mengoptimalkan performa.',
   },
 ];
 
@@ -160,12 +160,12 @@ export const UsbConnectionStepsModal: React.FC<UsbConnectionStepsModalProps> = (
                     className="text-base sm:text-lg font-display font-bold text-slate-50"
                   >
                     {state.phase === 'connected'
-                      ? 'POCO M4 Pro Terhubung via USB'
+                      ? `${deviceInfo?.modelName || 'Perangkat Android'} Terhubung via USB`
                       : state.phase === 'error'
                       ? 'Koneksi USB Terhenti'
                       : state.phase === 'prompt'
                       ? 'Perangkat USB Terdeteksi — Langkah Koneksi'
-                      : 'Menghubungkan POCO M4 Pro (Step-by-Step)'}
+                      : 'Menghubungkan Perangkat Android (Step-by-Step)'}
                   </h2>
                   <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
                     {state.statusDetail}
