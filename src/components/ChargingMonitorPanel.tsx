@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { motion, MotionConfig } from 'motion/react';
 import {
   BatteryCharging,
@@ -28,6 +28,21 @@ import {
 import { ChargingTelemetrySample } from '../utils/webAdb';
 import { downloadTextFile } from '../utils/scriptGenerator';
 import { escapeCsvCell } from '../utils/security';
+import {
+  NumberTicker,
+  PollingIntervalSelector,
+  PulsingIndicatorDot,
+  SpringAnimatedNumber,
+  SpringProgressBar,
+  TelemetryChartViewportShell,
+  TelemetryStatBadge,
+  formatIntervalShort,
+  loadSavedPollIntervalMs,
+  savePollIntervalMs,
+} from './TelemetryMotionPrimitives';
+import { useChargeLimit80 } from './ChargeLimit80Control';
+
+const CHARGING_POLL_STORAGE_KEY = 'poco_charging_poll_ms_v1';
 
 interface ChargingMonitorPanelProps {
   isUsbConnected: boolean;
@@ -91,9 +106,14 @@ const ChargingChartTooltip: React.FC<ChargingTooltipProps> = ({
   return (
     <motion.div
       key={`${chartMode}-${pt.idx}-${pt.time}`}
-      initial={{ opacity: 0, y: 6, scale: 0.97 }}
+      initial={{ opacity: 0, y: 8, scale: 0.96 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+      transition={{
+        type: 'spring',
+        stiffness: 430,
+        damping: 28,
+        mass: 0.7,
+      }}
       className="rounded-xl border border-slate-700/90 border-t-amber-400/50 bg-[#080A0F]/95 backdrop-blur-md p-3.5 text-xs shadow-2xl space-y-2 min-w-[252px]"
     >
       <div className="flex items-center justify-between gap-3 border-b border-slate-800/90 pb-2">
@@ -122,12 +142,11 @@ const ChargingChartTooltip: React.FC<ChargingTooltipProps> = ({
               {turboRatioPct.toFixed(0)}%
             </span>
           </div>
-          <div className="h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-sky-400 via-amber-400 to-emerald-400 transition-[width] duration-200 ease-out"
-              style={{ width: `${turboRatioPct}%` }}
-            />
-          </div>
+          <SpringProgressBar
+            percent={turboRatioPct}
+            trackClassName="h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden"
+            barClassName="h-full rounded-full bg-gradient-to-r from-sky-400 via-amber-400 to-emerald-400"
+          />
         </div>
       )}
 
@@ -187,12 +206,23 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
   onSampleCharging,
   onResetChargingHistory,
 }) => {
+  const tabGroupId = useId();
+  const [chargeLimit80Enabled] = useChargeLimit80();
   const [chartMode, setChartMode] = useState<ChargeChartMode>('watt');
   const [windowFilter, setWindowFilter] = useState<ChargeWindowFilter>('30m');
   const [isAutoPolling, setIsAutoPolling] = useState(false);
+  const [pollIntervalMs, setPollIntervalMs] = useState<number>(() =>
+    loadSavedPollIntervalMs(CHARGING_POLL_STORAGE_KEY, 3000, 500, 30000)
+  );
 
   const sampleRef = useRef(onSampleCharging);
   sampleRef.current = onSampleCharging;
+  const pollingInFlightRef = useRef(false);
+
+  const handleChangePollInterval = (nextMs: number) => {
+    setPollIntervalMs(nextMs);
+    savePollIntervalMs(CHARGING_POLL_STORAGE_KEY, nextMs);
+  };
 
   useEffect(() => {
     if (!isUsbConnected) {
@@ -204,18 +234,23 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
     if (!isAutoPolling || !isUsbConnected) return;
     let active = true;
     const poll = async () => {
-      if (!active) return;
-      await sampleRef.current(true);
+      if (!active || pollingInFlightRef.current) return;
+      pollingInFlightRef.current = true;
+      try {
+        await sampleRef.current(true);
+      } finally {
+        pollingInFlightRef.current = false;
+      }
     };
     void poll();
     const timer = window.setInterval(() => {
       void poll();
-    }, 3000);
+    }, pollIntervalMs);
     return () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, [isAutoPolling, isUsbConnected]);
+  }, [isAutoPolling, isUsbConnected, pollIntervalMs]);
 
   const filteredHistory = useMemo(() => {
     if (windowFilter === 'all' || chargingHistory.length === 0) {
@@ -283,6 +318,12 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
       ? chargingHistory[chargingHistory.length - 1]
       : null);
 
+  const samplePulseKey =
+    latest?.capturedAtMs ?? latest?.timestamp ?? chargingHistory.length;
+  const liveChartAnimDuration = isAutoPolling
+    ? Math.max(180, Math.min(360, Math.round(pollIntervalMs * 0.25)))
+    : 520;
+
   const handleExportCsv = () => {
     if (filteredHistory.length === 0) return;
     const header = [
@@ -330,9 +371,15 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
               <span>Monitor Pengisian Daya 33W &amp; Kesehatan Baterai</span>
             </span>
             <span aria-hidden="true">·</span>
-            <span className="font-mono tabular-nums text-slate-300">
-              {filteredHistory.length} sampel ({stats.spanLabel})
-            </span>
+            <TelemetryStatBadge
+              accent={isAutoPolling && isUsbConnected ? 'emerald' : 'amber'}
+              pulse={filteredHistory.length > 0 || (isAutoPolling && isUsbConnected)}
+              pulseSpeed={isAutoPolling && isUsbConnected ? 'fast' : 'slow'}
+              className="font-mono"
+            >
+              <NumberTicker value={filteredHistory.length} decimals={0} />
+              <span>sampel ({stats.spanLabel})</span>
+            </TelemetryStatBadge>
           </div>
           <h3 className="text-base font-semibold text-slate-100 mt-1">
             Grafik Kecepatan Pengisian &amp; Turbo Charge (Watt, Arus &amp; Suhu)
@@ -366,7 +413,7 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
                 {isAutoPolling ? (
                   <>
                     <Pause className="w-3.5 h-3.5" />
-                    <span>Jeda Live (3dt)</span>
+                    <span>Jeda Live ({formatIntervalShort(pollIntervalMs)})</span>
                   </>
                 ) : (
                   <>
@@ -413,9 +460,14 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
       {/* Live KPI Readout */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.26, delay: 0, ease: [0.16, 1, 0.3, 1] }}
+          initial={{ opacity: 0, y: 12, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{
+            type: 'spring',
+            stiffness: 340,
+            damping: 26,
+            mass: 0.85,
+          }}
           whileHover={{
             y: -3,
             scale: 1.012,
@@ -426,13 +478,22 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
         >
           <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-amber-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
           <div className="flex items-center justify-between text-[11px] text-slate-400">
-            <span>Daya Pengisian</span>
+            <span className="inline-flex items-center gap-1.5">
+              <PulsingIndicatorDot
+                accent="amber"
+                pulse={isAutoPolling && isUsbConnected}
+                speed="fast"
+              />
+              <span>Daya Pengisian</span>
+            </span>
             <Zap className="w-3.5 h-3.5 text-amber-400 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3" />
           </div>
           <div className="text-xl font-display font-bold font-mono tabular-nums text-amber-300 transition-colors duration-200 group-hover:text-amber-200">
-            {latest?.wattageW !== null && latest?.wattageW !== undefined
-              ? `${latest.wattageW.toFixed(1)} W`
-              : '-'}
+            <SpringAnimatedNumber
+              value={latest?.wattageW}
+              decimals={1}
+              suffix=" W"
+            />
           </div>
           <div className="text-[11px] text-slate-400 truncate">
             {latest?.chargeProtocol ?? 'Belum disampel'}
@@ -446,9 +507,15 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
         </motion.div>
 
         <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.26, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
+          initial={{ opacity: 0, y: 12, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{
+            type: 'spring',
+            stiffness: 340,
+            damping: 26,
+            mass: 0.85,
+            delay: 0.04,
+          }}
           whileHover={{
             y: -3,
             scale: 1.012,
@@ -459,13 +526,22 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
         >
           <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-sky-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
           <div className="flex items-center justify-between text-[11px] text-slate-400">
-            <span>Arus &amp; Tegangan</span>
+            <span className="inline-flex items-center gap-1.5">
+              <PulsingIndicatorDot
+                accent="sky"
+                pulse={isAutoPolling && isUsbConnected}
+                speed="normal"
+              />
+              <span>Arus &amp; Tegangan</span>
+            </span>
             <Gauge className="w-3.5 h-3.5 text-sky-400 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3" />
           </div>
           <div className="text-xl font-display font-bold font-mono tabular-nums text-slate-100 transition-colors duration-200 group-hover:text-white">
-            {latest?.currentMa !== null && latest?.currentMa !== undefined
-              ? `${latest.currentMa} mA`
-              : '-'}
+            <SpringAnimatedNumber
+              value={latest?.currentMa}
+              decimals={0}
+              suffix=" mA"
+            />
           </div>
           <div className="text-[11px] font-mono tabular-nums text-slate-400">
             {latest?.voltageMv
@@ -475,9 +551,15 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
         </motion.div>
 
         <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.26, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
+          initial={{ opacity: 0, y: 12, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{
+            type: 'spring',
+            stiffness: 340,
+            damping: 26,
+            mass: 0.85,
+            delay: 0.08,
+          }}
           whileHover={{
             y: -3,
             scale: 1.012,
@@ -488,13 +570,22 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
         >
           <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-emerald-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
           <div className="flex items-center justify-between text-[11px] text-slate-400">
-            <span>Level &amp; Kesehatan</span>
+            <span className="inline-flex items-center gap-1.5">
+              <PulsingIndicatorDot
+                accent="emerald"
+                pulse={isAutoPolling && isUsbConnected}
+                speed="slow"
+              />
+              <span>Level &amp; Kesehatan</span>
+            </span>
             <BatteryCharging className="w-3.5 h-3.5 text-emerald-400 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3" />
           </div>
           <div className="text-xl font-display font-bold font-mono tabular-nums text-emerald-400 transition-colors duration-200 group-hover:text-emerald-300">
-            {latest?.level !== null && latest?.level !== undefined
-              ? `${latest.level}%`
-              : '-'}
+            <SpringAnimatedNumber
+              value={latest?.level}
+              decimals={0}
+              suffix="%"
+            />
             {stats.levelDelta !== null && stats.levelDelta !== 0 && (
               <span className="text-xs ml-1.5 text-slate-300">
                 ({stats.levelDelta > 0 ? `+${stats.levelDelta}%` : `${stats.levelDelta}%`})
@@ -509,9 +600,15 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
         </motion.div>
 
         <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.26, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
+          initial={{ opacity: 0, y: 12, scale: 0.98 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{
+            type: 'spring',
+            stiffness: 340,
+            damping: 26,
+            mass: 0.85,
+            delay: 0.12,
+          }}
           whileHover={{
             y: -3,
             scale: 1.012,
@@ -522,25 +619,47 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
         >
           <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-red-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
           <div className="flex items-center justify-between text-[11px] text-slate-400">
-            <span>Suhu &amp; Siklus</span>
+            <span className="inline-flex items-center gap-1.5">
+              <PulsingIndicatorDot
+                accent="red"
+                pulse={(latest?.batteryTempC ?? 0) >= 40 || (isAutoPolling && isUsbConnected)}
+                speed={(latest?.batteryTempC ?? 0) >= 40 ? 'fast' : 'slow'}
+              />
+              <span>Suhu &amp; Siklus</span>
+            </span>
             <Flame className="w-3.5 h-3.5 text-red-400 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3" />
           </div>
           <div className="text-xl font-display font-bold font-mono tabular-nums text-slate-100 transition-colors duration-200 group-hover:text-white">
-            {latest?.batteryTempC !== null && latest?.batteryTempC !== undefined
-              ? `${latest.batteryTempC.toFixed(1)} °C`
-              : '-'}
+            <NumberTicker
+              value={latest?.batteryTempC}
+              decimals={1}
+              locale={undefined}
+              suffix=" °C"
+              highlightOnChange
+            />
           </div>
-          <div className="text-[11px] font-mono tabular-nums text-slate-400">
-            Puncak: {stats.peakW !== null ? `${stats.peakW.toFixed(1)}W` : '-'} · Siklus:{' '}
-            {latest?.cycleCount !== null && latest?.cycleCount !== undefined
-              ? `${latest.cycleCount}x`
-              : '-'}
+          <div className="text-[11px] font-mono tabular-nums text-slate-400 flex flex-wrap items-center gap-x-1">
+            <span>Puncak:</span>
+            <NumberTicker
+              value={stats.peakW}
+              decimals={1}
+              locale={undefined}
+              suffix="W"
+              fallback="-"
+            />
+            <span>· Siklus:</span>
+            <NumberTicker
+              value={latest?.cycleCount}
+              decimals={0}
+              suffix="x"
+              fallback="-"
+            />
           </div>
         </motion.div>
       </div>
 
-      {/* Mode & Window Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+      {/* Mode, Polling & Window Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="inline-flex flex-wrap gap-1 p-1 rounded-lg bg-[#0B0E15] border border-slate-800 self-start">
           {(
             [
@@ -548,38 +667,84 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
               { id: 'current', label: 'Arus (mA) & Tegangan' },
               { id: 'level', label: 'Kenaikan Level (%)' },
             ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setChartMode(tab.id)}
-              className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                chartMode === tab.id
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'text-slate-400 hover:text-slate-100'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+          ).map((tab) => {
+            const active = chartMode === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setChartMode(tab.id)}
+                className={`relative px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'text-slate-950'
+                    : 'text-slate-400 hover:text-slate-100'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId={`charging-mode-pill-${tabGroupId}`}
+                    transition={{
+                      type: 'spring',
+                      stiffness: 480,
+                      damping: 34,
+                      mass: 0.75,
+                    }}
+                    className="absolute inset-0 rounded-md bg-amber-400"
+                  />
+                )}
+                <span className="relative z-10">{tab.label}</span>
+              </button>
+            );
+          })}
         </div>
 
-        <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#0B0E15] border border-slate-800 self-start">
-          <Clock className="w-3.5 h-3.5 text-slate-400 ml-1.5 mr-1" />
-          {(['5m', '15m', '30m', 'all'] as const).map((win) => (
-            <button
-              key={win}
-              type="button"
-              onClick={() => setWindowFilter(win)}
-              className={`px-2 py-1 text-[11px] font-mono rounded transition-colors cursor-pointer ${
-                windowFilter === win
-                  ? 'bg-slate-200 text-slate-950 font-semibold'
-                  : 'text-slate-400 hover:text-slate-100'
-              }`}
-            >
-              {win === 'all' ? 'Semua' : win}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <PollingIntervalSelector
+            intervalMs={pollIntervalMs}
+            onChangeIntervalMs={handleChangePollInterval}
+            presetsMs={[1000, 2000, 3000, 5000, 10000]}
+            minMs={500}
+            maxMs={30000}
+            isLive={isAutoPolling}
+            accent="amber"
+            compact
+            samplePulseKey={samplePulseKey}
+          />
+
+          <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#0B0E15] border border-slate-800 self-start">
+            <Clock className="w-3.5 h-3.5 text-slate-400 ml-1.5 mr-1" />
+            {(['5m', '15m', '30m', 'all'] as const).map((win) => {
+              const active = windowFilter === win;
+              return (
+                <button
+                  key={win}
+                  type="button"
+                  onClick={() => setWindowFilter(win)}
+                  className={`relative px-2 py-1 text-[11px] font-mono rounded transition-colors cursor-pointer ${
+                    active
+                      ? 'text-slate-950 font-semibold'
+                      : 'text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId={`charging-window-pill-${tabGroupId}`}
+                      transition={{
+                        type: 'spring',
+                        stiffness: 500,
+                        damping: 35,
+                        mass: 0.7,
+                      }}
+                      className="absolute inset-0 rounded bg-slate-200"
+                    />
+                  )}
+                  <span className="relative z-10">
+                    {win === 'all' ? 'Semua' : win}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
@@ -594,10 +759,11 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
           </p>
         </div>
       ) : (
-        <motion.div
-          initial={{ opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+        <TelemetryChartViewportShell
+          isLive={isAutoPolling}
+          intervalMs={pollIntervalMs}
+          samplePulseKey={samplePulseKey}
+          accent="amber"
           className="rounded-xl border border-slate-800 bg-[#0B0E15] p-3.5"
         >
           <div className="h-64 w-full cursor-crosshair">
@@ -682,8 +848,8 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
                       }}
                       connectNulls
                       isAnimationActive={true}
-                      animationDuration={isAutoPolling ? 260 : 520}
-                      animationEasing="ease-out"
+                      animationDuration={liveChartAnimDuration}
+                      animationEasing="ease-in-out"
                     />
                     <Line
                       yAxisId="right"
@@ -701,8 +867,8 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
                       }}
                       connectNulls
                       isAnimationActive={true}
-                      animationDuration={isAutoPolling ? 260 : 560}
-                      animationEasing="ease-out"
+                      animationDuration={liveChartAnimDuration}
+                      animationEasing="ease-in-out"
                     />
                   </>
                 )}
@@ -738,8 +904,8 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
                       }}
                       connectNulls
                       isAnimationActive={true}
-                      animationDuration={isAutoPolling ? 260 : 520}
-                      animationEasing="ease-out"
+                      animationDuration={liveChartAnimDuration}
+                      animationEasing="ease-in-out"
                     />
                     <Line
                       yAxisId="right"
@@ -757,8 +923,8 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
                       }}
                       connectNulls
                       isAnimationActive={true}
-                      animationDuration={isAutoPolling ? 260 : 560}
-                      animationEasing="ease-out"
+                      animationDuration={liveChartAnimDuration}
+                      animationEasing="ease-in-out"
                     />
                   </>
                 )}
@@ -780,6 +946,20 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
                       stroke="#334155"
                       unit="°"
                     />
+                    {chargeLimit80Enabled && (
+                      <ReferenceLine
+                        yAxisId="left"
+                        y={80}
+                        stroke="#34D399"
+                        strokeDasharray="4 4"
+                        label={{
+                          value: 'Batas 80%',
+                          position: 'insideTopRight',
+                          fill: '#34D399',
+                          fontSize: 10,
+                        }}
+                      />
+                    )}
                     <Area
                       yAxisId="left"
                       type="monotone"
@@ -796,8 +976,8 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
                       }}
                       connectNulls
                       isAnimationActive={true}
-                      animationDuration={isAutoPolling ? 260 : 520}
-                      animationEasing="ease-out"
+                      animationDuration={liveChartAnimDuration}
+                      animationEasing="ease-in-out"
                     />
                     <Line
                       yAxisId="right"
@@ -815,8 +995,8 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
                       }}
                       connectNulls
                       isAnimationActive={true}
-                      animationDuration={isAutoPolling ? 260 : 560}
-                      animationEasing="ease-out"
+                      animationDuration={liveChartAnimDuration}
+                      animationEasing="ease-in-out"
                     />
                   </>
                 )}
@@ -867,7 +1047,7 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
               </span>
             </div>
           )}
-        </motion.div>
+        </TelemetryChartViewportShell>
       )}
     </div>
     </MotionConfig>

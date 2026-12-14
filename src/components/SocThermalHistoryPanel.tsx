@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'motion/react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, LayoutGroup, motion, MotionConfig } from 'motion/react';
 import {
   Activity,
   AlertTriangle,
@@ -54,6 +54,24 @@ import {
 } from '../utils/thermalAlertSettings';
 import { ThermalPulseSettingsPanel } from './ThermalPulseSettingsPanel';
 import { useProcessNotification } from './ProcessNotificationContext';
+import {
+  CounterTransitionBadge,
+  NumberTicker,
+  PollingIntervalSelector,
+  PulsingIndicatorDot,
+  SpringAnimatedNumber,
+  TELEMETRY_LAYOUT_SPRING,
+  TelemetryChartViewportShell,
+  TelemetryStatBadge,
+  TelemetryTooltipSection,
+  TelemetryTooltipShell,
+  formatIntervalShort,
+  formatIntervalVerbose,
+  loadSavedPollIntervalMs,
+  savePollIntervalMs,
+} from './TelemetryMotionPrimitives';
+
+const SOC_THERMAL_POLL_STORAGE_KEY = 'poco_soc_thermal_poll_ms_v1';
 
 interface SocThermalHistoryPanelProps {
   model: DeviceModel;
@@ -82,21 +100,23 @@ const THERMAL_KPI_GRID_VARIANTS = {
   hidden: {},
   visible: {
     transition: {
-      staggerChildren: 0.065,
-      delayChildren: 0.03,
+      staggerChildren: 0.06,
+      delayChildren: 0.02,
     },
   },
 };
 
 const THERMAL_KPI_CARD_VARIANTS = {
-  hidden: { opacity: 0, y: 12, scale: 0.98 },
+  hidden: { opacity: 0, y: 14, scale: 0.975 },
   visible: {
     opacity: 1,
     y: 0,
     scale: 1,
     transition: {
-      duration: 0.3,
-      ease: [0.16, 1, 0.3, 1] as const,
+      type: 'spring' as const,
+      stiffness: 340,
+      damping: 26,
+      mass: 0.85,
     },
   },
 };
@@ -166,26 +186,43 @@ const ThermalChartTooltip: React.FC<ThermalTooltipProps> = ({
       : 'Adem & Stabil';
 
   return (
-    <motion.div
-      key={`${pt.index}-${pt.time}`}
-      initial={{ opacity: 0, y: 6, scale: 0.97 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-      className="rounded-xl border border-slate-700/90 border-t-amber-400/50 bg-[#080A0F]/95 backdrop-blur-md p-3.5 text-xs shadow-2xl space-y-2 min-w-[264px]"
+    <TelemetryTooltipShell
+      accent={isOverThreshold ? 'red' : 'amber'}
+      className="min-w-[274px]"
     >
-      <div className="flex items-center justify-between gap-3 border-b border-slate-800/90 pb-2">
+      <motion.div
+        layout="position"
+        className="flex items-center justify-between gap-3 border-b border-slate-800/90 pb-2"
+      >
         <div className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-[2px] bg-amber-400 shrink-0" />
+          <motion.span
+            animate={{
+              scale: isOverThreshold ? [1, 1.35, 1] : 1,
+            }}
+            transition={{ type: 'spring', stiffness: 450, damping: 20 }}
+            className={`w-2 h-2 rounded-[2px] shrink-0 ${
+              isOverThreshold ? 'bg-red-400' : 'bg-amber-400'
+            }`}
+          />
           <span className="font-mono font-semibold text-slate-100 tabular-nums">
             {pt.time}
           </span>
         </div>
-        <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+        <motion.span
+          key={pt.index}
+          initial={{ scale: 0.9, opacity: 0.7 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={TELEMETRY_LAYOUT_SPRING}
+          className="px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700/70 text-[10px] font-mono text-slate-300 tabular-nums"
+        >
           Sampel #{pt.index}
-        </span>
-      </div>
+        </motion.span>
+      </motion.div>
 
-      <div className="space-y-1.5 font-mono text-[11px] tabular-nums">
+      <motion.div
+        layout="position"
+        className="space-y-1.5 font-mono text-[11px] tabular-nums"
+      >
         <div className="flex items-center justify-between gap-4">
           <span className="inline-flex items-center gap-1.5 text-slate-400">
             <span className="w-2.5 h-0.5 bg-amber-400 inline-block" />
@@ -200,7 +237,15 @@ const ThermalChartTooltip: React.FC<ThermalTooltipProps> = ({
                 : 'text-emerald-400'
             }`}
           >
-            {pt.socTempC !== null ? `${pt.socTempC.toFixed(1)} °C` : '-'}
+            <SpringAnimatedNumber
+              value={pt.socTempC}
+              decimals={1}
+              locale={undefined}
+              suffix=" °C"
+              stiffness={280}
+              damping={24}
+              mass={0.6}
+            />
             {pt.socRiseC !== null ? (
               <span className="ml-1 text-[10px] text-amber-300">
                 ({formatDeltaC(pt.socRiseC)})
@@ -215,9 +260,15 @@ const ThermalChartTooltip: React.FC<ThermalTooltipProps> = ({
             <span>Suhu Baterai</span>
           </span>
           <span className="font-semibold text-emerald-400">
-            {pt.batteryTempC !== null
-              ? `${pt.batteryTempC.toFixed(1)} °C`
-              : '-'}
+            <SpringAnimatedNumber
+              value={pt.batteryTempC}
+              decimals={1}
+              locale={undefined}
+              suffix=" °C"
+              stiffness={280}
+              damping={24}
+              mass={0.6}
+            />
             {pt.batteryRiseC !== null ? (
               <span className="ml-1 text-[10px] text-emerald-300">
                 ({formatDeltaC(pt.batteryRiseC)})
@@ -239,62 +290,101 @@ const ThermalChartTooltip: React.FC<ThermalTooltipProps> = ({
           </span>
         </div>
 
-        {thresholdDiff !== null && (
-          <div className="flex items-center justify-between gap-4">
-            <span className="text-slate-400 pl-4">
-              Margin Batas ({alertThresholdC.toFixed(1)}°C)
-            </span>
-            <span
-              className={
-                thresholdDiff >= 0 ? 'text-red-300' : 'text-emerald-300'
-              }
+        <AnimatePresence mode="popLayout" initial={false}>
+          {thresholdDiff !== null && (
+            <TelemetryTooltipSection
+              sectionKey="threshold-diff"
+              className="flex items-center justify-between gap-4"
             >
-              {thresholdDiff >= 0
-                ? `+${thresholdDiff.toFixed(1)}°C di atas`
-                : `${Math.abs(thresholdDiff).toFixed(1)}°C aman`}
-            </span>
-          </div>
-        )}
+              <span className="text-slate-400 pl-4">
+                Margin Batas ({alertThresholdC.toFixed(1)}°C)
+              </span>
+              <span
+                className={
+                  thresholdDiff >= 0 ? 'text-red-300' : 'text-emerald-300'
+                }
+              >
+                {thresholdDiff >= 0
+                  ? `+${thresholdDiff.toFixed(1)}°C di atas`
+                  : `${Math.abs(thresholdDiff).toFixed(1)}°C aman`}
+              </span>
+            </TelemetryTooltipSection>
+          )}
 
-        {chartMode === 'clock' || pt.cpuBigMhz !== null ? (
-          <div className="pt-1 border-t border-slate-800/80 space-y-1">
-            <div className="flex items-center justify-between gap-4">
-              <span className="inline-flex items-center gap-1.5 text-slate-400">
-                <span className="w-2.5 h-0.5 bg-sky-400 inline-block" />
-                <span>CPU Big (A76)</span>
-              </span>
-              <span className="font-semibold text-sky-400">
-                {pt.cpuBigMhz !== null ? `${pt.cpuBigMhz} MHz` : '-'}
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-4">
-              <span className="inline-flex items-center gap-1.5 text-slate-400">
-                <span className="w-2.5 h-0.5 border-t border-dashed border-violet-400 inline-block" />
-                <span>CPU Little (A55)</span>
-              </span>
-              <span className="text-violet-300">
-                {pt.cpuLittleMhz !== null ? `${pt.cpuLittleMhz} MHz` : '-'}
-              </span>
-            </div>
-          </div>
-        ) : null}
+          {(chartMode === 'clock' || pt.cpuBigMhz !== null) && (
+            <TelemetryTooltipSection
+              sectionKey="cpu-clocks"
+              className="pt-1 border-t border-slate-800/80 space-y-1"
+            >
+              <div className="flex items-center justify-between gap-4">
+                <span className="inline-flex items-center gap-1.5 text-slate-400">
+                  <span className="w-2.5 h-0.5 bg-sky-400 inline-block" />
+                  <span>CPU Big (A76)</span>
+                </span>
+                <span className="font-semibold text-sky-400">
+                  <SpringAnimatedNumber
+                    value={pt.cpuBigMhz}
+                    decimals={0}
+                    locale={undefined}
+                    suffix=" MHz"
+                    stiffness={280}
+                    damping={24}
+                    mass={0.6}
+                  />
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-4">
+                <span className="inline-flex items-center gap-1.5 text-slate-400">
+                  <span className="w-2.5 h-0.5 border-t border-dashed border-violet-400 inline-block" />
+                  <span>CPU Little (A55)</span>
+                </span>
+                <span className="text-violet-300">
+                  <SpringAnimatedNumber
+                    value={pt.cpuLittleMhz}
+                    decimals={0}
+                    locale={undefined}
+                    suffix=" MHz"
+                    stiffness={280}
+                    damping={24}
+                    mass={0.6}
+                  />
+                </span>
+              </div>
+            </TelemetryTooltipSection>
+          )}
 
-        {pt.estimatedFps !== null && (
-          <div className="flex items-center justify-between gap-4">
-            <span className="text-slate-400 pl-4">Layar / FPS</span>
-            <span className="text-amber-300">
-              {pt.estimatedFps} FPS ({pt.targetRefreshHz ?? '-'} Hz)
-            </span>
-          </div>
-        )}
-      </div>
+          {pt.estimatedFps !== null && (
+            <TelemetryTooltipSection
+              sectionKey="estimated-fps"
+              className="flex items-center justify-between gap-4"
+            >
+              <span className="text-slate-400 pl-4">Layar / FPS</span>
+              <span className="text-amber-300">
+                <SpringAnimatedNumber
+                  value={pt.estimatedFps}
+                  decimals={0}
+                  locale={undefined}
+                  suffix=" FPS"
+                  stiffness={280}
+                  damping={24}
+                  mass={0.6}
+                />{' '}
+                ({pt.targetRefreshHz ?? '-'} Hz)
+              </span>
+            </TelemetryTooltipSection>
+          )}
 
-      {pt.zonesSummary && (
-        <div className="pt-1.5 border-t border-slate-800/80 text-[10px] font-mono text-slate-400 leading-relaxed">
-          {pt.zonesSummary}
-        </div>
-      )}
-    </motion.div>
+          {pt.zonesSummary && (
+            <TelemetryTooltipSection
+              sectionKey="zones-summary"
+              className="pt-1.5 border-t border-slate-800/80 text-[10px] font-mono text-slate-400 leading-relaxed"
+            >
+              {pt.zonesSummary}
+            </TelemetryTooltipSection>
+          )}
+        </AnimatePresence>
+      </motion.div>
+    </TelemetryTooltipShell>
   );
 };
 
@@ -317,6 +407,15 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
   const [showCpuSeries, setShowCpuSeries] = useState(true);
   const [showBatterySeries, setShowBatterySeries] = useState(true);
   const [isLiveThermal, setIsLiveThermal] = useState(false);
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const [hoveredZoneName, setHoveredZoneName] = useState<string | null>(null);
+  const [pollIntervalMs, setPollIntervalMs] = useState<number>(() =>
+    loadSavedPollIntervalMs(SOC_THERMAL_POLL_STORAGE_KEY, 2000, 500, 30000)
+  );
+  const handleChangePollIntervalMs = (nextMs: number) => {
+    setPollIntervalMs(nextMs);
+    savePollIntervalMs(SOC_THERMAL_POLL_STORAGE_KEY, nextMs);
+  };
   const { settings: pulseSettings, updateSettings: updatePulseSettings } =
     useThermalPulseSettings();
   const alertMode = pulseSettings.alertChannel;
@@ -370,7 +469,7 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
     }
   }, [isUsbConnected, isLiveThermal]);
 
-  // Non-overlapping live ADB thermal polling loop (every 2.0s)
+  // Non-overlapping live ADB thermal polling loop with customizable interval
   useEffect(() => {
     if (!isUsbConnected || !isLiveThermal) return;
     let cancelled = false;
@@ -387,13 +486,13 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
 
     const timer = window.setInterval(() => {
       void tick();
-    }, 2000);
+    }, pollIntervalMs);
 
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [isUsbConnected, isLiveThermal, isExecuting, onSampleThermal]);
+  }, [isUsbConnected, isLiveThermal, isExecuting, onSampleThermal, pollIntervalMs]);
 
   const triggerThermalWarningChannels = (
     mode: ThermalAlertChannel,
@@ -460,7 +559,7 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
         : 'CPU/SoC';
     const confirmed = await confirmAction({
       title: `Aktifkan Monitor Suhu ${socSpec.name}?`,
-      message: `Sensor /sys/class/thermal/thermal_zone*, suhu baterai, dan frekuensi CPU Little/Big akan dibaca via ADB setiap 2 detik dan disimpan hingga 30 menit terakhir. Indikator audio/getar kustom otomatis aktif jika suhu ${targetDesc} melewati batas ${alertThresholdC.toFixed(1)}°C.`,
+      message: `Sensor /sys/class/thermal/thermal_zone*, suhu baterai, dan frekuensi CPU Little/Big akan dibaca via ADB setiap ${formatIntervalVerbose(pollIntervalMs)} dan disimpan hingga 30 menit terakhir. Indikator audio/getar kustom otomatis aktif jika suhu ${targetDesc} melewati batas ${alertThresholdC.toFixed(1)}°C.`,
       confirmLabel: 'Mulai Monitor Live',
     });
     if (!confirmed) return;
@@ -626,6 +725,41 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
       };
     });
   }, [filteredSnapshots]);
+
+  const hoveredPoint =
+    hoveredIndex !== null && hoveredIndex >= 0 && hoveredIndex < chartData.length
+      ? chartData[hoveredIndex]
+      : null;
+
+  const handleChartMouseMove = useCallback(
+    (state: {
+      activeTooltipIndex?: number | string | null;
+      isTooltipActive?: boolean;
+    }) => {
+      if (
+        !state.isTooltipActive ||
+        state.activeTooltipIndex === undefined ||
+        state.activeTooltipIndex === null
+      ) {
+        setHoveredIndex(null);
+        return;
+      }
+      const nextIdx =
+        typeof state.activeTooltipIndex === 'number'
+          ? state.activeTooltipIndex
+          : Number(state.activeTooltipIndex);
+      if (Number.isInteger(nextIdx) && nextIdx >= 0) {
+        setHoveredIndex((prev) => (prev === nextIdx ? prev : nextIdx));
+      } else {
+        setHoveredIndex(null);
+      }
+    },
+    []
+  );
+
+  const handleChartMouseLeave = useCallback(() => {
+    setHoveredIndex(null);
+  }, []);
 
   const summary = useMemo(() => {
     if (chartData.length === 0) return null;
@@ -835,6 +969,7 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
   };
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
       {/* Header & Controls */}
       <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3 pb-3 border-b border-slate-800/80">
@@ -847,7 +982,61 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
             <span aria-hidden="true" className="text-slate-600">
               ·
             </span>
-            <span className="font-mono text-amber-300">{socSpec.name}</span>
+            <TelemetryStatBadge
+              accent={
+                isAboveCustomThreshold
+                  ? 'red'
+                  : isLiveThermal && isUsbConnected
+                  ? 'emerald'
+                  : 'amber'
+              }
+              pulse={Boolean(summary) || (isLiveThermal && isUsbConnected)}
+              pulseSpeed={isAboveCustomThreshold ? 'fast' : 'normal'}
+              className="font-mono"
+            >
+              <span>{socSpec.name}</span>
+              {summary && (
+                <>
+                  <span aria-hidden="true" className="text-slate-500">·</span>
+                  <NumberTicker value={chartData.length} decimals={0} />
+                  <span>sampel</span>
+                </>
+              )}
+            </TelemetryStatBadge>
+            {summary?.latestSoc !== null && summary?.latestSoc !== undefined && (
+              <TelemetryStatBadge
+                accent={isSocCardPulsing ? 'red' : 'amber'}
+                pulse={Boolean(summary.latestSoc) || isSocCardPulsing}
+                pulseSpeed={isSocCardPulsing ? 'fast' : 'normal'}
+                entranceDelay={0.05}
+                className="font-mono"
+              >
+                <span>CPU</span>
+                <NumberTicker
+                  value={summary.latestSoc}
+                  decimals={1}
+                  locale={undefined}
+                  suffix="°C"
+                />
+              </TelemetryStatBadge>
+            )}
+            {summary?.latestBat !== null && summary?.latestBat !== undefined && (
+              <TelemetryStatBadge
+                accent={isBatteryCardPulsing ? 'red' : 'emerald'}
+                pulse={Boolean(summary.latestBat) || isBatteryCardPulsing}
+                pulseSpeed={isBatteryCardPulsing ? 'fast' : 'slow'}
+                entranceDelay={0.1}
+                className="font-mono"
+              >
+                <span>Baterai</span>
+                <NumberTicker
+                  value={summary.latestBat}
+                  decimals={1}
+                  locale={undefined}
+                  suffix="°C"
+                />
+              </TelemetryStatBadge>
+            )}
           </div>
           <p className="text-xs text-slate-400 leading-relaxed max-w-3xl">
             Grafik interaktif Recharts memantau kenaikan suhu <span className="text-slate-200">CPU / SoC {socSpec.name}</span> dan <span className="text-slate-200">Baterai Li-Po</span> selama 30 menit terakhir pada <span className="text-slate-200">{socSpec.modelLabel}</span> beserta pergerakan clock Cortex-A76/A55 untuk mendeteksi pemanasan &amp; thermal throttling.
@@ -882,12 +1071,12 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                 {isLiveThermal ? (
                   <>
                     <Pause className="w-3.5 h-3.5" />
-                    <span>Hentikan Live (2.0d)</span>
+                    <span>Hentikan Live ({formatIntervalShort(pollIntervalMs)})</span>
                   </>
                 ) : (
                   <>
                     <Play className="w-3.5 h-3.5 text-amber-400" />
-                    <span>Pantau Live (2.0d)</span>
+                    <span>Pantau Live ({formatIntervalShort(pollIntervalMs)})</span>
                   </>
                 )}
               </button>
@@ -943,21 +1132,43 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                     {alertThresholdC.toFixed(1)}°C
                   </span>
                 </span>
-                <span
-                  className={`text-[11px] font-mono ${
+                <CounterTransitionBadge
+                  transitionKey={
                     alertMode === 'off'
-                      ? 'text-slate-500'
+                      ? 'alert-off'
                       : isRealtimeActive
-                      ? 'text-emerald-400'
-                      : 'text-amber-300'
+                      ? 'alert-live'
+                      : 'alert-ready'
+                  }
+                  dotAccent={
+                    alertMode === 'off'
+                      ? 'slate'
+                      : isAboveCustomThreshold
+                      ? 'red'
+                      : isRealtimeActive
+                      ? 'emerald'
+                      : 'amber'
+                  }
+                  pulseDot={alertMode !== 'off' && (isRealtimeActive || isAboveCustomThreshold)}
+                  dotSpeed={isAboveCustomThreshold ? 'fast' : 'normal'}
+                  className={`text-[11px] font-mono px-2 py-0.5 rounded-md border ${
+                    alertMode === 'off'
+                      ? 'border-slate-800 bg-slate-900/60 text-slate-500'
+                      : isAboveCustomThreshold
+                      ? 'border-red-500/45 bg-red-500/10 text-red-300'
+                      : isRealtimeActive
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                      : 'border-amber-400/35 bg-amber-400/10 text-amber-300'
                   }`}
                 >
-                  {alertMode === 'off'
-                    ? 'Nonaktif'
-                    : isRealtimeActive
-                    ? 'Aktif (Siaga Live)'
-                    : 'Siap saat Live Aktif'}
-                </span>
+                  <span>
+                    {alertMode === 'off'
+                      ? 'Nonaktif'
+                      : isRealtimeActive
+                      ? 'Aktif (Siaga Live)'
+                      : 'Siap saat Live Aktif'}
+                  </span>
+                </CounterTransitionBadge>
               </div>
               <p className="text-[11px] text-slate-400 leading-relaxed">
                 Otomatis membunyikan nada{' '}
@@ -1057,17 +1268,35 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
           <div className="flex items-start gap-2.5">
             <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
             <div className="space-y-0.5">
-              <div className="font-semibold text-red-300 tabular-nums">
-                Peringatan Suhu Tinggi:{' '}
-                {summary?.latestSoc !== null && summary?.latestSoc !== undefined
-                  ? `SoC ${socSpec.name} ${summary.latestSoc.toFixed(1)} °C`
-                  : `Suhu perangkat`}
+              <div className="font-semibold text-red-300 tabular-nums flex flex-wrap items-center gap-1">
+                <span>Peringatan Suhu Tinggi:</span>
+                {summary?.latestSoc !== null && summary?.latestSoc !== undefined ? (
+                  <span className="inline-flex items-center gap-1">
+                    <span>SoC {socSpec.name}</span>
+                    <NumberTicker
+                      value={summary.latestSoc}
+                      decimals={1}
+                      locale={undefined}
+                      suffix=" °C"
+                    />
+                  </span>
+                ) : (
+                  <span>Suhu perangkat</span>
+                )}
                 {isBatteryCardPulsing &&
-                summary?.latestBat !== null &&
-                summary?.latestBat !== undefined
-                  ? ` · Baterai ${summary.latestBat.toFixed(1)} °C`
-                  : ''}{' '}
-                (&ge; {alertThresholdC.toFixed(1)}°C)
+                  summary?.latestBat !== null &&
+                  summary?.latestBat !== undefined && (
+                    <span className="inline-flex items-center gap-1">
+                      <span>· Baterai</span>
+                      <NumberTicker
+                        value={summary.latestBat}
+                        decimals={1}
+                        locale={undefined}
+                        suffix=" °C"
+                      />
+                    </span>
+                  )}
+                <span>(&ge; {alertThresholdC.toFixed(1)}°C)</span>
               </div>
               <div className="text-[11px] text-red-200/80">
                 Suhu melewati batas peringatan kustom Anda. Aktifkan preset Thermal Throttle Guard atau turunkan refresh rate/grafik game untuk menjaga stabilitas.
@@ -1080,74 +1309,129 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
         </div>
       )}
 
-      {/* Mode Switcher & 30-Minute Time Window Filter */}
+      {/* Mode Switcher, Polling Interval & 30-Minute Time Window Filter */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="inline-flex flex-wrap rounded-lg border border-slate-800 bg-[#07090D] p-1 gap-1">
-          <button
-            type="button"
-            onClick={() => setChartMode('thermal')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
-              chartMode === 'thermal'
-                ? 'bg-amber-400 text-slate-950'
-                : 'text-slate-300 hover:text-slate-100'
-            }`}
-          >
-            <Flame className="w-3.5 h-3.5" />
-            <span>Suhu CPU &amp; Baterai (°C)</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setChartMode('rise')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
-              chartMode === 'rise'
-                ? 'bg-emerald-400 text-slate-950'
-                : 'text-slate-300 hover:text-slate-100'
-            }`}
-          >
-            <TrendingUp className="w-3.5 h-3.5" />
-            <span>Kenaikan Suhu (Δ°C)</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setChartMode('clock')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
-              chartMode === 'clock'
-                ? 'bg-sky-400 text-slate-950'
-                : 'text-slate-300 hover:text-slate-100'
-            }`}
-          >
-            <Cpu className="w-3.5 h-3.5" />
-            <span>Suhu vs Clock CPU (MHz)</span>
-          </button>
+          {(
+            [
+              {
+                id: 'thermal',
+                label: 'Suhu CPU & Baterai (°C)',
+                Icon: Flame,
+                pillBg: 'bg-amber-400',
+              },
+              {
+                id: 'rise',
+                label: 'Kenaikan Suhu (Δ°C)',
+                Icon: TrendingUp,
+                pillBg: 'bg-emerald-400',
+              },
+              {
+                id: 'clock',
+                label: 'Suhu vs Clock CPU (MHz)',
+                Icon: Cpu,
+                pillBg: 'bg-sky-400',
+              },
+            ] as const
+          ).map(({ id, label, Icon, pillBg }) => {
+            const active = chartMode === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setChartMode(id)}
+                className={`relative inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                  active ? 'text-slate-950' : 'text-slate-300 hover:text-slate-100'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="soc-thermal-mode-pill"
+                    transition={{
+                      type: 'spring',
+                      stiffness: 500,
+                      damping: 35,
+                      mass: 0.7,
+                    }}
+                    className={`absolute inset-0 rounded-md ${pillBg}`}
+                  />
+                )}
+                <Icon className="relative z-10 w-3.5 h-3.5" />
+                <span className="relative z-10">{label}</span>
+              </button>
+            );
+          })}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-[11px]">
-          <span className="inline-flex items-center gap-1 text-slate-400">
-            <Clock className="w-3.5 h-3.5 text-amber-400" />
-            <span>Rentang Waktu:</span>
-          </span>
-          <div className="inline-flex rounded-lg border border-slate-800 bg-[#07090D] p-0.5 gap-0.5 tabular-nums">
-            {(
-              [
-                { id: '5m', label: '5 Menit' },
-                { id: '15m', label: '15 Menit' },
-                { id: '30m', label: '30 Menit Terakhir' },
-                { id: 'all', label: `Semua (${effectiveSnapshots.length})` },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setWindowFilter(opt.id)}
-                className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
-                  windowFilter === opt.id
-                    ? 'bg-slate-800 text-amber-300'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+          <PollingIntervalSelector
+            intervalMs={pollIntervalMs}
+            onChangeIntervalMs={handleChangePollIntervalMs}
+            presetsMs={[1000, 1500, 2000, 3000, 5000, 10000]}
+            minMs={500}
+            maxMs={30000}
+            isLive={isLiveThermal && isUsbConnected}
+            accent="amber"
+            label="Polling"
+            samplePulseKey={chartData[chartData.length - 1]?.time}
+          />
+
+          <div className="inline-flex items-center gap-1">
+            <span className="inline-flex items-center gap-1 text-slate-400">
+              <Clock className="w-3.5 h-3.5 text-amber-400" />
+              <span className="hidden sm:inline">Rentang:</span>
+            </span>
+            <div className="inline-flex rounded-lg border border-slate-800 bg-[#07090D] p-0.5 gap-0.5 tabular-nums">
+              {(
+                [
+                  { id: '5m', label: '5 Menit' },
+                  { id: '15m', label: '15 Menit' },
+                  { id: '30m', label: '30 Menit Terakhir' },
+                  { id: 'all', label: `Semua (${effectiveSnapshots.length})` },
+                ] as const
+              ).map((opt) => {
+                const active = windowFilter === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setWindowFilter(opt.id)}
+                    className={`relative px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+                      active
+                        ? 'text-amber-300'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="soc-thermal-window-pill"
+                        transition={{
+                          type: 'spring',
+                          stiffness: 500,
+                          damping: 35,
+                          mass: 0.7,
+                        }}
+                        className="absolute inset-0 rounded-md bg-slate-800"
+                      />
+                    )}
+                    <span className="relative z-10 inline-flex items-center gap-0.5">
+                      {opt.id === 'all' ? (
+                        <>
+                          <span>Semua (</span>
+                          <NumberTicker
+                            value={effectiveSnapshots.length}
+                            decimals={0}
+                          />
+                          <span>)</span>
+                        </>
+                      ) : (
+                        opt.label
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>
@@ -1163,7 +1447,7 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
           </p>
           <p className="text-[11px] text-slate-400 max-w-xl mx-auto leading-relaxed">
             {isUsbConnected
-              ? 'Klik "Pantau Live (2.0d)" atau "Ukur Suhu Sekarang" untuk merekam riwayat kenaikan suhu baterai dan CPU secara real-time hingga 30 menit terakhir langsung dari sensor kernel MediaTek.'
+              ? `Klik "Pantau Live (${formatIntervalShort(pollIntervalMs)})" atau "Ukur Suhu Sekarang" untuk merekam riwayat kenaikan suhu baterai dan CPU secara real-time hingga 30 menit terakhir langsung dari sensor kernel perangkat.`
               : 'Seluruh titik grafik dibaca langsung dari sensor perangkat keras (/sys/class/thermal/thermal_zone*, dumpsys battery, dan scaling_cur_freq) tanpa data simulasi.'}
           </p>
         </div>
@@ -1213,9 +1497,37 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                     isSocCardPulsing ? 'text-red-300' : 'text-slate-400'
                   }`}
                 >
-                  <span>Suhu CPU / SoC</span>
-                  <span
-                    className={`font-mono font-semibold tabular-nums ${
+                  <span className="inline-flex items-center gap-1.5">
+                    <PulsingIndicatorDot
+                      accent={isSocCardPulsing ? 'red' : 'amber'}
+                      pulse={summary.latestSoc !== null}
+                      speed={isSocCardPulsing ? 'fast' : 'normal'}
+                    />
+                    <span>Suhu CPU / SoC</span>
+                  </span>
+                  <CounterTransitionBadge
+                    transitionKey={
+                      summary.socRiseC === null
+                        ? 'soc-rise-none'
+                        : summary.socRiseC > 0
+                        ? 'soc-rise-up'
+                        : summary.socRiseC < 0
+                        ? 'soc-rise-down'
+                        : 'soc-rise-flat'
+                    }
+                    entranceDelay={0.05}
+                    dotAccent={
+                      isSocCardPulsing
+                        ? 'red'
+                        : (summary.socRiseC ?? 0) > 0
+                        ? 'amber'
+                        : (summary.socRiseC ?? 0) < 0
+                        ? 'emerald'
+                        : 'slate'
+                    }
+                    pulseDot={summary.socRiseC !== null}
+                    dotSpeed={isSocCardPulsing ? 'fast' : 'normal'}
+                    className={`font-mono font-semibold tabular-nums px-1.5 py-0.5 rounded bg-slate-900/80 border border-slate-800 ${
                       (summary.socRiseC ?? 0) > 0
                         ? 'text-amber-300'
                         : (summary.socRiseC ?? 0) < 0
@@ -1223,24 +1535,51 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                         : 'text-slate-400'
                     }`}
                   >
-                    Δ {formatDeltaC(summary.socRiseC)}
-                  </span>
+                    <span>Δ</span>
+                    <NumberTicker
+                      value={summary.socRiseC}
+                      decimals={1}
+                      signed
+                      locale={undefined}
+                      suffix="°C"
+                      fallback="-"
+                    />
+                  </CounterTransitionBadge>
                 </div>
                 <div
                   className={`relative z-10 text-lg font-display font-bold tabular-nums mt-0.5 ${
                     isSocCardPulsing ? 'text-red-400' : socStatusMeta.tone
                   }`}
                 >
-                  {summary.latestSoc !== null
-                    ? `${summary.latestSoc.toFixed(1)} °C`
-                    : '-'}
+                  <NumberTicker
+                    value={summary.latestSoc}
+                    decimals={1}
+                    locale={undefined}
+                    suffix=" °C"
+                    fallback="-"
+                    highlightOnChange
+                  />
                 </div>
                 <div
                   className={`relative z-10 text-[11px] font-medium truncate ${
                     isSocCardPulsing ? 'text-red-300' : socStatusMeta.tone
                   }`}
                 >
-                  {socStatusMeta.label}
+                  <CounterTransitionBadge
+                    transitionKey={socStatusMeta.label}
+                    entranceDelay={0.08}
+                    dotAccent={
+                      isSocCardPulsing
+                        ? 'red'
+                        : (summary.latestSoc ?? 0) >= 40
+                        ? 'amber'
+                        : 'emerald'
+                    }
+                    pulseDot={summary.latestSoc !== null}
+                    dotSpeed={isSocCardPulsing ? 'fast' : 'normal'}
+                  >
+                    <span className="truncate">{socStatusMeta.label}</span>
+                  </CounterTransitionBadge>
                 </div>
               </motion.div>
 
@@ -1280,7 +1619,12 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                     isBatteryCardPulsing ? 'text-red-300' : 'text-slate-400'
                   }`}
                 >
-                  <span className="inline-flex items-center gap-1">
+                  <span className="inline-flex items-center gap-1.5">
+                    <PulsingIndicatorDot
+                      accent={isBatteryCardPulsing ? 'red' : 'emerald'}
+                      pulse={summary.latestBat !== null}
+                      speed={isBatteryCardPulsing ? 'fast' : 'slow'}
+                    />
                     <Battery
                       className={`w-3.5 h-3.5 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3 ${
                         isBatteryCardPulsing
@@ -1290,8 +1634,29 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                     />
                     <span>Suhu Baterai</span>
                   </span>
-                  <span
-                    className={`font-mono font-semibold tabular-nums ${
+                  <CounterTransitionBadge
+                    transitionKey={
+                      summary.batteryRiseC === null
+                        ? 'bat-rise-none'
+                        : summary.batteryRiseC > 0
+                        ? 'bat-rise-up'
+                        : summary.batteryRiseC < 0
+                        ? 'bat-rise-down'
+                        : 'bat-rise-flat'
+                    }
+                    entranceDelay={0.09}
+                    dotAccent={
+                      isBatteryCardPulsing
+                        ? 'red'
+                        : (summary.batteryRiseC ?? 0) > 0
+                        ? 'amber'
+                        : (summary.batteryRiseC ?? 0) < 0
+                        ? 'emerald'
+                        : 'slate'
+                    }
+                    pulseDot={summary.batteryRiseC !== null}
+                    dotSpeed={isBatteryCardPulsing ? 'fast' : 'normal'}
+                    className={`font-mono font-semibold tabular-nums px-1.5 py-0.5 rounded bg-slate-900/80 border border-slate-800 ${
                       (summary.batteryRiseC ?? 0) > 0
                         ? 'text-amber-300'
                         : (summary.batteryRiseC ?? 0) < 0
@@ -1299,28 +1664,63 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                         : 'text-slate-400'
                     }`}
                   >
-                    Δ {formatDeltaC(summary.batteryRiseC)}
-                  </span>
+                    <span>Δ</span>
+                    <NumberTicker
+                      value={summary.batteryRiseC}
+                      decimals={1}
+                      signed
+                      locale={undefined}
+                      suffix="°C"
+                      fallback="-"
+                    />
+                  </CounterTransitionBadge>
                 </div>
                 <div
                   className={`relative z-10 text-lg font-display font-bold tabular-nums mt-0.5 ${
                     isBatteryCardPulsing ? 'text-red-400' : 'text-emerald-400'
                   }`}
                 >
-                  {summary.latestBat !== null
-                    ? `${summary.latestBat.toFixed(1)} °C`
-                    : '-'}
+                  <NumberTicker
+                    value={summary.latestBat}
+                    decimals={1}
+                    locale={undefined}
+                    suffix=" °C"
+                    fallback="-"
+                    highlightOnChange
+                  />
                 </div>
                 <div
-                  className={`relative z-10 text-[11px] tabular-nums ${
+                  className={`relative z-10 text-[11px] font-mono tabular-nums flex flex-wrap items-center gap-x-1 ${
                     isBatteryCardPulsing ? 'text-red-200/80' : 'text-slate-400'
                   }`}
                 >
-                  Rentang: {summary.minBat !== null ? `${summary.minBat.toFixed(1)}` : '-'}–
-                  {summary.maxBat !== null ? `${summary.maxBat.toFixed(1)}°C` : '-'}
-                  {summary.thermalDeltaSocBat !== null
-                    ? ` · Δ CPU: ${formatDeltaC(summary.thermalDeltaSocBat)}`
-                    : ''}
+                  <span className="font-sans">Rentang:</span>
+                  <NumberTicker
+                    value={summary.minBat}
+                    decimals={1}
+                    locale={undefined}
+                    fallback="-"
+                  />
+                  <span>–</span>
+                  <NumberTicker
+                    value={summary.maxBat}
+                    decimals={1}
+                    locale={undefined}
+                    suffix="°C"
+                    fallback="-"
+                  />
+                  {summary.thermalDeltaSocBat !== null && (
+                    <span className="inline-flex items-center gap-0.5">
+                      <span>· Δ CPU:</span>
+                      <NumberTicker
+                        value={summary.thermalDeltaSocBat}
+                        decimals={1}
+                        signed
+                        locale={undefined}
+                        suffix="°C"
+                      />
+                    </span>
+                  )}
                 </div>
               </motion.div>
 
@@ -1337,17 +1737,42 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                 <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(148,163,184,0.11),transparent_65%)] opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
                 <div className="pointer-events-none absolute inset-x-3 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-slate-300/80 to-transparent opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100 transition-all duration-300 ease-out" />
                 <div className="pointer-events-none absolute inset-x-6 bottom-0 h-[1px] bg-gradient-to-r from-transparent via-slate-300/40 to-transparent opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100 transition-all duration-300 ease-out" />
-                <div className="relative z-10 text-[11px] text-slate-400">
-                  Puncak &amp; Rata-Rata CPU
+                <div className="relative z-10 flex items-center gap-1.5 text-[11px] text-slate-400">
+                  <PulsingIndicatorDot
+                    accent="slate"
+                    pulse={summary.maxSoc !== null}
+                    speed="slow"
+                  />
+                  <span>Puncak &amp; Rata-Rata CPU</span>
                 </div>
                 <div className="relative z-10 text-lg font-display font-bold text-slate-100 tabular-nums mt-0.5 transition-colors duration-200 group-hover:text-white">
-                  {summary.maxSoc !== null
-                    ? `${summary.maxSoc.toFixed(1)} °C`
-                    : '-'}
+                  <NumberTicker
+                    value={summary.maxSoc}
+                    decimals={1}
+                    locale={undefined}
+                    suffix=" °C"
+                    fallback="-"
+                    highlightOnChange
+                  />
                 </div>
-                <div className="relative z-10 text-[11px] text-slate-400 tabular-nums">
-                  Min: {summary.minSoc !== null ? `${summary.minSoc.toFixed(1)}°C` : '-'} · Rata2:{' '}
-                  {summary.avgSoc !== null ? `${summary.avgSoc.toFixed(1)}°C` : '-'}
+                <div className="relative z-10 text-[11px] font-mono text-slate-400 tabular-nums flex flex-wrap items-center gap-x-1">
+                  <span className="font-sans">Min:</span>
+                  <NumberTicker
+                    value={summary.minSoc}
+                    decimals={1}
+                    locale={undefined}
+                    suffix="°C"
+                    fallback="-"
+                  />
+                  <span>·</span>
+                  <span className="font-sans">Rata2:</span>
+                  <NumberTicker
+                    value={summary.avgSoc}
+                    decimals={1}
+                    locale={undefined}
+                    suffix="°C"
+                    fallback="-"
+                  />
                 </div>
               </motion.div>
 
@@ -1364,108 +1789,263 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                 <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(56,189,248,0.12),transparent_65%)] opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
                 <div className="pointer-events-none absolute inset-x-3 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-sky-400/90 to-transparent opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100 transition-all duration-300 ease-out" />
                 <div className="pointer-events-none absolute inset-x-6 bottom-0 h-[1px] bg-gradient-to-r from-transparent via-sky-400/45 to-transparent opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100 transition-all duration-300 ease-out" />
-                <div className="relative z-10 text-[11px] text-slate-400">
-                  Clock CPU &amp; Durasi Rekam
+                <div className="relative z-10 flex items-center gap-1.5 text-[11px] text-slate-400">
+                  <PulsingIndicatorDot
+                    accent="sky"
+                    pulse={summary.latestCpuBigMhz !== null}
+                    speed="normal"
+                  />
+                  <span>Clock CPU &amp; Durasi Rekam</span>
                 </div>
                 <div className="relative z-10 text-lg font-display font-bold text-sky-400 tabular-nums mt-0.5 transition-colors duration-200 group-hover:text-sky-300">
-                  {summary.latestCpuBigMhz !== null
-                    ? `${summary.latestCpuBigMhz} MHz`
-                    : '-'}
+                  <NumberTicker
+                    value={summary.latestCpuBigMhz}
+                    decimals={0}
+                    locale={undefined}
+                    suffix=" MHz"
+                    fallback="-"
+                    highlightOnChange
+                  />
                 </div>
-                <div className="relative z-10 text-[11px] text-slate-400 tabular-nums">
-                  A55: {summary.latestCpuLittleMhz !== null ? `${summary.latestCpuLittleMhz} MHz` : '-'} · Durasi:{' '}
-                  {summary.spanLabel}
+                <div className="relative z-10 text-[11px] font-mono text-slate-400 tabular-nums flex flex-wrap items-center gap-x-1">
+                  <span>A55:</span>
+                  <NumberTicker
+                    value={summary.latestCpuLittleMhz}
+                    decimals={0}
+                    locale={undefined}
+                    suffix=" MHz"
+                    fallback="-"
+                  />
+                  <span>· Durasi: {summary.spanLabel}</span>
                 </div>
               </motion.div>
             </motion.div>
           )}
 
           {/* Recharts Area / Composed Chart */}
-          <motion.div
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="p-3 sm:p-4 rounded-xl border border-slate-800 bg-[#07090D] space-y-2.5"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-              <div className="flex flex-wrap items-center gap-2">
-                {chartMode !== 'clock' ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={toggleCpuVisible}
-                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border transition-colors cursor-pointer ${
-                        showCpuSeries
-                          ? 'border-amber-400/50 bg-amber-400/10 text-slate-100'
-                          : 'border-slate-800 bg-[#0B0E15] text-slate-500'
-                      }`}
-                    >
-                      <span className="w-2.5 h-0.5 bg-amber-400 inline-block" />
-                      <span>
-                        {chartMode === 'rise'
-                          ? 'Kenaikan CPU/SoC (Δ°C)'
-                          : `Suhu CPU / ${socSpec.name} (°C)`}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={toggleBatteryVisible}
-                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border transition-colors cursor-pointer ${
-                        showBatterySeries
-                          ? 'border-emerald-400/50 bg-emerald-400/10 text-slate-100'
-                          : 'border-slate-800 bg-[#0B0E15] text-slate-500'
-                      }`}
-                    >
-                      <span className="w-2.5 h-0.5 bg-emerald-400 inline-block" />
-                      <span>
-                        {chartMode === 'rise'
-                          ? 'Kenaikan Baterai (Δ°C)'
-                          : 'Suhu Baterai (°C)'}
-                      </span>
-                    </button>
-                    {chartMode === 'thermal' && (
-                      <>
-                        <span className="inline-flex items-center gap-1.5 text-orange-400 ml-1">
-                          <span className="w-2.5 h-0.5 border-t border-dashed border-orange-400 inline-block" />
-                          <span>Peringatan ({alertThresholdC.toFixed(1)}°C)</span>
+          <LayoutGroup id="soc-thermal-chart-group">
+            <TelemetryChartViewportShell
+              isLive={isRealtimeActive && isUsbConnected}
+              intervalMs={pollIntervalMs}
+              samplePulseKey={chartData[chartData.length - 1]?.time}
+              accent="amber"
+              className="p-3 sm:p-4 rounded-xl border border-slate-800 bg-[#07090D] space-y-2.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                <div className="flex flex-wrap items-center gap-2">
+                  {chartMode !== 'clock' ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={toggleCpuVisible}
+                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border transition-colors cursor-pointer ${
+                          showCpuSeries
+                            ? 'border-amber-400/50 bg-amber-400/10 text-slate-100'
+                            : 'border-slate-800 bg-[#0B0E15] text-slate-500'
+                        }`}
+                      >
+                        <span className="w-2.5 h-0.5 bg-amber-400 inline-block" />
+                        <span>
+                          {chartMode === 'rise'
+                            ? 'Kenaikan CPU/SoC (Δ°C)'
+                            : `Suhu CPU / ${socSpec.name} (°C)`}
                         </span>
-                        <span className="inline-flex items-center gap-1.5 text-red-400">
-                          <span className="w-2.5 h-0.5 border-t border-dashed border-red-400 inline-block" />
-                          <span>Throttle (45°C)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={toggleBatteryVisible}
+                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border transition-colors cursor-pointer ${
+                          showBatterySeries
+                            ? 'border-emerald-400/50 bg-emerald-400/10 text-slate-100'
+                            : 'border-slate-800 bg-[#0B0E15] text-slate-500'
+                        }`}
+                      >
+                        <span className="w-2.5 h-0.5 bg-emerald-400 inline-block" />
+                        <span>
+                          {chartMode === 'rise'
+                            ? 'Kenaikan Baterai (Δ°C)'
+                            : 'Suhu Baterai (°C)'}
                         </span>
-                      </>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <span className="inline-flex items-center gap-1.5 text-slate-200">
-                      <span className="w-2.5 h-0.5 bg-amber-400 inline-block" />
-                      <span>Suhu CPU / SoC (°C)</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 text-slate-200">
-                      <span className="w-2.5 h-0.5 bg-sky-400 inline-block" />
-                      <span>CPU Big A76 (MHz)</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 text-slate-200">
-                      <span className="w-2.5 h-0.5 border-t border-dashed border-violet-400 inline-block" />
-                      <span>CPU Little A55 (MHz)</span>
-                    </span>
-                  </>
-                )}
+                      </button>
+                      {chartMode === 'thermal' && (
+                        <>
+                          <span className="inline-flex items-center gap-1.5 text-orange-400 ml-1">
+                            <span className="w-2.5 h-0.5 border-t border-dashed border-orange-400 inline-block" />
+                            <span>Peringatan ({alertThresholdC.toFixed(1)}°C)</span>
+                          </span>
+                          <span className="inline-flex items-center gap-1.5 text-red-400">
+                            <span className="w-2.5 h-0.5 border-t border-dashed border-red-400 inline-block" />
+                            <span>Throttle (45°C)</span>
+                          </span>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <span className="inline-flex items-center gap-1.5 text-slate-200">
+                        <span className="w-2.5 h-0.5 bg-amber-400 inline-block" />
+                        <span>Suhu CPU / SoC (°C)</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-slate-200">
+                        <span className="w-2.5 h-0.5 bg-sky-400 inline-block" />
+                        <span>CPU Big A76 (MHz)</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 text-slate-200">
+                        <span className="w-2.5 h-0.5 border-t border-dashed border-violet-400 inline-block" />
+                        <span>CPU Little A55 (MHz)</span>
+                      </span>
+                    </>
+                  )}
+                </div>
+                <span className="font-mono tabular-nums text-slate-400 inline-flex items-center gap-1">
+                  <NumberTicker value={chartData.length} decimals={0} />
+                  <span>sampel ({summary?.spanLabel ?? '0d'})</span>
+                  {isLiveThermal ? ` · Live ${formatIntervalShort(pollIntervalMs)}` : ''}
+                </span>
               </div>
-              <span className="font-mono tabular-nums text-slate-400">
-                {chartData.length} sampel ({summary?.spanLabel ?? '0d'})
-                {isLiveThermal ? ' · Live 2.0d' : ''}
-              </span>
-            </div>
 
-            <div className="w-full h-[280px] cursor-crosshair">
-              <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart
-                  key={`${chartMode}-${windowFilter}`}
-                  data={chartData}
-                  margin={{ top: 10, right: 12, left: -8, bottom: 0 }}
-                >
+              {/* Interactive Framer Motion Layout Inspector Bar for Thermal Hover Points */}
+              <motion.div
+                layout
+                transition={{ layout: TELEMETRY_LAYOUT_SPRING }}
+                className={`rounded-lg border px-3 py-2 text-[11px] transition-colors ${
+                  hoveredPoint
+                    ? 'border-amber-400/55 bg-[#090C12]'
+                    : 'border-slate-800/80 bg-[#080A0F]/80'
+                }`}
+              >
+                <AnimatePresence mode="popLayout" initial={false}>
+                  {hoveredPoint ? (
+                    <motion.div
+                      key="thermal-hover-active"
+                      layout
+                      initial={{ opacity: 0, y: -4, scale: 0.985 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 4, scale: 0.985 }}
+                      transition={{
+                        opacity: { duration: 0.14 },
+                        y: TELEMETRY_LAYOUT_SPRING,
+                        scale: TELEMETRY_LAYOUT_SPRING,
+                        layout: TELEMETRY_LAYOUT_SPRING,
+                      }}
+                      className="flex flex-wrap items-center justify-between gap-2 font-mono tabular-nums"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-amber-300 font-semibold">
+                          <PulsingIndicatorDot
+                            accent={isSocCardPulsing ? 'red' : 'amber'}
+                            pulse
+                            speed="fast"
+                          />
+                          <span>
+                            Sampel #{hoveredPoint.index} · {hoveredPoint.time}
+                          </span>
+                        </span>
+                        {hoveredPoint.socTempC !== null &&
+                          hoveredPoint.socTempC >= alertThresholdC && (
+                            <motion.span
+                              layout
+                              transition={TELEMETRY_LAYOUT_SPRING}
+                              className="px-2 py-0.5 rounded bg-red-500/15 border border-red-500/45 text-red-300 font-sans font-semibold"
+                            >
+                              &ge; {alertThresholdC.toFixed(1)}°C
+                            </motion.span>
+                          )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="inline-flex items-center gap-1 text-amber-300 font-semibold">
+                          <span className="text-slate-400 font-normal">CPU:</span>
+                          <SpringAnimatedNumber
+                            value={
+                              chartMode === 'rise'
+                                ? hoveredPoint.socRiseC
+                                : hoveredPoint.socTempC
+                            }
+                            decimals={1}
+                            signed={chartMode === 'rise'}
+                            locale={undefined}
+                            suffix=" °C"
+                            stiffness={280}
+                            damping={24}
+                            mass={0.6}
+                          />
+                        </span>
+                        <span aria-hidden="true" className="text-slate-700">
+                          ·
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-emerald-400 font-semibold">
+                          <span className="text-slate-400 font-normal">Bat:</span>
+                          <SpringAnimatedNumber
+                            value={
+                              chartMode === 'rise'
+                                ? hoveredPoint.batteryRiseC
+                                : hoveredPoint.batteryTempC
+                            }
+                            decimals={1}
+                            signed={chartMode === 'rise'}
+                            locale={undefined}
+                            suffix=" °C"
+                            stiffness={280}
+                            damping={24}
+                            mass={0.6}
+                          />
+                        </span>
+                        {hoveredPoint.cpuBigMhz !== null && (
+                          <>
+                            <span aria-hidden="true" className="text-slate-700">
+                              ·
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-sky-300 font-semibold">
+                              <span className="text-slate-400 font-normal">A76:</span>
+                              <SpringAnimatedNumber
+                                value={hoveredPoint.cpuBigMhz}
+                                decimals={0}
+                                locale={undefined}
+                                suffix=" MHz"
+                                stiffness={280}
+                                damping={24}
+                                mass={0.6}
+                              />
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      key="thermal-hover-idle"
+                      layout
+                      initial={{ opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -4 }}
+                      transition={{
+                        opacity: { duration: 0.14 },
+                        y: TELEMETRY_LAYOUT_SPRING,
+                        layout: TELEMETRY_LAYOUT_SPRING,
+                      }}
+                      className="flex flex-wrap items-center justify-between gap-2 text-slate-400"
+                    >
+                      <span>
+                        Arahkan kursor ke titik suhu untuk membaca detail CPU, baterai &amp; clock MHz dengan transisi layout halus.
+                      </span>
+                      <span className="font-mono tabular-nums text-slate-300">
+                        Batas alert: {alertThresholdC.toFixed(1)}°C
+                      </span>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </motion.div>
+
+              <div className="w-full h-[280px] cursor-crosshair">
+                <ResponsiveContainer width="100%" height="100%">
+                  <ComposedChart
+                    key={`${chartMode}-${windowFilter}`}
+                    data={chartData}
+                    margin={{ top: 10, right: 12, left: -8, bottom: 0 }}
+                    onMouseMove={handleChartMouseMove}
+                    onMouseLeave={handleChartMouseLeave}
+                  >
                   <defs>
                     <linearGradient
                       id="socThermalAreaGrad"
@@ -1559,18 +2139,17 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                   <Tooltip
                     cursor={{
                       stroke: '#F59E0B',
-                      strokeWidth: 1,
+                      strokeWidth: 1.2,
                       strokeDasharray: '4 4',
-                      strokeOpacity: 0.7,
+                      strokeOpacity: 0.75,
                     }}
-                    isAnimationActive={true}
-                    animationDuration={180}
-                    animationEasing="ease-out"
+                    isAnimationActive={false}
                     wrapperStyle={{
                       outline: 'none',
                       pointerEvents: 'none',
+                      zIndex: 30,
                       transition:
-                        'transform 140ms cubic-bezier(0.16, 1, 0.3, 1), opacity 140ms ease',
+                        'transform 150ms cubic-bezier(0.22, 1, 0.36, 1)',
                     }}
                     content={
                       <ThermalChartTooltip
@@ -1613,8 +2192,12 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                           }}
                           connectNulls
                           isAnimationActive={true}
-                          animationDuration={isLiveThermal ? 260 : 520}
-                          animationEasing="ease-out"
+                          animationDuration={
+                            isLiveThermal
+                              ? Math.min(360, Math.max(180, Math.round(pollIntervalMs * 0.28)))
+                              : 520
+                          }
+                          animationEasing="ease-in-out"
                         />
                       )}
                       {showBatterySeries && (
@@ -1635,8 +2218,12 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                           }}
                           connectNulls
                           isAnimationActive={true}
-                          animationDuration={isLiveThermal ? 260 : 560}
-                          animationEasing="ease-out"
+                          animationDuration={
+                            isLiveThermal
+                              ? Math.min(360, Math.max(180, Math.round(pollIntervalMs * 0.28)))
+                              : 560
+                          }
+                          animationEasing="ease-in-out"
                         />
                       )}
                     </>
@@ -1690,8 +2277,12 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                           }}
                           connectNulls
                           isAnimationActive={true}
-                          animationDuration={isLiveThermal ? 260 : 520}
-                          animationEasing="ease-out"
+                          animationDuration={
+                            isLiveThermal
+                              ? Math.min(360, Math.max(180, Math.round(pollIntervalMs * 0.28)))
+                              : 520
+                          }
+                          animationEasing="ease-in-out"
                         />
                       )}
 
@@ -1714,8 +2305,12 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                             }}
                             connectNulls
                             isAnimationActive={true}
-                            animationDuration={isLiveThermal ? 260 : 560}
-                            animationEasing="ease-out"
+                            animationDuration={
+                              isLiveThermal
+                                ? Math.min(360, Math.max(180, Math.round(pollIntervalMs * 0.28)))
+                                : 560
+                            }
+                            animationEasing="ease-in-out"
                           />
                         )
                       ) : (
@@ -1736,8 +2331,12 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                             }}
                             connectNulls
                             isAnimationActive={true}
-                            animationDuration={isLiveThermal ? 260 : 560}
-                            animationEasing="ease-out"
+                            animationDuration={
+                              isLiveThermal
+                                ? Math.min(360, Math.max(180, Math.round(pollIntervalMs * 0.28)))
+                                : 560
+                            }
+                            animationEasing="ease-in-out"
                           />
                           <Line
                             yAxisId="mhz"
@@ -1756,8 +2355,12 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                             }}
                             connectNulls
                             isAnimationActive={true}
-                            animationDuration={isLiveThermal ? 260 : 560}
-                            animationEasing="ease-out"
+                            animationDuration={
+                              isLiveThermal
+                                ? Math.min(360, Math.max(180, Math.round(pollIntervalMs * 0.28)))
+                                : 560
+                            }
+                            animationEasing="ease-in-out"
                           />
                         </>
                       )}
@@ -1776,53 +2379,87 @@ export const SocThermalHistoryPanel: React.FC<SocThermalHistoryPanelProps> = ({
                 </ComposedChart>
               </ResponsiveContainer>
             </div>
-          </motion.div>
+            </TelemetryChartViewportShell>
+          </LayoutGroup>
 
           {/* MediaTek Kernel Thermal Zones Readout */}
           {activeZones.length > 0 && (
-            <div className="space-y-1.5">
+            <motion.div
+              layout="position"
+              transition={{ layout: TELEMETRY_LAYOUT_SPRING }}
+              className="space-y-1.5"
+            >
               <div className="text-[11px] font-medium text-slate-400">
                 Pembacaan Sensor Kernel (<span className="font-mono">/sys/class/thermal/thermal_zone*</span>)
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {activeZones.map((zone, idx) => (
-                  <motion.div
-                    key={`${zone.name}-${idx}`}
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{
-                      duration: 0.22,
-                      delay: Math.min(idx * 0.025, 0.2),
-                      ease: [0.16, 1, 0.3, 1],
-                    }}
-                    whileHover={{
-                      y: -2,
-                      scale: 1.015,
-                      transition: { type: 'spring', stiffness: 440, damping: 28 },
-                    }}
-                    className="group relative overflow-hidden px-2.5 py-2 rounded-lg border border-slate-800 bg-[#0B0E15] flex items-center justify-between gap-2 text-xs tabular-nums transition-[border-color,box-shadow,background-color] duration-200 ease-out hover:border-amber-400/45 hover:bg-[#0E131C] hover:shadow-[0_8px_20px_-10px_rgba(245,158,11,0.2)]"
-                  >
-                    <span className="font-mono text-[11px] text-slate-400 truncate transition-colors duration-200 group-hover:text-slate-200">
-                      {zone.name}
-                    </span>
-                    <span
-                      className={`font-mono font-semibold ${
-                        zone.tempC >= 45
-                          ? 'text-red-400'
-                          : zone.tempC >= 40
-                          ? 'text-amber-300'
-                          : 'text-emerald-400'
-                      }`}
+                {activeZones.map((zone, idx) => {
+                  const zoneKey = `${zone.name}-${idx}`;
+                  const isZoneHovered = hoveredZoneName === zoneKey;
+                  return (
+                    <motion.div
+                      key={zoneKey}
+                      layout
+                      onMouseEnter={() => setHoveredZoneName(zoneKey)}
+                      onMouseLeave={() =>
+                        setHoveredZoneName((prev) =>
+                          prev === zoneKey ? null : prev
+                        )
+                      }
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{
+                        duration: 0.22,
+                        delay: Math.min(idx * 0.025, 0.2),
+                        ease: [0.16, 1, 0.3, 1],
+                        layout: TELEMETRY_LAYOUT_SPRING,
+                      }}
+                      whileHover={{
+                        y: -2,
+                        scale: 1.015,
+                        transition: {
+                          type: 'spring',
+                          stiffness: 440,
+                          damping: 28,
+                        },
+                      }}
+                      className="group relative overflow-hidden px-2.5 py-2 rounded-lg border border-slate-800 bg-[#0B0E15] flex items-center justify-between gap-2 text-xs tabular-nums transition-[border-color,box-shadow,background-color] duration-200 ease-out hover:border-amber-400/45 hover:bg-[#0E131C] hover:shadow-[0_8px_20px_-10px_rgba(245,158,11,0.2)]"
                     >
-                      {zone.tempC.toFixed(1)}°C
-                    </span>
-                  </motion.div>
-                ))}
+                      {isZoneHovered && (
+                        <motion.span
+                          layoutId="soc-active-zone-pill"
+                          transition={TELEMETRY_LAYOUT_SPRING}
+                          className="pointer-events-none absolute inset-0 rounded-lg border border-amber-400/70 bg-amber-400/[0.06]"
+                        />
+                      )}
+                      <span className="relative z-10 font-mono text-[11px] text-slate-400 truncate transition-colors duration-200 group-hover:text-slate-200">
+                        {zone.name}
+                      </span>
+                      <span
+                        className={`relative z-10 font-mono font-semibold ${
+                          zone.tempC >= 45
+                            ? 'text-red-400'
+                            : zone.tempC >= 40
+                            ? 'text-amber-300'
+                            : 'text-emerald-400'
+                        }`}
+                      >
+                        <NumberTicker
+                          value={zone.tempC}
+                          decimals={1}
+                          locale={undefined}
+                          suffix="°C"
+                        />
+                      </span>
+                    </motion.div>
+                  );
+                })}
               </div>
-            </div>
+            </motion.div>
           )}
         </div>
       )}
     </div>
+    </MotionConfig>
   );
 };

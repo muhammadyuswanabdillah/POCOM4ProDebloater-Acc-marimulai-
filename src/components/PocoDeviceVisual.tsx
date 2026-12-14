@@ -1,6 +1,7 @@
 import React from 'react';
 import { DEVICE_SPECS, DeviceModel } from '../data/pocoPackages';
 import type { AdbDeviceInfo } from '../utils/webAdb';
+import { NumberTicker, SelectionCounterBadge } from './TelemetryMotionPrimitives';
 
 interface PocoDeviceVisualProps {
   model: DeviceModel;
@@ -134,15 +135,20 @@ export const PocoDeviceVisual: React.FC<PocoDeviceVisualProps> = ({
           <div className="space-y-2 my-auto">
             <div className="p-2 rounded-lg bg-[#121621] border border-slate-800">
               <div className="text-[9px] text-slate-400">Antrean Debloat</div>
-              <div className="text-lg font-display font-bold text-slate-100 tabular-nums leading-tight mt-0.5">
-                {selectedCount} Paket
+              <div className="mt-1">
+                <SelectionCounterBadge
+                  count={selectedCount}
+                  suffix="Paket"
+                  variant="display"
+                  showDot={selectedCount > 0}
+                />
               </div>
             </div>
 
             <div className="p-2 rounded-lg bg-[#121621] border border-slate-800">
               <div className="text-[9px] text-slate-400">Estimasi RAM Lega</div>
               <div className="text-base font-display font-bold text-amber-400 tabular-nums leading-tight mt-0.5">
-                ~{estimatedRamMb} MB
+                <NumberTicker value={estimatedRamMb} prefix="~" suffix=" MB" />
               </div>
             </div>
 

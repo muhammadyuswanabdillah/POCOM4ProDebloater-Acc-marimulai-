@@ -2331,40 +2331,52 @@ function AppContent() {
     }
   };
 
-  const handleRefreshMetrics = async () => {
+  const handleRefreshMetrics = async (silent = false) => {
     const client = adbRef.current;
     if (!client || !client.isConnected()) return;
-    const confirmed = await confirmAction({
-      title: 'Pindai Statistik Perangkat?',
-      message:
-        'Aplikasi akan membaca data baterai, suhu, penggunaan RAM, dan kapasitas penyimpanan terbaru dari perangkat.',
-      confirmLabel: 'Pindai Sekarang',
-    });
-    if (!confirmed) return;
-    const nId = startProcess(
-      'Pemindaian Statistik HP',
-      'Menyiapkan pembacaan sensor baterai, RAM & penyimpanan...'
-    );
-    setIsExecuting(true);
+    if (!silent) {
+      const confirmed = await confirmAction({
+        title: 'Pindai Statistik Perangkat?',
+        message:
+          'Aplikasi akan membaca data baterai, suhu, penggunaan RAM, dan kapasitas penyimpanan terbaru dari perangkat.',
+        confirmLabel: 'Pindai Sekarang',
+      });
+      if (!confirmed) return;
+    }
+    const nId = silent
+      ? null
+      : startProcess(
+          'Pemindaian Statistik HP',
+          'Menyiapkan pembacaan sensor baterai, RAM & penyimpanan...'
+        );
+    if (!silent) setIsExecuting(true);
     try {
-      await waitBriefUiBeat();
-      progressProcess(
-        nId,
-        'Membaca dumpsys battery, /proc/meminfo & df /data...',
-        55
-      );
+      if (!silent) {
+        await waitBriefUiBeat();
+        if (nId) {
+          progressProcess(
+            nId,
+            'Membaca dumpsys battery, /proc/meminfo & df /data...',
+            55
+          );
+        }
+      }
       const metrics = await client.getDeviceHealthMetrics();
       setHealthMetrics(metrics);
-      const summary = `Baterai ${metrics.batteryLevel ?? '-'}% (${metrics.batteryTempC !== null ? `${metrics.batteryTempC.toFixed(1)}°C` : '-'}), RAM bebas ${metrics.memAvailableMb} MB.`;
-      appendLog('dumpsys battery / meminfo / df', summary, 'info');
-      finishProcess(nId, 'success', summary);
+      if (nId) {
+        const summary = `Baterai ${metrics.batteryLevel ?? '-'}% (${metrics.batteryTempC !== null ? `${metrics.batteryTempC.toFixed(1)}°C` : '-'}), RAM bebas ${metrics.memAvailableMb} MB.`;
+        appendLog('dumpsys battery / meminfo / df', summary, 'info');
+        finishProcess(nId, 'success', summary);
+      }
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Gagal membaca statistik HP.';
-      appendLog('Monitor Perangkat', msg, 'error');
-      finishProcess(nId, 'error', msg);
+      if (nId) {
+        appendLog('Monitor Perangkat', msg, 'error');
+        finishProcess(nId, 'error', msg);
+      }
     } finally {
-      setIsExecuting(false);
+      if (!silent) setIsExecuting(false);
     }
   };
 
@@ -5697,6 +5709,7 @@ function AppContent() {
                       }
                     }}
                     onRunCommands={handleRunRawCommands}
+                    onRunCommandsWithResult={executeRawCommandsWithResult}
                     onRefreshMetrics={handleRefreshMetrics}
                     onScanBatteryDiagnostics={handleScanBatteryDiagnostics}
                     onScanRamProcesses={handleScanRamProcesses}

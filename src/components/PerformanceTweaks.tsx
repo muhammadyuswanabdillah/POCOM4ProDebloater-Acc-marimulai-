@@ -108,6 +108,8 @@ import { GameOverlayStudioPanel } from './GameOverlayStudioPanel';
 import { SpywareAuditPanel } from './SpywareAuditPanel';
 import { CustomFpsTarget } from './FloatingFpsOverlay';
 import { useProcessNotification } from './ProcessNotificationContext';
+import { BatteryHealthChargingSummaryCard } from './BatteryHealthChargingSummaryCard';
+import { SelectionCounterBadge } from './TelemetryMotionPrimitives';
 
 export type OptimSubTab =
   | 'tweaks'
@@ -260,7 +262,11 @@ interface PerformanceTweaksProps {
   onRefreshDensity: () => void;
   onRefreshDisplaySize: () => void;
   onRunCommands: (title: string, commands: string[]) => Promise<void> | void;
-  onRefreshMetrics: () => void;
+  onRunCommandsWithResult?: (
+    title: string,
+    commands: string[]
+  ) => Promise<boolean>;
+  onRefreshMetrics: (silent?: boolean) => Promise<void> | void;
   onScanBatteryDiagnostics: () => void;
   onScanRamProcesses: () => void;
   onSampleThermalFps: (silent?: boolean) => Promise<void> | void;
@@ -432,6 +438,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   onRefreshDensity,
   onRefreshDisplaySize,
   onRunCommands,
+  onRunCommandsWithResult,
   onRefreshMetrics,
   onScanBatteryDiagnostics,
   onScanRamProcesses,
@@ -1067,6 +1074,23 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
         {/* === SUB-TAB 1: TWEAKS, 90HZ, SCENARIOS & DPI === */}
         {subTab === 'tweaks' && (
           <div className="pt-5 space-y-6">
+            {/* Dedicated Battery Health & Charging Metrics Summary Card */}
+            <BatteryHealthChargingSummaryCard
+              isUsbConnected={isUsbConnected}
+              isExecuting={isExecuting}
+              isCrossOemNonXiaomi={isCrossOemNonXiaomi}
+              healthMetrics={healthMetrics}
+              batteryDiagnostics={batteryDiagnostics}
+              chargingSample={chargingSample}
+              chargingHistory={chargingHistory}
+              onConnectUsb={onConnectUsb}
+              onRefreshMetrics={onRefreshMetrics}
+              onScanBatteryDiagnostics={onScanBatteryDiagnostics}
+              onSampleCharging={onSampleCharging}
+              onOpenMonitorTab={() => setSubTab('monitor')}
+              onRunCommands={onRunCommandsWithResult ?? onRunCommands}
+            />
+
             {/* Cross-OEM Universal Refresh Rate (60–144Hz) & AOSP Optimizer */}
             <div className="border border-sky-500/35 bg-[#0D1018] rounded-xl p-5 space-y-4">
               <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 pb-3 border-b border-slate-800/80">
@@ -1694,6 +1718,16 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 {ONE_CLICK_SCENARIOS.map((sc) => {
+                  const scenarioCommands = isCrossOemNonXiaomi
+                    ? sc.commands.filter(
+                        (cmd) =>
+                          !cmd.includes('speed_mode') &&
+                          !cmd.includes('user_refresh_rate') &&
+                          !cmd.includes('persist.sys.miui.') &&
+                          !cmd.includes('upload_log_pref')
+                      )
+                    : sc.commands;
+
                   const borderTone =
                     sc.tone === 'danger'
                       ? 'border-red-500/40 bg-red-500/[0.04]'
@@ -1715,7 +1749,9 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                   return (
                     <div
                       key={sc.id}
-                      className={`rounded-xl border p-4 flex flex-col justify-between gap-3.5 ${borderTone}`}
+                      className={`rounded-xl border p-4 flex flex-col justify-between gap-3.5 ${
+                        sc.id === 'factory-rollback' ? 'md:col-span-2' : ''
+                      } ${borderTone}`}
                     >
                       <div className="space-y-2">
                         <div className="flex items-center justify-between gap-2 text-[11px]">
@@ -1749,7 +1785,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                             type="button"
                             disabled={isExecuting}
                             onClick={async () => {
-                              await onRunCommands(sc.title, sc.commands);
+                              await onRunCommands(sc.title, scenarioCommands);
                               onRefreshDensity();
                               onRefreshDisplaySize();
                               onRefreshFocusReadabilityState();
@@ -1769,7 +1805,9 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
                           onClick={() =>
                             handleCopyText(
                               `scenario-${sc.id}`,
-                              sc.commands.map((c) => `adb shell ${c}`).join('\n')
+                              scenarioCommands
+                                .map((c) => `adb shell ${c}`)
+                                .join('\n')
                             )
                           }
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 text-slate-950 hover:bg-white transition-colors cursor-pointer whitespace-nowrap"
@@ -2512,13 +2550,22 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
           <BackgroundWakelockAuditPanel
             isUsbConnected={isUsbConnected}
             isExecuting={isExecuting}
+            isCrossOemNonXiaomi={isCrossOemNonXiaomi}
+            currentLevelPct={
+              chargingSample?.level ??
+              batteryDiagnostics?.level ??
+              healthMetrics?.batteryLevel ??
+              null
+            }
             userPackages={userPackages}
             auditEntries={backgroundAuditEntries}
             bgSelected={bgSelected}
             onChangeBgSelected={setBgSelected}
             onConnectUsb={onConnectUsb}
             onScanAudit={() => onScanBackgroundAudit?.()}
+            onRefreshMetrics={onRefreshMetrics}
             onRunCommands={onRunCommands}
+            onRunCommandsWithResult={onRunCommandsWithResult}
           />
         )}
 
@@ -2579,8 +2626,13 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
 
             {/* Step 2: Select Target Apps */}
             <div className="space-y-2.5">
-              <div className="text-xs font-semibold text-slate-200">
-                2. Pilih Aplikasi Target ({permSelectedApps.length} dipilih)
+              <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-200">
+                <span>2. Pilih Aplikasi Target</span>
+                <SelectionCounterBadge
+                  count={permSelectedApps.length}
+                  suffix="dipilih"
+                  variant="pill"
+                />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-64 overflow-y-auto pr-1">
                 {availableTargetApps.map((app) => {
@@ -3123,6 +3175,8 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             onScanHardwareInfo={onScanHardwareInfo}
             onTestVibration={onTestVibration}
             onRunCommands={onRunCommands}
+            onRunCommandsWithResult={onRunCommandsWithResult}
+            isCrossOemNonXiaomi={isCrossOemNonXiaomi}
             onAddToQueue={onAddToQueue}
             onCaptureScreenshot={onCaptureScreenshot}
             onReboot={onReboot}

@@ -35,6 +35,7 @@ import { isValidPackageId } from '../utils/security';
 import { downloadTextFile } from '../utils/scriptGenerator';
 import { ArtDexoptEntry } from '../utils/webAdb';
 import { useProcessNotification } from './ProcessNotificationContext';
+import { SelectionCounterBadge } from './TelemetryMotionPrimitives';
 
 export type ArtCompileMode = 'speed-profile' | 'speed' | 'everything' | 'reset';
 
@@ -971,9 +972,16 @@ export const ArtCompilerPanel: React.FC<ArtCompilerPanelProps> = ({
           <div className="space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div>
-                <h3 className="text-sm font-semibold text-slate-100">
-                  2. Daftar Paket Target ({selectedPackages.length} dipilih)
-                </h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-semibold text-slate-100">
+                    2. Daftar Paket Target
+                  </h3>
+                  <SelectionCounterBadge
+                    count={selectedPackages.length}
+                    suffix="dipilih"
+                    variant="pill"
+                  />
+                </div>
                 <p className="text-xs text-slate-400">
                   Centang aplikasi yang ingin dipercepat atau tambah Package ID
                   manual.
@@ -986,7 +994,11 @@ export const ArtCompilerPanel: React.FC<ArtCompilerPanelProps> = ({
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-700 bg-[#090B10] text-slate-300 hover:border-slate-500 transition-colors cursor-pointer self-start whitespace-nowrap"
                 >
                   <RotateCcw className="w-3 h-3" />
-                  <span>Kosongkan ({selectedPackages.length})</span>
+                  <span>Kosongkan</span>
+                  <SelectionCounterBadge
+                    count={selectedPackages.length}
+                    variant="inline"
+                  />
                 </button>
               )}
             </div>

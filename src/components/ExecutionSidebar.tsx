@@ -25,6 +25,7 @@ import {
   generateWindowsBatScript,
 } from '../utils/scriptGenerator';
 import { useProcessNotification } from './ProcessNotificationContext';
+import { NumberTicker, SelectionCounterBadge } from './TelemetryMotionPrimitives';
 
 export interface LogEntry {
   id: string;
@@ -248,14 +249,22 @@ export const ExecutionSidebar: React.FC<ExecutionSidebarProps> = ({
         <div className="grid grid-cols-2 gap-4 py-4 border-b border-slate-800/80">
           <div>
             <div className="text-xs text-slate-400">Paket Dipilih</div>
-            <div className="text-2xl font-display font-bold text-slate-50 tabular-nums mt-0.5">
-              {selectedIds.length}
+            <div className="mt-1.5">
+              <SelectionCounterBadge
+                count={selectedIds.length}
+                variant="prominent"
+                showDot={selectedIds.length > 0}
+              />
             </div>
           </div>
           <div>
             <div className="text-xs text-slate-400">Estimasi RAM Lega</div>
-            <div className="text-2xl font-display font-bold text-amber-400 tabular-nums mt-0.5">
-              {mode === 'restore' ? '0 MB' : `~${estimatedRamMb} MB`}
+            <div className="text-2xl font-display font-bold text-amber-400 tabular-nums mt-2">
+              {mode === 'restore' ? (
+                '0 MB'
+              ) : (
+                <NumberTicker value={estimatedRamMb} prefix="~" suffix=" MB" />
+              )}
             </div>
           </div>
         </div>
@@ -392,10 +401,20 @@ export const ExecutionSidebar: React.FC<ExecutionSidebarProps> = ({
                 className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 <Play className="w-4 h-4 shrink-0" />
-                <span>
-                  {isExecuting
-                    ? 'Memproses di Perangkat...'
-                    : `Jalankan Langsung (${selectedIds.length} Paket)`}
+                <span className="inline-flex items-center gap-1.5">
+                  {isExecuting ? (
+                    'Memproses di Perangkat...'
+                  ) : (
+                    <>
+                      <span>Jalankan Langsung</span>
+                      <SelectionCounterBadge
+                        count={selectedIds.length}
+                        suffix="Paket"
+                        variant="inline"
+                        className="!bg-slate-950/15 !border-slate-950/25 !text-slate-950"
+                      />
+                    </>
+                  )}
                 </span>
               </button>
 
@@ -406,7 +425,13 @@ export const ExecutionSidebar: React.FC<ExecutionSidebarProps> = ({
                 className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-amber-400/70 transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 <Archive className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                <span>Cadangkan APK Terpilih Saja ({selectedIds.length})</span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span>Cadangkan APK Terpilih Saja</span>
+                  <SelectionCounterBadge
+                    count={selectedIds.length}
+                    variant="inline"
+                  />
+                </span>
               </button>
             </div>
           )}
@@ -553,9 +578,12 @@ export const ExecutionSidebar: React.FC<ExecutionSidebarProps> = ({
           <span className="text-xs font-medium text-slate-400">
             Pratinjau Perintah
           </span>
-          <span className="text-xs text-slate-400 font-mono tabular-nums">
-            {selectedIds.length} baris
-          </span>
+          <SelectionCounterBadge
+            count={selectedIds.length}
+            suffix="baris"
+            variant="pill"
+            showDot={false}
+          />
         </div>
 
         {hasSelection ? (

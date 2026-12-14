@@ -18,6 +18,7 @@ import {
   Flame,
   Lock,
   Moon,
+  Play,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -30,6 +31,7 @@ import {
 import {
   ALL_CURATED_PACKAGES,
   COMMON_BACKGROUND_TARGETS,
+  ONE_CLICK_SCENARIOS,
 } from '../data/pocoPackages';
 import { isValidPackageId } from '../utils/security';
 import {
@@ -38,6 +40,8 @@ import {
 } from '../utils/scriptGenerator';
 import { BackgroundWakelockEntry } from '../utils/webAdb';
 import { useProcessNotification } from './ProcessNotificationContext';
+import { SelectionCounterBadge } from './TelemetryMotionPrimitives';
+import { ChargeLimit80Control } from './ChargeLimit80Control';
 
 interface StandbyTooltipProps {
   active?: boolean;
@@ -100,13 +104,20 @@ const StandbyBucketTooltip: React.FC<StandbyTooltipProps> = ({
 interface BackgroundWakelockAuditPanelProps {
   isUsbConnected: boolean;
   isExecuting: boolean;
+  isCrossOemNonXiaomi?: boolean;
+  currentLevelPct?: number | null;
   userPackages: Set<string> | null;
   auditEntries: BackgroundWakelockEntry[] | null;
   bgSelected: string[];
   onChangeBgSelected: (ids: string[]) => void;
   onConnectUsb: () => void;
   onScanAudit: () => Promise<void> | void;
+  onRefreshMetrics?: (silent?: boolean) => Promise<void> | void;
   onRunCommands: (title: string, commands: string[]) => Promise<void> | void;
+  onRunCommandsWithResult?: (
+    title: string,
+    commands: string[]
+  ) => Promise<boolean>;
 }
 
 const SOCIAL_ECOMMERCE_DRAINERS = [
@@ -159,13 +170,17 @@ export const BackgroundWakelockAuditPanel: React.FC<
 > = ({
   isUsbConnected,
   isExecuting,
+  isCrossOemNonXiaomi = false,
+  currentLevelPct = null,
   userPackages,
   auditEntries,
   bgSelected,
   onChangeBgSelected,
   onConnectUsb,
   onScanAudit,
+  onRefreshMetrics,
   onRunCommands,
+  onRunCommandsWithResult,
 }) => {
   const { confirmAction, notifyQuickProcess } = useProcessNotification();
 
@@ -693,6 +708,125 @@ export const BackgroundWakelockAuditPanel: React.FC<
         )}
       </div>
 
+      {/* One-Tap Aggressive Battery Saving Preset Strip */}
+      {(() => {
+        const aggressivePreset = ONE_CLICK_SCENARIOS.find(
+          (s) => s.id === 'aggressive-battery-location-sync'
+        );
+        const rollbackPreset = ONE_CLICK_SCENARIOS.find(
+          (s) => s.id === 'factory-rollback'
+        );
+        if (!aggressivePreset) return null;
+
+        const handleCopyAggressivePreset = async () => {
+          const text = aggressivePreset.commands
+            .map((c) => `adb shell ${c}`)
+            .join('\n');
+          try {
+            await navigator.clipboard.writeText(text);
+            setCopiedKey('aggressive-battery');
+            setTimeout(() => setCopiedKey(null), 1800);
+            notifyQuickProcess(
+              aggressivePreset.title,
+              'Menyusun skrip hemat baterai agresif...',
+              'Menyalin perintah ADB ke clipboard...',
+              `${aggressivePreset.commands.length} perintah siap dijalankan.`
+            );
+          } catch {
+            // Ignore clipboard failure
+          }
+        };
+
+        return (
+          <div className="p-4 rounded-xl border border-emerald-500/35 bg-emerald-500/[0.04] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                <span className="font-semibold text-emerald-300">
+                  Preset 1-Klik · {aggressivePreset.badge}
+                </span>
+                <span aria-hidden="true" className="text-slate-600">
+                  ·
+                </span>
+                <span className="text-slate-400">{aggressivePreset.impact}</span>
+              </div>
+              <h3 className="text-sm font-semibold text-slate-100">
+                {aggressivePreset.title}
+              </h3>
+              <p className="text-xs text-slate-400 leading-relaxed max-w-3xl">
+                {aggressivePreset.summary}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {isUsbConnected && (
+                <>
+                  <button
+                    type="button"
+                    disabled={isExecuting}
+                    onClick={async () => {
+                      await onRunCommands(
+                        aggressivePreset.title,
+                        aggressivePreset.commands
+                      );
+                      await onScanAudit();
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-400 text-slate-950 hover:bg-emerald-300 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    <span>Terapkan 1-Klik</span>
+                  </button>
+                  {rollbackPreset && (
+                    <button
+                      type="button"
+                      disabled={isExecuting}
+                      onClick={async () => {
+                        await onRunCommands(
+                          'Pulihkan Lokasi & Sync Normal',
+                          rollbackPreset.commands
+                        );
+                        await onScanAudit();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Pulihkan Normal</span>
+                    </button>
+                  )}
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleCopyAggressivePreset()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-100 text-slate-950 hover:bg-white transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {copiedKey === 'aggressive-battery' ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-700" />
+                    <span>Tersalin</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Salin Perintah</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Dedicated 80% Maximum Charging Capacity Limit Switch */}
+      <ChargeLimit80Control
+        isUsbConnected={isUsbConnected}
+        isExecuting={isExecuting}
+        isCrossOemNonXiaomi={isCrossOemNonXiaomi}
+        currentLevelPct={currentLevelPct}
+        variant="panel"
+        onRunCommands={onRunCommandsWithResult ?? onRunCommands}
+        onApplied={() => void onRefreshMetrics?.(true)}
+      />
+
       {/* Main Split: Presets + Options (Left) and Interactive List + Actions (Right) */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
         <div className="xl:col-span-4 border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
@@ -833,9 +967,16 @@ export const BackgroundWakelockAuditPanel: React.FC<
           <div className="space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div>
-                <h3 className="text-sm font-semibold text-slate-100">
-                  Daftar Aplikasi ({bgSelected.length} dipilih)
-                </h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-semibold text-slate-100">
+                    Daftar Aplikasi
+                  </h3>
+                  <SelectionCounterBadge
+                    count={bgSelected.length}
+                    suffix="dipilih"
+                    variant="pill"
+                  />
+                </div>
                 <p className="text-xs text-slate-400">
                   Pantau status Standby Bucket &amp; Wake-Lock tiap aplikasi atau
                   batasi secara massal.
@@ -848,7 +989,11 @@ export const BackgroundWakelockAuditPanel: React.FC<
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-700 bg-[#090B10] text-slate-300 hover:border-slate-500 transition-colors cursor-pointer self-start whitespace-nowrap"
                 >
                   <RotateCcw className="w-3 h-3" />
-                  <span>Kosongkan ({bgSelected.length})</span>
+                  <span>Kosongkan</span>
+                  <SelectionCounterBadge
+                    count={bgSelected.length}
+                    variant="inline"
+                  />
                 </button>
               )}
             </div>

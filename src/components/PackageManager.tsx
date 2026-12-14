@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   Search,
   Check,
@@ -15,7 +15,13 @@ import {
   CheckCircle2,
   X,
 } from 'lucide-react';
-import { AnimatePresence, motion } from 'motion/react';
+import {
+  AnimatePresence,
+  LayoutGroup,
+  MotionConfig,
+  motion,
+  useReducedMotion,
+} from 'motion/react';
 import {
   ANDROID_BRAND_FILTERS,
   AndroidBrandId,
@@ -36,6 +42,7 @@ import { PocoDeviceVisual } from './PocoDeviceVisual';
 import { LiveAppInspector } from './LiveAppInspector';
 import { AppDiffTracker } from './AppDiffTracker';
 import { useProcessNotification } from './ProcessNotificationContext';
+import { SelectionCounterBadge } from './TelemetryMotionPrimitives';
 
 interface PackageManagerProps {
   model: DeviceModel;
@@ -74,6 +81,20 @@ const CATEGORY_TABS: Array<{ id: FilterCategory; label: string }> = [
   { id: 'vendor', label: 'MediaTek' },
   { id: 'critical', label: 'Zona Kritis' },
 ];
+
+const PACKAGE_LIST_LAYOUT_SPRING = {
+  type: 'spring' as const,
+  stiffness: 420,
+  damping: 32,
+  mass: 0.78,
+};
+
+const PACKAGE_CARD_SPRING = {
+  type: 'spring' as const,
+  stiffness: 380,
+  damping: 26,
+  mass: 0.72,
+};
 
 export const PackageManager: React.FC<PackageManagerProps> = ({
   model,
@@ -123,6 +144,8 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
       return false;
     }
   });
+  const filterGroupId = useId();
+  const shouldReduceMotion = Boolean(useReducedMotion());
   const packageListSectionRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -226,6 +249,10 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
   const visibleSafeIds = filteredPackages
     .filter((p) => p.safety === 'safe')
     .map((p) => p.id);
+
+  const filterTransitionKey = `${model}::${brandFilter}::${category}::${
+    onlyInstalled ? '1' : '0'
+  }::${search.trim().toLowerCase()}`;
 
   const handleCopyRow = async (pkgId: string) => {
     const cmd = buildAdbCommand(pkgId, mode);
@@ -426,6 +453,7 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
   };
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="space-y-5">
       {/* Hero Hardware Showcase & Presets */}
       <section className="bg-[#12161F] border border-slate-800/90 rounded-xl p-5 sm:p-6">
@@ -1010,15 +1038,22 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
               Lacak Perubahan
             </button>
           </div>
-          <span className="text-xs text-slate-400">
-            {viewMode === 'curated'
-              ? isUniversal
-                ? 'Kurasi aman Samsung One UI, OPPO/Realme, vivo, Infinix, Xiaomi & Google'
-                : 'Daftar aman teruji khusus MIUI & HyperOS POCO M4 Pro'
-              : viewMode === 'live'
-              ? 'Pindai seluruh paket HP untuk Force Stop, Cache, & Batasi Background'
-              : 'Bandingkan snapshot aplikasi sebelum & sesudah update sistem'}
-          </span>
+          <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2.5">
+            <span className="text-xs text-slate-400">
+              {viewMode === 'curated'
+                ? isUniversal
+                  ? 'Kurasi aman Samsung One UI, OPPO/Realme, vivo, Infinix, Xiaomi & Google'
+                  : 'Daftar aman teruji khusus MIUI & HyperOS POCO M4 Pro'
+                : viewMode === 'live'
+                ? 'Pindai seluruh paket HP untuk Force Stop, Cache, & Batasi Background'
+                : 'Bandingkan snapshot aplikasi sebelum & sesudah update sistem'}
+            </span>
+            <SelectionCounterBadge
+              count={selectedIds.length}
+              suffix="paket dipilih"
+              variant="pill"
+            />
+          </div>
         </div>
 
         {viewMode === 'live' ? (
@@ -1153,13 +1188,20 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setCategory(tab.id)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`relative px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     active
-                      ? 'bg-amber-400 text-slate-950 font-semibold'
+                      ? 'text-slate-950 font-semibold'
                       : 'bg-[#0B0E15] text-slate-400 hover:text-slate-100 border border-slate-800/80'
                   }`}
                 >
-                  {tabLabel}
+                  {active && (
+                    <motion.span
+                      layoutId={`pkg-cat-pill-${filterGroupId}`}
+                      transition={PACKAGE_LIST_LAYOUT_SPRING}
+                      className="absolute inset-0 rounded-md bg-amber-400"
+                    />
+                  )}
+                  <span className="relative z-10">{tabLabel}</span>
                 </button>
               );
             })}
@@ -1167,229 +1209,312 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
         </div>
 
         {/* Warning banner when viewing critical packages */}
-        {category === 'critical' && (
-          <div className="px-5 py-3.5 bg-red-950/50 border-b border-red-900/60 flex items-start gap-2.5">
-            <ShieldAlert className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-            <p className="text-xs text-red-200 leading-relaxed">
-              Daftar di bawah adalah komponen vital sistem Android/OEM. Kotak centang dikunci pada mode Uninstall/Disable untuk mencegah bootloop pada perangkat Anda. (Hanya bisa dipilih jika Anda berada di mode Restore.)
-            </p>
-          </div>
-        )}
+        <AnimatePresence initial={false}>
+          {category === 'critical' && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              className="overflow-hidden"
+            >
+              <div className="px-5 py-3.5 bg-red-950/50 border-b border-red-900/60 flex items-start gap-2.5">
+                <ShieldAlert className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                <p className="text-xs text-red-200 leading-relaxed">
+                  Daftar di bawah adalah komponen vital sistem Android/OEM. Kotak centang dikunci pada mode Uninstall/Disable untuk mencegah bootloop pada perangkat Anda. (Hanya bisa dipilih jika Anda berada di mode Restore.)
+                </p>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
-        {/* Package Rows */}
-        {filteredPackages.length === 0 ? (
-          <div className="p-10 text-center">
-            <p className="text-sm font-medium text-slate-100">
-              Tidak ada paket yang cocok dengan pencarian Anda.
-            </p>
-            <p className="text-xs text-slate-400 mt-1">
-              Coba hapus kata kunci pencarian atau pilih kategori &ldquo;Semua&rdquo;.
-            </p>
-          </div>
-        ) : (
-          <div className="divide-y divide-slate-800/80">
-            {filteredPackages.map((pkg) => {
-              const isSelected = selectedSet.has(pkg.id);
-              const isCriticalBlocked =
-                pkg.safety === 'critical' && mode !== 'restore';
-              const isExpanded = expandedId === pkg.id;
-              const isInstalledOnDevice = installedPackages
-                ? installedPackages.has(pkg.id)
-                : null;
-              const hasLocalBackup = backedUpIds.has(pkg.id);
+        {/* Package Cards */}
+        <LayoutGroup id={`pkg-list-group-${filterGroupId}`}>
+          {filteredPackages.length === 0 ? (
+            <motion.div
+              key={`empty-${filterTransitionKey}`}
+              initial={
+                shouldReduceMotion
+                  ? false
+                  : { opacity: 0, y: 10, scale: 0.985 }
+              }
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={PACKAGE_CARD_SPRING}
+              className="p-10 text-center"
+            >
+              <p className="text-sm font-medium text-slate-100">
+                Tidak ada paket yang cocok dengan pencarian Anda.
+              </p>
+              <p className="text-xs text-slate-400 mt-1">
+                Coba hapus kata kunci pencarian atau pilih kategori &ldquo;Semua&rdquo;.
+              </p>
+            </motion.div>
+          ) : (
+            <motion.div
+              key={filterTransitionKey}
+              layout="position"
+              className="p-3 sm:p-4 space-y-2.5 bg-[#090B10]/45"
+            >
+              {filteredPackages.map((pkg, index) => {
+                const isSelected = selectedSet.has(pkg.id);
+                const isCriticalBlocked =
+                  pkg.safety === 'critical' && mode !== 'restore';
+                const isExpanded = expandedId === pkg.id;
+                const isInstalledOnDevice = installedPackages
+                  ? installedPackages.has(pkg.id)
+                  : null;
+                const hasLocalBackup = backedUpIds.has(pkg.id);
+                const staggerDelay = shouldReduceMotion
+                  ? 0
+                  : Math.min(index, 14) * 0.028;
 
-              const safetyTextClass =
-                pkg.safety === 'safe'
-                  ? 'text-emerald-400'
-                  : pkg.safety === 'caution'
-                  ? 'text-amber-300'
-                  : 'text-red-400 font-semibold';
+                const safetyTextClass =
+                  pkg.safety === 'safe'
+                    ? 'text-emerald-400'
+                    : pkg.safety === 'caution'
+                    ? 'text-amber-300'
+                    : 'text-red-400 font-semibold';
 
-              return (
-                <div
-                  key={pkg.id}
-                  className={`px-4 sm:px-5 py-3.5 transition-colors ${
-                    isSelected
-                      ? 'bg-amber-400/[0.06]'
-                      : 'hover:bg-slate-800/35'
-                  }`}
-                >
-                  <div className="flex items-start gap-3.5">
-                    <div className="pt-0.5 shrink-0">
-                      <input
-                        type="checkbox"
-                        checked={isSelected}
-                        disabled={isCriticalBlocked}
-                        onChange={() => {
-                          setActivePreset(null);
-                          onTogglePackage(pkg.id);
-                        }}
-                        aria-label={`Pilih ${pkg.name}`}
-                        className="w-4 h-4 rounded border-slate-600 bg-[#0B0E15] accent-amber-400 focus:ring-amber-400 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
-                      />
-                    </div>
+                return (
+                  <motion.div
+                    key={pkg.id}
+                    layout
+                    initial={
+                      shouldReduceMotion
+                        ? false
+                        : { opacity: 0, y: 14, scale: 0.985 }
+                    }
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    transition={{
+                      layout: PACKAGE_LIST_LAYOUT_SPRING,
+                      opacity: {
+                        duration: shouldReduceMotion ? 0 : 0.22,
+                        delay: staggerDelay,
+                      },
+                      y: {
+                        ...PACKAGE_CARD_SPRING,
+                        delay: staggerDelay,
+                      },
+                      scale: {
+                        ...PACKAGE_CARD_SPRING,
+                        delay: staggerDelay,
+                      },
+                    }}
+                    whileHover={
+                      shouldReduceMotion
+                        ? undefined
+                        : {
+                            y: -1,
+                            transition: {
+                              type: 'spring',
+                              stiffness: 460,
+                              damping: 26,
+                            },
+                          }
+                    }
+                    className={`px-4 sm:px-5 py-3.5 rounded-xl border transition-colors ${
+                      isSelected
+                        ? 'border-amber-400/50 bg-amber-400/[0.06]'
+                        : 'border-slate-800/85 bg-[#0D1018] hover:border-slate-700 hover:bg-slate-800/35'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3.5">
+                      <div className="pt-0.5 shrink-0">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          disabled={isCriticalBlocked}
+                          onChange={() => {
+                            setActivePreset(null);
+                            onTogglePackage(pkg.id);
+                          }}
+                          aria-label={`Pilih ${pkg.name}`}
+                          className="w-4 h-4 rounded border-slate-600 bg-[#0B0E15] accent-amber-400 focus:ring-amber-400 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                        />
+                      </div>
 
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
-                        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (!isCriticalBlocked) {
-                                setActivePreset(null);
-                                onTogglePackage(pkg.id);
-                              }
-                            }}
-                            className={`text-sm font-semibold text-slate-100 text-left ${
-                              isCriticalBlocked
-                                ? 'cursor-default'
-                                : 'cursor-pointer hover:text-amber-300 transition-colors'
-                            }`}
-                          >
-                            {pkg.name}
-                          </button>
-                          <code className="text-xs font-mono text-slate-400 break-all">
-                            {pkg.id}
-                          </code>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          {isUsbConnected && pkg.safety !== 'critical' && (
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
+                          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
                             <button
                               type="button"
-                              onClick={() =>
-                                hasLocalBackup && isInstalledOnDevice === false
-                                  ? onRestoreSinglePackage(pkg.id)
-                                  : onBackupSinglePackage(pkg)
-                              }
-                              disabled={isExecuting}
-                              title={
-                                hasLocalBackup && isInstalledOnDevice === false
-                                  ? 'Pulihkan APK dari cadangan lokal ke HP'
-                                  : 'Cadangkan file APK ke memori lokal'
-                              }
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-200 hover:text-slate-50 border border-slate-700 rounded-md bg-[#0B0E15] hover:border-amber-400/70 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                              onClick={() => {
+                                if (!isCriticalBlocked) {
+                                  setActivePreset(null);
+                                  onTogglePackage(pkg.id);
+                                }
+                              }}
+                              className={`text-sm font-semibold text-slate-100 text-left ${
+                                isCriticalBlocked
+                                  ? 'cursor-default'
+                                  : 'cursor-pointer hover:text-amber-300 transition-colors'
+                              }`}
                             >
-                              {hasLocalBackup && isInstalledOnDevice === false ? (
+                              {pkg.name}
+                            </button>
+                            <code className="text-xs font-mono text-slate-400 break-all">
+                              {pkg.id}
+                            </code>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            {isUsbConnected && pkg.safety !== 'critical' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  hasLocalBackup && isInstalledOnDevice === false
+                                    ? onRestoreSinglePackage(pkg.id)
+                                    : onBackupSinglePackage(pkg)
+                                }
+                                disabled={isExecuting}
+                                title={
+                                  hasLocalBackup && isInstalledOnDevice === false
+                                    ? 'Pulihkan APK dari cadangan lokal ke HP'
+                                    : 'Cadangkan file APK ke memori lokal'
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-200 hover:text-slate-50 border border-slate-700 rounded-md bg-[#0B0E15] hover:border-amber-400/70 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                              >
+                                {hasLocalBackup && isInstalledOnDevice === false ? (
+                                  <>
+                                    <RotateCcw className="w-3 h-3 text-emerald-400" />
+                                    <span>Pulihkan APK</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Archive className="w-3 h-3 text-amber-400" />
+                                    <span>Backup APK</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleCopyRow(pkg.id)}
+                              title="Salin perintah ADB untuk paket ini"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-300 hover:text-slate-50 border border-slate-700 rounded-md bg-[#0B0E15] hover:border-slate-500 transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              {copiedId === pkg.id ? (
                                 <>
-                                  <RotateCcw className="w-3 h-3 text-emerald-400" />
-                                  <span>Pulihkan APK</span>
+                                  <Check className="w-3 h-3 text-emerald-400" />
+                                  <span>Tersalin</span>
                                 </>
                               ) : (
                                 <>
-                                  <Archive className="w-3 h-3 text-amber-400" />
-                                  <span>Backup APK</span>
+                                  <Copy className="w-3 h-3" />
+                                  <span>Salin</span>
                                 </>
                               )}
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => handleCopyRow(pkg.id)}
-                            title="Salin perintah ADB untuk paket ini"
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-300 hover:text-slate-50 border border-slate-700 rounded-md bg-[#0B0E15] hover:border-slate-500 transition-colors cursor-pointer whitespace-nowrap"
-                          >
-                            {copiedId === pkg.id ? (
-                              <>
-                                <Check className="w-3 h-3 text-emerald-400" />
-                                <span>Tersalin</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3 h-3" />
-                                <span>Salin</span>
-                              </>
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedId(isExpanded ? null : pkg.id)
-                            }
-                            aria-expanded={isExpanded}
-                            aria-label={`Detail ${pkg.name}`}
-                            className="p-1 text-slate-400 hover:text-slate-100 rounded-md cursor-pointer"
-                          >
-                            {isExpanded ? (
-                              <ChevronUp className="w-4 h-4" />
-                            ) : (
-                              <ChevronDown className="w-4 h-4" />
-                            )}
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Unboxed Metadata Line (Zero-Pill Discipline) */}
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400 mt-1">
-                        <span>{CATEGORY_LABELS[pkg.category]}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className={safetyTextClass}>
-                          {SAFETY_LABELS[pkg.safety]}
-                        </span>
-                        {pkg.ramImpactMb > 0 && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className="tabular-nums text-slate-300">
-                              ~{pkg.ramImpactMb} MB RAM
-                            </span>
-                          </>
-                        )}
-                        {isInstalledOnDevice !== null && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span
-                              className={
-                                isInstalledOnDevice
-                                  ? 'text-slate-200 font-medium'
-                                  : 'text-slate-500'
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedId(isExpanded ? null : pkg.id)
                               }
+                              aria-expanded={isExpanded}
+                              aria-label={`Detail ${pkg.name}`}
+                              className="p-1 text-slate-400 hover:text-slate-100 rounded-md cursor-pointer"
                             >
-                              {isInstalledOnDevice
-                                ? 'Terpasang di HP'
-                                : 'Tidak terpasang'}
-                            </span>
-                          </>
-                        )}
-                        {hasLocalBackup && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className="text-amber-300 font-medium">
-                              APK Dicadangkan
-                            </span>
-                          </>
-                        )}
-                      </div>
-
-                      <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
-                        {pkg.description}
-                      </p>
-
-                      {(isExpanded || pkg.safety === 'critical') &&
-                        pkg.sideEffect && (
-                          <div
-                            className={`mt-2.5 text-xs leading-relaxed p-2.5 rounded-lg border ${
-                              pkg.safety === 'critical'
-                                ? 'bg-red-950/40 border-red-900/70 text-red-200'
-                                : 'bg-amber-950/30 border-amber-800/60 text-amber-200'
-                            }`}
-                          >
-                            <span className="font-semibold">Catatan: </span>
-                            {pkg.sideEffect}
+                              {isExpanded ? (
+                                <ChevronUp className="w-4 h-4" />
+                              ) : (
+                                <ChevronDown className="w-4 h-4" />
+                              )}
+                            </button>
                           </div>
-                        )}
-
-                      {isExpanded && (
-                        <div className="mt-2.5 p-2.5 bg-[#07090D] border border-slate-800 text-amber-300 rounded-lg text-[11px] font-mono overflow-x-auto">
-                          {buildAdbCommand(pkg.id, mode)}
                         </div>
-                      )}
+
+                        {/* Unboxed Metadata Line (Zero-Pill Discipline) */}
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400 mt-1">
+                          <span>{CATEGORY_LABELS[pkg.category]}</span>
+                          <span aria-hidden="true">·</span>
+                          <span className={safetyTextClass}>
+                            {SAFETY_LABELS[pkg.safety]}
+                          </span>
+                          {pkg.ramImpactMb > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="tabular-nums text-slate-300">
+                                ~{pkg.ramImpactMb} MB RAM
+                              </span>
+                            </>
+                          )}
+                          {isInstalledOnDevice !== null && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span
+                                className={
+                                  isInstalledOnDevice
+                                    ? 'text-slate-200 font-medium'
+                                    : 'text-slate-500'
+                                }
+                              >
+                                {isInstalledOnDevice
+                                  ? 'Terpasang di HP'
+                                  : 'Tidak terpasang'}
+                              </span>
+                            </>
+                          )}
+                          {hasLocalBackup && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-amber-300 font-medium">
+                                APK Dicadangkan
+                              </span>
+                            </>
+                          )}
+                        </div>
+
+                        <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
+                          {pkg.description}
+                        </p>
+
+                        <AnimatePresence initial={false}>
+                          {(isExpanded || pkg.safety === 'critical') &&
+                            pkg.sideEffect && (
+                              <motion.div
+                                key="side-effect"
+                                initial={{ opacity: 0, height: 0 }}
+                                animate={{ opacity: 1, height: 'auto' }}
+                                exit={{ opacity: 0, height: 0 }}
+                                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                                className="overflow-hidden"
+                              >
+                                <div
+                                  className={`mt-2.5 text-xs leading-relaxed p-2.5 rounded-lg border ${
+                                    pkg.safety === 'critical'
+                                      ? 'bg-red-950/40 border-red-900/70 text-red-200'
+                                      : 'bg-amber-950/30 border-amber-800/60 text-amber-200'
+                                  }`}
+                                >
+                                  <span className="font-semibold">Catatan: </span>
+                                  {pkg.sideEffect}
+                                </div>
+                              </motion.div>
+                            )}
+
+                          {isExpanded && (
+                            <motion.div
+                              key="adb-cmd"
+                              initial={{ opacity: 0, height: 0 }}
+                              animate={{ opacity: 1, height: 'auto' }}
+                              exit={{ opacity: 0, height: 0 }}
+                              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                              className="overflow-hidden"
+                            >
+                              <div className="mt-2.5 p-2.5 bg-[#07090D] border border-slate-800 text-amber-300 rounded-lg text-[11px] font-mono overflow-x-auto">
+                                {buildAdbCommand(pkg.id, mode)}
+                              </div>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </div>
                     </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+                  </motion.div>
+                );
+              })}
+            </motion.div>
+          )}
+        </LayoutGroup>
 
         {/* Add Custom Package ID */}
         <div className="p-4 sm:p-5 bg-[#0D1018] border-t border-slate-800">
@@ -1424,5 +1549,6 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
         )}
       </section>
     </div>
+    </MotionConfig>
   );
 };

@@ -22,6 +22,7 @@ import {
   DeviceFileEntry,
 } from './FileTransferPanel';
 import { useProcessNotification } from './ProcessNotificationContext';
+import { SelectionCounterBadge } from './TelemetryMotionPrimitives';
 import { DeviceModel } from '../data/pocoPackages';
 import {
   ApkBackupRecord,
@@ -453,7 +454,14 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
                 >
                   <Archive className="w-3.5 h-3.5 shrink-0" />
-                  <span>Cadangkan APK Terpilih ({selectedIds.length})</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>Cadangkan APK Terpilih</span>
+                    <SelectionCounterBadge
+                      count={selectedIds.length}
+                      variant="inline"
+                      className="!bg-slate-950/15 !border-slate-950/25 !text-slate-950"
+                    />
+                  </span>
                 </button>
 
                 <button
@@ -860,10 +868,15 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="rounded-xl border border-slate-800 bg-[#0D1018] p-3.5">
                   <div className="text-[11px] text-slate-400">Paket Debloat</div>
-                  <div className="mt-1 text-lg font-mono tabular-nums font-bold text-slate-100">
-                    {selectedIds.length}
+                  <div className="mt-1.5">
+                    <SelectionCounterBadge
+                      count={selectedIds.length}
+                      suffix="paket"
+                      variant="display"
+                      showDot={selectedIds.length > 0}
+                    />
                   </div>
-                  <div className="text-[11px] text-slate-500">
+                  <div className="text-[11px] text-slate-500 mt-1">
                     +{customPackagesCount} paket kustom
                   </div>
                 </div>

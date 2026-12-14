@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { motion, MotionConfig } from 'motion/react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, LayoutGroup, motion, MotionConfig } from 'motion/react';
 import {
   Activity,
   Clock,
@@ -41,6 +41,24 @@ import {
   tryAcquireGlobalThermalAlertLock,
   useThermalPulseSettings,
 } from '../utils/thermalAlertSettings';
+import {
+  CounterTransitionBadge,
+  NumberTicker,
+  PollingIntervalSelector,
+  PulsingIndicatorDot,
+  SpringAnimatedNumber,
+  SpringProgressBar,
+  TELEMETRY_LAYOUT_SPRING,
+  TelemetryChartViewportShell,
+  TelemetryStatBadge,
+  TelemetryTooltipSection,
+  TelemetryTooltipShell,
+  formatIntervalShort,
+  loadSavedPollIntervalMs,
+  savePollIntervalMs,
+} from './TelemetryMotionPrimitives';
+
+const RAM_THERMAL_POLL_STORAGE_KEY = 'poco_ram_thermal_poll_ms_v1';
 
 interface DebloatRamThermalChartPanelProps {
   isUsbConnected: boolean;
@@ -64,21 +82,23 @@ const KPI_GRID_VARIANTS = {
   hidden: {},
   visible: {
     transition: {
-      staggerChildren: 0.065,
-      delayChildren: 0.03,
+      staggerChildren: 0.06,
+      delayChildren: 0.02,
     },
   },
 };
 
 const KPI_CARD_VARIANTS = {
-  hidden: { opacity: 0, y: 12, scale: 0.98 },
+  hidden: { opacity: 0, y: 14, scale: 0.975 },
   visible: {
     opacity: 1,
     y: 0,
     scale: 1,
     transition: {
-      duration: 0.3,
-      ease: [0.16, 1, 0.3, 1] as const,
+      type: 'spring' as const,
+      stiffness: 340,
+      damping: 26,
+      mass: 0.85,
     },
   },
 };
@@ -143,63 +163,99 @@ const DebloatTelemetryTooltip: React.FC<CustomTooltipProps> = ({
       : null;
 
   return (
-    <motion.div
-      key={pt.id}
-      initial={{ opacity: 0, y: 6, scale: 0.97 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-      className="rounded-xl border border-slate-700/90 border-t-amber-400/50 bg-[#080A0F]/95 backdrop-blur-md p-3.5 text-xs shadow-2xl space-y-2.5 min-w-[264px]"
+    <TelemetryTooltipShell
+      accent={isOverThreshold ? 'red' : 'sky'}
+      className="min-w-[274px]"
     >
-      <div className="flex items-center justify-between gap-3 border-b border-slate-800/90 pb-2">
+      <motion.div
+        layout="position"
+        className="flex items-center justify-between gap-3 border-b border-slate-800/90 pb-2"
+      >
         <div className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-[2px] bg-amber-400 shrink-0" />
+          <motion.span
+            animate={{
+              scale: isOverThreshold ? [1, 1.35, 1] : 1,
+            }}
+            transition={{ type: 'spring', stiffness: 450, damping: 20 }}
+            className={`w-2 h-2 rounded-[2px] shrink-0 ${
+              isOverThreshold ? 'bg-red-400' : 'bg-amber-400'
+            }`}
+          />
           <span className="font-mono font-semibold text-slate-100 tabular-nums">
             {pt.time}
           </span>
         </div>
-        <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+        <motion.span
+          key={pt.idx}
+          initial={{ scale: 0.9, opacity: 0.7 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={TELEMETRY_LAYOUT_SPRING}
+          className="px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700/70 text-[10px] font-mono text-slate-300 tabular-nums"
+        >
           Sampel #{pt.idx}
-        </span>
-      </div>
+        </motion.span>
+      </motion.div>
 
-      {pt.eventLabel && (
-        <div className="rounded-md bg-amber-400/10 border border-amber-400/35 px-2.5 py-1.5 text-[11px] font-medium text-amber-200 flex items-center justify-between gap-2">
-          <span className="truncate">{pt.eventLabel}</span>
-          {pt.packagesAffected ? (
-            <span className="font-mono text-amber-300 shrink-0 tabular-nums">
-              {pt.packagesAffected} pkt
-            </span>
-          ) : null}
-        </div>
-      )}
+      <AnimatePresence mode="popLayout" initial={false}>
+        {pt.eventLabel && (
+          <TelemetryTooltipSection
+            sectionKey={`ev-${pt.eventLabel}`}
+            className="rounded-md bg-amber-400/10 border border-amber-400/35 px-2.5 py-1.5 text-[11px] font-medium text-amber-200 flex items-center justify-between gap-2"
+          >
+            <span className="truncate">{pt.eventLabel}</span>
+            {pt.packagesAffected ? (
+              <span className="font-mono text-amber-300 shrink-0 tabular-nums">
+                {pt.packagesAffected} pkt
+              </span>
+            ) : null}
+          </TelemetryTooltipSection>
+        )}
 
-      {ramBarWidth !== null && (
-        <div className="space-y-1">
-          <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-400">
-            <span>Beban Memori</span>
-            <span className="text-sky-300 font-semibold">
-              {ramBarWidth.toFixed(1)}%
-            </span>
-          </div>
-          <div className="h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-sky-500 to-sky-300 transition-[width] duration-200 ease-out"
-              style={{ width: `${ramBarWidth}%` }}
+        {ramBarWidth !== null && (
+          <TelemetryTooltipSection
+            sectionKey="ram-bar"
+            className="space-y-1"
+          >
+            <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-400">
+              <span>Beban Memori</span>
+              <span className="text-sky-300 font-semibold">
+                <SpringAnimatedNumber
+                  value={ramBarWidth}
+                  decimals={1}
+                  suffix="%"
+                  stiffness={280}
+                  damping={24}
+                  mass={0.6}
+                />
+              </span>
+            </div>
+            <SpringProgressBar
+              percent={ramBarWidth}
+              trackClassName="h-1.5 w-full rounded-full bg-slate-800/90 overflow-hidden"
+              barClassName="h-full rounded-full bg-gradient-to-r from-sky-500 to-sky-300"
             />
-          </div>
-        </div>
-      )}
+          </TelemetryTooltipSection>
+        )}
+      </AnimatePresence>
 
-      <div className="space-y-1.5 font-mono text-[11px] tabular-nums">
+      <motion.div
+        layout="position"
+        className="space-y-1.5 font-mono text-[11px] tabular-nums"
+      >
         <div className="flex items-center justify-between gap-4">
           <span className="inline-flex items-center gap-1.5 text-slate-400">
             <span className="w-2.5 h-0.5 bg-sky-400 inline-block" />
             <span>RAM Terpakai</span>
           </span>
           <span className="font-semibold text-sky-300">
-            {pt.memUsedMb !== null
-              ? `${pt.memUsedMb.toLocaleString('id-ID')} MB`
-              : '-'}
+            <SpringAnimatedNumber
+              value={pt.memUsedMb}
+              decimals={0}
+              suffix=" MB"
+              stiffness={280}
+              damping={24}
+              mass={0.6}
+            />
             {ramDeltaVsBaseline !== null && pt.idx > 1 ? (
               <span
                 className={`ml-1.5 text-[10px] ${
@@ -216,9 +272,14 @@ const DebloatTelemetryTooltip: React.FC<CustomTooltipProps> = ({
         <div className="flex items-center justify-between gap-4">
           <span className="text-slate-400 pl-4">RAM Tersedia</span>
           <span className="text-slate-200">
-            {pt.memAvailableMb !== null
-              ? `${pt.memAvailableMb.toLocaleString('id-ID')} MB`
-              : '-'}
+            <SpringAnimatedNumber
+              value={pt.memAvailableMb}
+              decimals={0}
+              suffix=" MB"
+              stiffness={280}
+              damping={24}
+              mass={0.6}
+            />
             {pt.memTotalMb !== null
               ? ` / ${pt.memTotalMb.toLocaleString('id-ID')}`
               : ''}
@@ -231,7 +292,15 @@ const DebloatTelemetryTooltip: React.FC<CustomTooltipProps> = ({
             <span>Suhu CPU / SoC</span>
           </span>
           <span className={`font-semibold ${socToneClass}`}>
-            {pt.socTempC !== null ? `${pt.socTempC.toFixed(1)} °C` : '-'}
+            <SpringAnimatedNumber
+              value={pt.socTempC}
+              decimals={1}
+              locale={undefined}
+              suffix=" °C"
+              stiffness={280}
+              damping={24}
+              mass={0.6}
+            />
             {socDeltaVsBaseline !== null && pt.idx > 1 ? (
               <span
                 className={`ml-1.5 text-[10px] ${
@@ -251,18 +320,41 @@ const DebloatTelemetryTooltip: React.FC<CustomTooltipProps> = ({
             <span>Suhu Baterai</span>
           </span>
           <span className="font-semibold text-emerald-400">
-            {pt.batteryTempC !== null ? `${pt.batteryTempC.toFixed(1)} °C` : '-'}
+            <SpringAnimatedNumber
+              value={pt.batteryTempC}
+              decimals={1}
+              locale={undefined}
+              suffix=" °C"
+              stiffness={280}
+              damping={24}
+              mass={0.6}
+            />
           </span>
         </div>
 
-        {pt.cpuBigMhz !== null && (
-          <div className="flex items-center justify-between gap-4 pt-1 border-t border-slate-800/80">
-            <span className="text-slate-400">CPU Big Clock</span>
-            <span className="text-slate-200">{pt.cpuBigMhz} MHz</span>
-          </div>
-        )}
-      </div>
-    </motion.div>
+        <AnimatePresence mode="popLayout" initial={false}>
+          {pt.cpuBigMhz !== null && (
+            <TelemetryTooltipSection
+              sectionKey="cpu-big-mhz"
+              className="flex items-center justify-between gap-4 pt-1 border-t border-slate-800/80"
+            >
+              <span className="text-slate-400">CPU Big Clock</span>
+              <span className="text-slate-200">
+                <SpringAnimatedNumber
+                  value={pt.cpuBigMhz}
+                  decimals={0}
+                  locale={undefined}
+                  suffix=" MHz"
+                  stiffness={280}
+                  damping={24}
+                  mass={0.6}
+                />
+              </span>
+            </TelemetryTooltipSection>
+          )}
+        </AnimatePresence>
+      </motion.div>
+    </TelemetryTooltipShell>
   );
 };
 
@@ -293,9 +385,20 @@ export const DebloatRamThermalChartPanel: React.FC<
   const [showBatterySeries, setShowBatterySeries] = useState(false);
   const [showEventMarkers, setShowEventMarkers] = useState(true);
   const [isAutoPolling, setIsAutoPolling] = useState(false);
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const [hoveredEventId, setHoveredEventId] = useState<string | null>(null);
+  const [pollIntervalMs, setPollIntervalMs] = useState<number>(() =>
+    loadSavedPollIntervalMs(RAM_THERMAL_POLL_STORAGE_KEY, 3000, 500, 30000)
+  );
+
+  const handleChangePollIntervalMs = (nextMs: number) => {
+    setPollIntervalMs(nextMs);
+    savePollIntervalMs(RAM_THERMAL_POLL_STORAGE_KEY, nextMs);
+  };
 
   const sampleRef = useRef(onSampleTelemetry);
   sampleRef.current = onSampleTelemetry;
+  const pollingInFlightRef = useRef(false);
 
   useEffect(() => {
     if (!isUsbConnected) {
@@ -307,18 +410,23 @@ export const DebloatRamThermalChartPanel: React.FC<
     if (!isAutoPolling || !isUsbConnected) return;
     let active = true;
     const poll = async () => {
-      if (!active || isExecuting) return;
-      await sampleRef.current(true);
+      if (!active || isExecuting || pollingInFlightRef.current) return;
+      pollingInFlightRef.current = true;
+      try {
+        await sampleRef.current(true);
+      } finally {
+        pollingInFlightRef.current = false;
+      }
     };
     void poll();
     const timer = window.setInterval(() => {
       void poll();
-    }, 3000);
+    }, pollIntervalMs);
     return () => {
       active = false;
       window.clearInterval(timer);
     };
-  }, [isAutoPolling, isUsbConnected, isExecuting]);
+  }, [isAutoPolling, isUsbConnected, isExecuting, pollIntervalMs]);
 
   const filteredPoints = useMemo(() => {
     if (windowFilter === 'all' || telemetryHistory.length === 0) {
@@ -366,6 +474,41 @@ export const DebloatRamThermalChartPanel: React.FC<
         Boolean(row.eventLabel)
     );
   }, [chartData]);
+
+  const hoveredPoint =
+    hoveredIndex !== null && hoveredIndex >= 0 && hoveredIndex < chartData.length
+      ? chartData[hoveredIndex]
+      : null;
+
+  const handleChartMouseMove = useCallback(
+    (state: {
+      activeTooltipIndex?: number | string | null;
+      isTooltipActive?: boolean;
+    }) => {
+      if (
+        !state.isTooltipActive ||
+        state.activeTooltipIndex === undefined ||
+        state.activeTooltipIndex === null
+      ) {
+        setHoveredIndex(null);
+        return;
+      }
+      const nextIdx =
+        typeof state.activeTooltipIndex === 'number'
+          ? state.activeTooltipIndex
+          : Number(state.activeTooltipIndex);
+      if (Number.isInteger(nextIdx) && nextIdx >= 0) {
+        setHoveredIndex((prev) => (prev === nextIdx ? prev : nextIdx));
+      } else {
+        setHoveredIndex(null);
+      }
+    },
+    []
+  );
+
+  const handleChartMouseLeave = useCallback(() => {
+    setHoveredIndex(null);
+  }, []);
 
   const summary = useMemo(() => {
     const latest =
@@ -603,9 +746,50 @@ export const DebloatRamThermalChartPanel: React.FC<
               <span>Histori RAM &amp; Suhu SoC Selama Sesi Debloat</span>
             </span>
             <span aria-hidden="true">·</span>
-            <span className="font-mono tabular-nums text-slate-300">
-              {filteredPoints.length} titik ({summary.spanLabel})
-            </span>
+            <TelemetryStatBadge
+              accent={isAutoPolling && isUsbConnected ? 'emerald' : 'sky'}
+              pulse={filteredPoints.length > 0 || (isAutoPolling && isUsbConnected)}
+              pulseSpeed={isAutoPolling && isUsbConnected ? 'fast' : 'normal'}
+              className="font-mono"
+            >
+              <NumberTicker value={filteredPoints.length} />
+              <span>titik ({summary.spanLabel})</span>
+            </TelemetryStatBadge>
+            {summary.latest?.memUsedPct !== null &&
+              summary.latest?.memUsedPct !== undefined && (
+                <TelemetryStatBadge
+                  accent={summary.latest.memUsedPct >= 85 ? 'red' : 'sky'}
+                  pulse={isAutoPolling && isUsbConnected}
+                  pulseSpeed={summary.latest.memUsedPct >= 85 ? 'fast' : 'normal'}
+                  entranceDelay={0.05}
+                  className="font-mono"
+                >
+                  <span>RAM</span>
+                  <NumberTicker
+                    value={summary.latest.memUsedPct}
+                    decimals={1}
+                    suffix="%"
+                  />
+                </TelemetryStatBadge>
+              )}
+            {summary.latest?.socTempC !== null &&
+              summary.latest?.socTempC !== undefined && (
+                <TelemetryStatBadge
+                  accent={isSocPulseActive ? 'red' : 'amber'}
+                  pulse={Boolean(summary.latest.socTempC) || isSocPulseActive}
+                  pulseSpeed={isSocPulseActive ? 'fast' : 'normal'}
+                  entranceDelay={0.1}
+                  className="font-mono"
+                >
+                  <span>SoC</span>
+                  <NumberTicker
+                    value={summary.latest.socTempC}
+                    decimals={1}
+                    locale={undefined}
+                    suffix="°C"
+                  />
+                </TelemetryStatBadge>
+              )}
           </div>
           <h2 className="text-base font-semibold text-slate-100 mt-1">
             Grafik Interaktif Penggunaan RAM &amp; Temperatur SoC MediaTek
@@ -639,12 +823,14 @@ export const DebloatRamThermalChartPanel: React.FC<
                 {isAutoPolling ? (
                   <>
                     <Pause className="w-3.5 h-3.5" />
-                    <span>Jeda Live (3dt)</span>
+                    <span>Jeda Live ({formatIntervalShort(pollIntervalMs)})</span>
                   </>
                 ) : (
                   <>
                     <Play className="w-3.5 h-3.5" />
-                    <span>Pantau Live RAM &amp; SoC</span>
+                    <span>
+                      Pantau Live RAM &amp; SoC ({formatIntervalShort(pollIntervalMs)})
+                    </span>
                   </>
                 )}
               </button>
@@ -704,19 +890,42 @@ export const DebloatRamThermalChartPanel: React.FC<
           <div className="pointer-events-none absolute inset-x-3 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-sky-400/90 to-transparent opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100 transition-all duration-300 ease-out" />
           <div className="pointer-events-none absolute inset-x-6 bottom-0 h-[1px] bg-gradient-to-r from-transparent via-sky-400/45 to-transparent opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100 transition-all duration-300 ease-out" />
           <div className="relative z-10 flex items-center justify-between text-[11px] text-slate-400">
-            <span>RAM Terpakai Saat Ini</span>
+            <span className="inline-flex items-center gap-1.5">
+              <PulsingIndicatorDot
+                accent="sky"
+                pulse={Boolean(summary.latest?.memUsedMb) || (isAutoPolling && isUsbConnected)}
+                speed={isAutoPolling && isUsbConnected ? 'fast' : 'slow'}
+              />
+              <span>RAM Terpakai Saat Ini</span>
+            </span>
             <MemoryStick className="w-3.5 h-3.5 text-sky-400 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3" />
           </div>
           <div className="relative z-10 text-xl font-display font-bold font-mono tabular-nums text-sky-300 transition-colors duration-200 group-hover:text-sky-200">
-            {summary.latest?.memUsedMb !== null &&
-            summary.latest?.memUsedMb !== undefined
-              ? `${summary.latest.memUsedMb.toLocaleString('id-ID')} MB`
-              : '-'}
+            <NumberTicker
+              value={summary.latest?.memUsedMb}
+              decimals={0}
+              suffix=" MB"
+              fallback="-"
+              highlightOnChange
+            />
           </div>
           <div className="relative z-10 text-[11px] font-mono tabular-nums text-slate-400">
-            {summary.latest?.memTotalMb
-              ? `Dari ${summary.latest.memTotalMb.toLocaleString('id-ID')} MB (${summary.latest.memUsedPct?.toFixed(1) ?? '-'}%)`
-              : 'Belum ada bacaan RAM'}
+            {summary.latest?.memTotalMb ? (
+              <span className="inline-flex flex-wrap items-center gap-1">
+                <span>Dari</span>
+                <NumberTicker value={summary.latest.memTotalMb} decimals={0} />
+                <span>MB (</span>
+                <NumberTicker
+                  value={summary.latest.memUsedPct}
+                  decimals={1}
+                  suffix="%"
+                  fallback="-"
+                />
+                <span>)</span>
+              </span>
+            ) : (
+              'Belum ada bacaan RAM'
+            )}
           </div>
         </motion.div>
 
@@ -734,7 +943,18 @@ export const DebloatRamThermalChartPanel: React.FC<
           <div className="pointer-events-none absolute inset-x-3 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-emerald-400/90 to-transparent opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100 transition-all duration-300 ease-out" />
           <div className="pointer-events-none absolute inset-x-6 bottom-0 h-[1px] bg-gradient-to-r from-transparent via-emerald-400/45 to-transparent opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100 transition-all duration-300 ease-out" />
           <div className="relative z-10 flex items-center justify-between text-[11px] text-slate-400">
-            <span>Selisih RAM Sesi Debloat</span>
+            <span className="inline-flex items-center gap-1.5">
+              <PulsingIndicatorDot
+                accent={
+                  summary.ramUsedDeltaMb !== null && summary.ramUsedDeltaMb > 0
+                    ? 'amber'
+                    : 'emerald'
+                }
+                pulse={summary.ramUsedDeltaMb !== null}
+                speed="slow"
+              />
+              <span>Selisih RAM Sesi Debloat</span>
+            </span>
             <Activity className="w-3.5 h-3.5 text-emerald-400 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3" />
           </div>
           <div
@@ -746,18 +966,55 @@ export const DebloatRamThermalChartPanel: React.FC<
                 : 'text-amber-300'
             }`}
           >
-            {summary.ramUsedDeltaMb !== null
-              ? `${summary.ramUsedDeltaMb > 0 ? '+' : ''}${summary.ramUsedDeltaMb.toLocaleString('id-ID')} MB`
-              : '-'}
+            <NumberTicker
+              value={summary.ramUsedDeltaMb}
+              decimals={0}
+              signed
+              suffix=" MB"
+              fallback="-"
+              highlightOnChange
+            />
           </div>
           <div className="relative z-10 text-[11px] text-slate-400">
-            {summary.ramUsedDeltaMb === null
-              ? 'Butuh min. 2 titik sampel'
-              : summary.ramUsedDeltaMb < 0
-              ? `Hemat ${Math.abs(summary.ramUsedDeltaMb).toLocaleString('id-ID')} MB bebas`
-              : summary.ramUsedDeltaMb === 0
-              ? 'Pemakaian RAM stabil'
-              : 'Beban RAM bertambah'}
+            <CounterTransitionBadge
+              transitionKey={
+                summary.ramUsedDeltaMb === null
+                  ? 'none'
+                  : summary.ramUsedDeltaMb < 0
+                  ? 'saved'
+                  : summary.ramUsedDeltaMb === 0
+                  ? 'stable'
+                  : 'increased'
+              }
+              entranceDelay={0.06}
+              dotAccent={
+                summary.ramUsedDeltaMb === null
+                  ? 'slate'
+                  : summary.ramUsedDeltaMb <= 0
+                  ? 'emerald'
+                  : 'amber'
+              }
+              pulseDot={summary.ramUsedDeltaMb !== null}
+              dotSpeed={isAutoPolling && isUsbConnected ? 'fast' : 'normal'}
+            >
+              {summary.ramUsedDeltaMb === null ? (
+                <span>Butuh min. 2 titik sampel</span>
+              ) : summary.ramUsedDeltaMb < 0 ? (
+                <span className="inline-flex items-center gap-1 text-emerald-300/90 font-mono tabular-nums">
+                  <span>Hemat</span>
+                  <NumberTicker
+                    value={Math.abs(summary.ramUsedDeltaMb)}
+                    decimals={0}
+                    suffix=" MB"
+                  />
+                  <span className="font-sans">bebas</span>
+                </span>
+              ) : summary.ramUsedDeltaMb === 0 ? (
+                <span>Pemakaian RAM stabil</span>
+              ) : (
+                <span>Beban RAM bertambah</span>
+              )}
+            </CounterTransitionBadge>
           </div>
         </motion.div>
 
@@ -793,7 +1050,16 @@ export const DebloatRamThermalChartPanel: React.FC<
             } to-transparent opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100 transition-all duration-300 ease-out`}
           />
           <div className="relative z-10 flex items-center justify-between text-[11px] text-slate-400">
-            <span>Suhu CPU / SoC</span>
+            <span className="inline-flex items-center gap-1.5">
+              <PulsingIndicatorDot
+                accent={isSocPulseActive ? 'red' : 'amber'}
+                pulse={Boolean(summary.latest?.socTempC) || isSocPulseActive}
+                speed={isSocPulseActive ? 'fast' : 'normal'}
+              />
+              <span className={isSocPulseActive ? 'text-red-300 font-medium' : ''}>
+                Suhu CPU / SoC
+              </span>
+            </span>
             <Thermometer
               className={`w-3.5 h-3.5 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3 ${
                 isSocPulseActive ? 'text-red-400' : 'text-amber-400'
@@ -805,17 +1071,32 @@ export const DebloatRamThermalChartPanel: React.FC<
               isSocPulseActive ? 'text-red-400' : 'text-amber-300'
             }`}
           >
-            {summary.latest?.socTempC !== null &&
-            summary.latest?.socTempC !== undefined
-              ? `${summary.latest.socTempC.toFixed(1)} °C`
-              : '-'}
+            <NumberTicker
+              value={summary.latest?.socTempC}
+              decimals={1}
+              locale={undefined}
+              suffix=" °C"
+              fallback="-"
+              highlightOnChange
+            />
           </div>
-          <div className="relative z-10 text-[11px] font-mono tabular-nums text-slate-400">
-            Puncak:{' '}
-            {summary.peakSocTempC !== null
-              ? `${summary.peakSocTempC.toFixed(1)} °C`
-              : '-'}{' '}
-            · Batas: {pulseSettings.thresholdC.toFixed(1)}°C
+          <div className="relative z-10 text-[11px] font-mono tabular-nums text-slate-400 flex flex-wrap items-center gap-x-1">
+            <span>Puncak:</span>
+            <NumberTicker
+              value={summary.peakSocTempC}
+              decimals={1}
+              locale={undefined}
+              suffix=" °C"
+              fallback="-"
+            />
+            <span aria-hidden="true">·</span>
+            <span>Batas:</span>
+            <NumberTicker
+              value={pulseSettings.thresholdC}
+              decimals={1}
+              locale={undefined}
+              suffix="°C"
+            />
           </div>
         </motion.div>
 
@@ -833,112 +1114,197 @@ export const DebloatRamThermalChartPanel: React.FC<
           <div className="pointer-events-none absolute inset-x-3 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-amber-400/85 to-transparent opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100 transition-all duration-300 ease-out" />
           <div className="pointer-events-none absolute inset-x-6 bottom-0 h-[1px] bg-gradient-to-r from-transparent via-amber-400/40 to-transparent opacity-0 scale-x-0 group-hover:opacity-100 group-hover:scale-x-100 transition-all duration-300 ease-out" />
           <div className="relative z-10 flex items-center justify-between text-[11px] text-slate-400">
-            <span>Aksi Debloat Sesi</span>
+            <span className="inline-flex items-center gap-1.5">
+              <PulsingIndicatorDot
+                accent="amber"
+                pulse={summary.totalPackagesAffected > 0 || eventMarkers.length > 0}
+                speed="slow"
+              />
+              <span>Aksi Debloat Sesi</span>
+            </span>
             <Cpu className="w-3.5 h-3.5 text-amber-400 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3" />
           </div>
-          <div className="relative z-10 text-xl font-display font-bold font-mono tabular-nums text-slate-100 transition-colors duration-200 group-hover:text-white">
-            {summary.totalPackagesAffected > 0
-              ? `${summary.totalPackagesAffected} Paket`
-              : `${eventMarkers.length} Titik`}
+          <div className="relative z-10 text-xl font-display font-bold font-mono tabular-nums text-slate-100 transition-colors duration-200 group-hover:text-white flex items-baseline gap-1.5">
+            <NumberTicker
+              value={
+                summary.totalPackagesAffected > 0
+                  ? summary.totalPackagesAffected
+                  : eventMarkers.length
+              }
+              decimals={0}
+              highlightOnChange
+            />
+            <CounterTransitionBadge
+              transitionKey={
+                summary.totalPackagesAffected > 0 ? 'paket' : 'titik'
+              }
+              className="text-base font-semibold text-slate-300"
+            >
+              <span>
+                {summary.totalPackagesAffected > 0 ? 'Paket' : 'Titik'}
+              </span>
+            </CounterTransitionBadge>
           </div>
           <div className="relative z-10 text-[11px] font-mono tabular-nums text-slate-400">
-            {summary.latest?.cpuBigMhz
-              ? `CPU Big: ${summary.latest.cpuBigMhz} MHz`
-              : 'Menunggu aksi atau sampel'}
+            {summary.latest?.cpuBigMhz ? (
+              <span className="inline-flex items-center gap-1">
+                <span>CPU Big:</span>
+                <NumberTicker
+                  value={summary.latest.cpuBigMhz}
+                  decimals={0}
+                  locale={undefined}
+                  suffix=" MHz"
+                />
+              </span>
+            ) : (
+              'Menunggu aksi atau sampel'
+            )}
           </div>
         </motion.div>
       </motion.div>
 
-      {/* Mode, Series Toggles & Window Filter */}
-      <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex flex-wrap gap-1 p-1 rounded-lg bg-[#0B0E15] border border-slate-800">
-            {(
-              [
-                { id: 'usedMb', label: 'RAM Terpakai (MB)' },
-                { id: 'availMb', label: 'RAM Tersedia (MB)' },
-                { id: 'usedPct', label: 'Persentase (%)' },
-              ] as const
-            ).map((opt) => (
+      {/* Mode, Series Toggles, Polling Interval & Window Filter */}
+      <div className="flex flex-col gap-2.5">
+        <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex flex-wrap gap-1 p-1 rounded-lg bg-[#0B0E15] border border-slate-800">
+              {(
+                [
+                  { id: 'usedMb', label: 'RAM Terpakai (MB)' },
+                  { id: 'availMb', label: 'RAM Tersedia (MB)' },
+                  { id: 'usedPct', label: 'Persentase (%)' },
+                ] as const
+              ).map((opt) => {
+                const active = ramMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setRamMode(opt.id)}
+                    className={`relative px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'text-slate-950'
+                        : 'text-slate-400 hover:text-slate-100'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="debloat-ram-mode-pill"
+                        transition={{
+                          type: 'spring',
+                          stiffness: 500,
+                          damping: 35,
+                          mass: 0.7,
+                        }}
+                        className="absolute inset-0 rounded-md bg-amber-400"
+                      />
+                    )}
+                    <span className="relative z-10">{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="inline-flex flex-wrap items-center gap-1.5 text-[11px]">
               <button
-                key={opt.id}
                 type="button"
-                onClick={() => setRamMode(opt.id)}
-                className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                  ramMode === opt.id
-                    ? 'bg-amber-400 text-slate-950'
-                    : 'text-slate-400 hover:text-slate-100'
+                onClick={() => setShowRamSeries((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-md border font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  showRamSeries
+                    ? 'border-sky-400/60 bg-sky-400/12 text-sky-300'
+                    : 'border-slate-800 bg-[#0B0E15] text-slate-500'
                 }`}
               >
-                {opt.label}
+                Kurva RAM
               </button>
-            ))}
+              <button
+                type="button"
+                onClick={() => setShowSocSeries((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-md border font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  showSocSeries
+                    ? 'border-amber-400/60 bg-amber-400/12 text-amber-300'
+                    : 'border-slate-800 bg-[#0B0E15] text-slate-500'
+                }`}
+              >
+                Suhu SoC
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowBatterySeries((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-md border font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  showBatterySeries
+                    ? 'border-emerald-400/60 bg-emerald-400/12 text-emerald-300'
+                    : 'border-slate-800 bg-[#0B0E15] text-slate-500'
+                }`}
+              >
+                Suhu Baterai
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowEventMarkers((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-md border font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  showEventMarkers
+                    ? 'border-rose-400/60 bg-rose-400/12 text-rose-300'
+                    : 'border-slate-800 bg-[#0B0E15] text-slate-500'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1">
+                  <span>Penanda Debloat (</span>
+                  <NumberTicker value={eventMarkers.length} decimals={0} />
+                  <span>)</span>
+                </span>
+              </button>
+            </div>
           </div>
 
-          <div className="inline-flex flex-wrap items-center gap-1.5 text-[11px]">
-            <button
-              type="button"
-              onClick={() => setShowRamSeries((v) => !v)}
-              className={`px-2.5 py-1.5 rounded-md border font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                showRamSeries
-                  ? 'border-sky-400/60 bg-sky-400/12 text-sky-300'
-                  : 'border-slate-800 bg-[#0B0E15] text-slate-500'
-              }`}
-            >
-              Kurva RAM
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowSocSeries((v) => !v)}
-              className={`px-2.5 py-1.5 rounded-md border font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                showSocSeries
-                  ? 'border-amber-400/60 bg-amber-400/12 text-amber-300'
-                  : 'border-slate-800 bg-[#0B0E15] text-slate-500'
-              }`}
-            >
-              Suhu SoC
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowBatterySeries((v) => !v)}
-              className={`px-2.5 py-1.5 rounded-md border font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                showBatterySeries
-                  ? 'border-emerald-400/60 bg-emerald-400/12 text-emerald-300'
-                  : 'border-slate-800 bg-[#0B0E15] text-slate-500'
-              }`}
-            >
-              Suhu Baterai
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowEventMarkers((v) => !v)}
-              className={`px-2.5 py-1.5 rounded-md border font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                showEventMarkers
-                  ? 'border-rose-400/60 bg-rose-400/12 text-rose-300'
-                  : 'border-slate-800 bg-[#0B0E15] text-slate-500'
-              }`}
-            >
-              Penanda Debloat ({eventMarkers.length})
-            </button>
-          </div>
-        </div>
+          <div className="flex flex-wrap items-center gap-2 self-start xl:self-auto">
+            <PollingIntervalSelector
+              intervalMs={pollIntervalMs}
+              onChangeIntervalMs={handleChangePollIntervalMs}
+              presetsMs={[1000, 2000, 3000, 5000, 10000]}
+              minMs={500}
+              maxMs={30000}
+              isLive={isAutoPolling && isUsbConnected}
+              accent="sky"
+              label="Polling"
+              samplePulseKey={summary.latest?.id}
+            />
 
-        <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#0B0E15] border border-slate-800 self-start">
-          <Clock className="w-3.5 h-3.5 text-slate-400 ml-1.5 mr-1" />
-          {(['5m', '15m', '30m', 'all'] as const).map((win) => (
-            <button
-              key={win}
-              type="button"
-              onClick={() => setWindowFilter(win)}
-              className={`px-2 py-1 text-[11px] font-mono rounded transition-colors cursor-pointer ${
-                windowFilter === win
-                  ? 'bg-slate-200 text-slate-950 font-semibold'
-                  : 'text-slate-400 hover:text-slate-100'
-              }`}
-            >
-              {win === 'all' ? 'Semua' : win}
-            </button>
-          ))}
+            <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-[#0B0E15] border border-slate-800">
+              <Clock className="w-3.5 h-3.5 text-slate-400 ml-1.5 mr-1" />
+              {(['5m', '15m', '30m', 'all'] as const).map((win) => {
+                const active = windowFilter === win;
+                return (
+                  <button
+                    key={win}
+                    type="button"
+                    onClick={() => setWindowFilter(win)}
+                    className={`relative px-2 py-1 text-[11px] font-mono rounded transition-colors cursor-pointer ${
+                      active
+                        ? 'text-slate-950 font-semibold'
+                        : 'text-slate-400 hover:text-slate-100'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="debloat-ram-window-pill"
+                        transition={{
+                          type: 'spring',
+                          stiffness: 500,
+                          damping: 35,
+                          mass: 0.7,
+                        }}
+                        className="absolute inset-0 rounded bg-slate-200"
+                      />
+                    )}
+                    <span className="relative z-10">
+                      {win === 'all' ? 'Semua' : win}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </div>
 
@@ -991,15 +1357,36 @@ export const DebloatRamThermalChartPanel: React.FC<
                     {pairCaption}
                   </p>
                 </div>
-                <span
-                  className={`inline-flex items-center gap-1 text-xs font-medium shrink-0 ${
+                <CounterTransitionBadge
+                  transitionKey={
                     !hasSocPair
-                      ? 'text-slate-400'
+                      ? 'soc-unmeasured'
                       : socCooled
-                      ? 'text-emerald-400'
+                      ? 'soc-cooled'
                       : socWarmed
-                      ? 'text-amber-300'
-                      : 'text-slate-300'
+                      ? 'soc-warmed'
+                      : 'soc-stable'
+                  }
+                  entranceDelay={0.06}
+                  dotAccent={
+                    !hasSocPair
+                      ? 'slate'
+                      : socCooled
+                      ? 'emerald'
+                      : socWarmed
+                      ? 'amber'
+                      : 'slate'
+                  }
+                  pulseDot={hasSocPair}
+                  dotSpeed={socWarmed ? 'fast' : 'normal'}
+                  className={`text-xs font-medium shrink-0 px-2 py-0.5 rounded-md border ${
+                    !hasSocPair
+                      ? 'text-slate-400 border-slate-800 bg-slate-900/60'
+                      : socCooled
+                      ? 'text-emerald-300 border-emerald-500/35 bg-emerald-500/10'
+                      : socWarmed
+                      ? 'text-amber-300 border-amber-500/35 bg-amber-500/10'
+                      : 'text-slate-300 border-slate-700 bg-slate-800/60'
                   }`}
                 >
                   {socCooled ? (
@@ -1018,7 +1405,7 @@ export const DebloatRamThermalChartPanel: React.FC<
                       <span>{hasSocPair ? 'Stabil' : 'Belum Diukur'}</span>
                     </>
                   )}
-                </span>
+                </CounterTransitionBadge>
               </div>
 
               <div className="flex flex-wrap items-baseline justify-between gap-2 pt-1 border-t border-slate-800/80">
@@ -1034,26 +1421,60 @@ export const DebloatRamThermalChartPanel: React.FC<
                         : 'text-slate-100'
                     }`}
                   >
-                    {hasSocPair
-                      ? socCooled
-                        ? `-${Math.abs(cmp.socDropPct ?? 0).toFixed(1)}%`
-                        : socWarmed
-                        ? `+${Math.abs(cmp.socDropPct ?? 0).toFixed(1)}%`
-                        : '0,0%'
-                      : '-'}
+                    {hasSocPair ? (
+                      <NumberTicker
+                        value={
+                          socCooled
+                            ? -Math.abs(cmp.socDropPct ?? 0)
+                            : socWarmed
+                            ? Math.abs(cmp.socDropPct ?? 0)
+                            : 0
+                        }
+                        decimals={1}
+                        signed={socCooled || socWarmed}
+                        locale={undefined}
+                        suffix="%"
+                        highlightOnChange
+                      />
+                    ) : (
+                      '-'
+                    )}
                   </span>
                   {hasSocPair && (
-                    <span className="text-xs font-mono tabular-nums text-slate-400">
-                      ({(cmp.socDropC ?? 0) > 0 ? '-' : (cmp.socDropC ?? 0) < 0 ? '+' : ''}
-                      {Math.abs(cmp.socDropC ?? 0).toFixed(1)} °C)
+                    <span className="text-xs font-mono tabular-nums text-slate-400 inline-flex items-baseline">
+                      <span>(</span>
+                      <NumberTicker
+                        value={-(cmp.socDropC ?? 0)}
+                        decimals={1}
+                        signed
+                        locale={undefined}
+                        suffix=" °C"
+                      />
+                      <span>)</span>
                     </span>
                   )}
                 </div>
 
                 <div className="text-xs font-mono tabular-nums text-slate-300">
-                  {cmp.beforeSocC !== null && cmp.afterSocC !== null
-                    ? `${cmp.beforeSocC.toFixed(1)}°C → ${cmp.afterSocC.toFixed(1)}°C`
-                    : 'Sensor SoC: -'}
+                  {cmp.beforeSocC !== null && cmp.afterSocC !== null ? (
+                    <span className="inline-flex items-center gap-1">
+                      <NumberTicker
+                        value={cmp.beforeSocC}
+                        decimals={1}
+                        locale={undefined}
+                        suffix="°C"
+                      />
+                      <span aria-hidden="true">→</span>
+                      <NumberTicker
+                        value={cmp.afterSocC}
+                        decimals={1}
+                        locale={undefined}
+                        suffix="°C"
+                      />
+                    </span>
+                  ) : (
+                    'Sensor SoC: -'
+                  )}
                 </div>
               </div>
             </motion.div>
@@ -1082,15 +1503,36 @@ export const DebloatRamThermalChartPanel: React.FC<
                     {pairCaption}
                   </p>
                 </div>
-                <span
-                  className={`inline-flex items-center gap-1 text-xs font-medium shrink-0 ${
+                <CounterTransitionBadge
+                  transitionKey={
                     !hasRamPair
-                      ? 'text-slate-400'
+                      ? 'ram-unmeasured'
                       : ramSaved
-                      ? 'text-emerald-400'
+                      ? 'ram-saved'
                       : ramIncreased
-                      ? 'text-amber-300'
-                      : 'text-slate-300'
+                      ? 'ram-increased'
+                      : 'ram-stable'
+                  }
+                  entranceDelay={0.1}
+                  dotAccent={
+                    !hasRamPair
+                      ? 'slate'
+                      : ramSaved
+                      ? 'emerald'
+                      : ramIncreased
+                      ? 'amber'
+                      : 'sky'
+                  }
+                  pulseDot={hasRamPair}
+                  dotSpeed={isAutoPolling && isUsbConnected ? 'fast' : 'normal'}
+                  className={`text-xs font-medium shrink-0 px-2 py-0.5 rounded-md border ${
+                    !hasRamPair
+                      ? 'text-slate-400 border-slate-800 bg-slate-900/60'
+                      : ramSaved
+                      ? 'text-emerald-300 border-emerald-500/35 bg-emerald-500/10'
+                      : ramIncreased
+                      ? 'text-amber-300 border-amber-500/35 bg-amber-500/10'
+                      : 'text-slate-300 border-slate-700 bg-slate-800/60'
                   }`}
                 >
                   {ramSaved ? (
@@ -1109,7 +1551,7 @@ export const DebloatRamThermalChartPanel: React.FC<
                       <span>{hasRamPair ? 'Stabil' : 'Belum Diukur'}</span>
                     </>
                   )}
-                </span>
+                </CounterTransitionBadge>
               </div>
 
               <div className="flex flex-wrap items-baseline justify-between gap-2 pt-1 border-t border-slate-800/80">
@@ -1125,31 +1567,63 @@ export const DebloatRamThermalChartPanel: React.FC<
                         : 'text-slate-100'
                     }`}
                   >
-                    {hasRamPair
-                      ? ramSaved
-                        ? `${Math.abs(cmp.ramSavedPct ?? 0).toFixed(1)}%`
-                        : ramIncreased
-                        ? `+${Math.abs(cmp.ramSavedPct ?? 0).toFixed(1)}%`
-                        : '0,0%'
-                      : '-'}
+                    {hasRamPair ? (
+                      <NumberTicker
+                        value={Math.abs(cmp.ramSavedPct ?? 0)}
+                        decimals={1}
+                        prefix={ramIncreased ? '+' : ''}
+                        locale={undefined}
+                        suffix="%"
+                        highlightOnChange
+                      />
+                    ) : (
+                      '-'
+                    )}
                   </span>
                   {hasRamPair && (
-                    <span className="text-xs font-mono tabular-nums text-slate-400">
-                      ({ramSaved ? 'Hemat ' : ramIncreased ? '+' : ''}
-                      {Math.abs(cmp.ramSavedMb ?? 0).toLocaleString('id-ID')} MB
+                    <span className="text-xs font-mono tabular-nums text-slate-400 inline-flex items-baseline flex-wrap gap-0.5">
+                      <span>({ramSaved ? 'Hemat ' : ramIncreased ? '+' : ''}</span>
+                      <NumberTicker
+                        value={Math.abs(cmp.ramSavedMb ?? 0)}
+                        decimals={0}
+                        suffix=" MB"
+                      />
                       {cmp.ramCapacityShareDiffPct !== null &&
-                      Math.abs(cmp.ramCapacityShareDiffPct) >= 0.1
-                        ? ` · ${cmp.ramCapacityShareDiffPct > 0 ? '-' : '+'}${Math.abs(cmp.ramCapacityShareDiffPct).toFixed(1)} pp`
-                        : ''}
-                      )
+                        Math.abs(cmp.ramCapacityShareDiffPct) >= 0.1 && (
+                          <>
+                            <span> · </span>
+                            <NumberTicker
+                              value={-cmp.ramCapacityShareDiffPct}
+                              decimals={1}
+                              signed
+                              locale={undefined}
+                              suffix=" pp"
+                            />
+                          </>
+                        )}
+                      <span>)</span>
                     </span>
                   )}
                 </div>
 
                 <div className="text-xs font-mono tabular-nums text-slate-300">
-                  {cmp.beforeRamUsedMb !== null && cmp.afterRamUsedMb !== null
-                    ? `${cmp.beforeRamUsedMb.toLocaleString('id-ID')} MB → ${cmp.afterRamUsedMb.toLocaleString('id-ID')} MB`
-                    : 'Meminfo: -'}
+                  {cmp.beforeRamUsedMb !== null && cmp.afterRamUsedMb !== null ? (
+                    <span className="inline-flex items-center gap-1">
+                      <NumberTicker
+                        value={cmp.beforeRamUsedMb}
+                        decimals={0}
+                        suffix=" MB"
+                      />
+                      <span aria-hidden="true">→</span>
+                      <NumberTicker
+                        value={cmp.afterRamUsedMb}
+                        decimals={0}
+                        suffix=" MB"
+                      />
+                    </span>
+                  ) : (
+                    'Meminfo: -'
+                  )}
                 </div>
               </div>
             </motion.div>
@@ -1168,19 +1642,146 @@ export const DebloatRamThermalChartPanel: React.FC<
           </p>
         </div>
       ) : (
-        <motion.div
-          initial={{ opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-          className="rounded-xl border border-slate-800 bg-[#0B0E15] p-3.5 space-y-3"
-        >
-          <div className="h-72 w-full cursor-crosshair">
-            <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart
-                key={`${ramMode}-${windowFilter}`}
-                data={chartData}
-                margin={{ top: 12, right: 14, left: -6, bottom: 0 }}
-              >
+        <LayoutGroup id="debloat-ram-chart-group">
+          <TelemetryChartViewportShell
+            isLive={isAutoPolling && isUsbConnected}
+            intervalMs={pollIntervalMs}
+            samplePulseKey={summary.latest?.id}
+            accent="sky"
+            className="rounded-xl border border-slate-800 bg-[#0B0E15] p-3.5 space-y-3"
+          >
+            {/* Interactive Framer Motion Layout Inspector Strip on Data Point Hover */}
+            <motion.div
+              layout
+              transition={{ layout: TELEMETRY_LAYOUT_SPRING }}
+              className={`rounded-lg border px-3 py-2 text-[11px] transition-colors ${
+                hoveredPoint
+                  ? 'border-sky-400/50 bg-[#080B12]'
+                  : 'border-slate-800/80 bg-[#07090E]/80'
+              }`}
+            >
+              <AnimatePresence mode="popLayout" initial={false}>
+                {hoveredPoint ? (
+                  <motion.div
+                    key="hover-inspector-active"
+                    layout
+                    initial={{ opacity: 0, y: -4, scale: 0.985 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: 4, scale: 0.985 }}
+                    transition={{
+                      opacity: { duration: 0.14 },
+                      y: TELEMETRY_LAYOUT_SPRING,
+                      scale: TELEMETRY_LAYOUT_SPRING,
+                      layout: TELEMETRY_LAYOUT_SPRING,
+                    }}
+                    className="flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
+                      <span className="inline-flex items-center gap-1.5 text-sky-300 font-semibold">
+                        <span className="w-2 h-2 rounded-full bg-sky-400 animate-pulse" />
+                        <span>
+                          Sampel #{hoveredPoint.idx} · {hoveredPoint.time}
+                        </span>
+                      </span>
+                      {hoveredPoint.eventLabel && (
+                        <motion.span
+                          layout
+                          transition={TELEMETRY_LAYOUT_SPRING}
+                          className="px-2 py-0.5 rounded bg-amber-400/15 border border-amber-400/40 text-amber-200 font-sans font-medium"
+                        >
+                          {hoveredPoint.eventLabel}
+                        </motion.span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2.5 font-mono tabular-nums">
+                      <span className="inline-flex items-center gap-1 text-sky-300 font-semibold">
+                        <span className="text-slate-400 font-normal">RAM:</span>
+                        <SpringAnimatedNumber
+                          value={hoveredPoint.memUsedMb}
+                          decimals={0}
+                          suffix=" MB"
+                          stiffness={280}
+                          damping={24}
+                          mass={0.6}
+                        />
+                        {hoveredPoint.memUsedPct !== null && (
+                          <span className="text-slate-400">
+                            ({hoveredPoint.memUsedPct.toFixed(1)}%)
+                          </span>
+                        )}
+                      </span>
+                      <span aria-hidden="true" className="text-slate-700">
+                        ·
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-amber-300 font-semibold">
+                        <span className="text-slate-400 font-normal">SoC:</span>
+                        <SpringAnimatedNumber
+                          value={hoveredPoint.socTempC}
+                          decimals={1}
+                          locale={undefined}
+                          suffix=" °C"
+                          stiffness={280}
+                          damping={24}
+                          mass={0.6}
+                        />
+                      </span>
+                      {hoveredPoint.batteryTempC !== null && (
+                        <>
+                          <span aria-hidden="true" className="text-slate-700">
+                            ·
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-emerald-400 font-semibold">
+                            <span className="text-slate-400 font-normal">Bat:</span>
+                            <SpringAnimatedNumber
+                              value={hoveredPoint.batteryTempC}
+                              decimals={1}
+                              locale={undefined}
+                              suffix=" °C"
+                              stiffness={280}
+                              damping={24}
+                              mass={0.6}
+                            />
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    key="hover-inspector-idle"
+                    layout
+                    initial={{ opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{
+                      opacity: { duration: 0.14 },
+                      y: TELEMETRY_LAYOUT_SPRING,
+                      layout: TELEMETRY_LAYOUT_SPRING,
+                    }}
+                    className="flex flex-wrap items-center justify-between gap-2 text-slate-400"
+                  >
+                    <span>
+                      Arahkan kursor ke titik kurva untuk inspeksi RAM, suhu SoC &amp; selisih debloat secara presisi.
+                    </span>
+                    <span className="font-mono tabular-nums text-slate-300 inline-flex items-center gap-1">
+                      <NumberTicker value={chartData.length} decimals={0} />
+                      <span>titik aktif</span>
+                    </span>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </motion.div>
+
+            <div className="h-72 w-full cursor-crosshair">
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart
+                  key={`${ramMode}-${windowFilter}`}
+                  data={chartData}
+                  margin={{ top: 12, right: 14, left: -6, bottom: 0 }}
+                  onMouseMove={handleChartMouseMove}
+                  onMouseLeave={handleChartMouseLeave}
+                >
                 <defs>
                   <linearGradient id="debloatRamFill" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#38BDF8" stopOpacity={0.34} />
@@ -1226,25 +1827,33 @@ export const DebloatRamThermalChartPanel: React.FC<
                 )}
 
                 {showEventMarkers &&
-                  eventMarkers.map((ev) => (
-                    <ReferenceLine
-                      key={ev.id}
-                      yAxisId="ram"
-                      x={ev.time}
-                      stroke={
-                        ev.eventKind === 'debloat' || ev.eventKind === 'disable'
-                          ? '#34D399'
-                          : '#FB7185'
-                      }
-                      strokeDasharray="3 3"
-                      label={{
-                        value: ev.eventKind === 'baseline' ? 'Pra' : 'Aksi',
-                        position: 'insideTopLeft',
-                        fill: '#E2E8F0',
-                        fontSize: 9,
-                      }}
-                    />
-                  ))}
+                  eventMarkers.map((ev) => {
+                    const isFocused =
+                      hoveredEventId === ev.id || hoveredPoint?.id === ev.id;
+                    return (
+                      <ReferenceLine
+                        key={ev.id}
+                        yAxisId="ram"
+                        x={ev.time}
+                        stroke={
+                          isFocused
+                            ? '#FBBF24'
+                            : ev.eventKind === 'debloat' ||
+                              ev.eventKind === 'disable'
+                            ? '#34D399'
+                            : '#FB7185'
+                        }
+                        strokeWidth={isFocused ? 2 : 1}
+                        strokeDasharray={isFocused ? '0' : '3 3'}
+                        label={{
+                          value: ev.eventKind === 'baseline' ? 'Pra' : 'Aksi',
+                          position: 'insideTopLeft',
+                          fill: isFocused ? '#FDE68A' : '#E2E8F0',
+                          fontSize: isFocused ? 10 : 9,
+                        }}
+                      />
+                    );
+                  })}
 
                 {showRamSeries && (
                   <Area
@@ -1269,8 +1878,12 @@ export const DebloatRamThermalChartPanel: React.FC<
                     }}
                     connectNulls
                     isAnimationActive={true}
-                    animationDuration={isAutoPolling ? 280 : 520}
-                    animationEasing="ease-out"
+                    animationDuration={
+                      isAutoPolling
+                        ? Math.min(380, Math.max(180, Math.round(pollIntervalMs * 0.28)))
+                        : 540
+                    }
+                    animationEasing="ease-in-out"
                   />
                 )}
 
@@ -1291,8 +1904,12 @@ export const DebloatRamThermalChartPanel: React.FC<
                     }}
                     connectNulls
                     isAnimationActive={true}
-                    animationDuration={isAutoPolling ? 280 : 560}
-                    animationEasing="ease-out"
+                    animationDuration={
+                      isAutoPolling
+                        ? Math.min(380, Math.max(180, Math.round(pollIntervalMs * 0.28)))
+                        : 580
+                    }
+                    animationEasing="ease-in-out"
                   />
                 )}
 
@@ -1313,26 +1930,29 @@ export const DebloatRamThermalChartPanel: React.FC<
                     }}
                     connectNulls
                     isAnimationActive={true}
-                    animationDuration={isAutoPolling ? 280 : 560}
-                    animationEasing="ease-out"
+                    animationDuration={
+                      isAutoPolling
+                        ? Math.min(380, Math.max(180, Math.round(pollIntervalMs * 0.28)))
+                        : 580
+                    }
+                    animationEasing="ease-in-out"
                   />
                 )}
 
                 <Tooltip
                   cursor={{
-                    stroke: '#F59E0B',
-                    strokeWidth: 1,
+                    stroke: '#38BDF8',
+                    strokeWidth: 1.2,
                     strokeDasharray: '4 4',
-                    strokeOpacity: 0.7,
+                    strokeOpacity: 0.75,
                   }}
-                  isAnimationActive={true}
-                  animationDuration={180}
-                  animationEasing="ease-out"
+                  isAnimationActive={false}
                   wrapperStyle={{
                     outline: 'none',
                     pointerEvents: 'none',
+                    zIndex: 30,
                     transition:
-                      'transform 140ms cubic-bezier(0.16, 1, 0.3, 1), opacity 140ms ease',
+                      'transform 150ms cubic-bezier(0.22, 1, 0.36, 1)',
                   }}
                   content={
                     <DebloatTelemetryTooltip
@@ -1357,56 +1977,92 @@ export const DebloatRamThermalChartPanel: React.FC<
           </div>
 
           {eventMarkers.length > 0 && (
-            <div className="border-t border-slate-800/80 pt-3 space-y-1.5">
+            <motion.div
+              layout="position"
+              transition={{ layout: TELEMETRY_LAYOUT_SPRING }}
+              className="border-t border-slate-800/80 pt-3 space-y-1.5"
+            >
               <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-300">
                 <Flame className="w-3.5 h-3.5 text-amber-400" />
-                <span>Titik Eksekusi Sesi Debloat ({eventMarkers.length})</span>
+                <span className="inline-flex items-center gap-1">
+                  <span>Titik Eksekusi Sesi Debloat (</span>
+                  <NumberTicker value={eventMarkers.length} decimals={0} />
+                  <span>)</span>
+                </span>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-36 overflow-y-auto pr-1">
                 {eventMarkers
                   .slice()
                   .reverse()
-                  .map((ev, idx) => (
-                    <motion.div
-                      key={ev.id}
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{
-                        duration: 0.22,
-                        delay: Math.min(idx * 0.03, 0.24),
-                        ease: [0.16, 1, 0.3, 1],
-                      }}
-                      whileHover={{
-                        y: -2,
-                        transition: { type: 'spring', stiffness: 440, damping: 28 },
-                      }}
-                      className="group relative overflow-hidden flex items-center justify-between gap-2 rounded-lg border border-slate-800/90 bg-[#090B10] px-3 py-2 text-[11px] transition-[border-color,box-shadow,background-color] duration-200 ease-out hover:border-amber-400/50 hover:bg-[#0D121B] hover:shadow-[0_8px_20px_-10px_rgba(245,158,11,0.22)]"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-semibold text-slate-200 truncate transition-colors duration-200 group-hover:text-white">
-                          {ev.eventLabel}
+                  .map((ev, idx) => {
+                    const isHighlighted =
+                      hoveredPoint?.id === ev.id || hoveredEventId === ev.id;
+                    return (
+                      <motion.div
+                        key={ev.id}
+                        layout
+                        onMouseEnter={() => setHoveredEventId(ev.id)}
+                        onMouseLeave={() =>
+                          setHoveredEventId((prev) =>
+                            prev === ev.id ? null : prev
+                          )
+                        }
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{
+                          duration: 0.22,
+                          delay: Math.min(idx * 0.03, 0.24),
+                          ease: [0.16, 1, 0.3, 1],
+                          layout: TELEMETRY_LAYOUT_SPRING,
+                        }}
+                        whileHover={{
+                          y: -2,
+                          transition: {
+                            type: 'spring',
+                            stiffness: 440,
+                            damping: 28,
+                          },
+                        }}
+                        className="group relative overflow-hidden flex items-center justify-between gap-2 rounded-lg border border-slate-800/90 bg-[#090B10] px-3 py-2 text-[11px] transition-[border-color,box-shadow,background-color] duration-200 ease-out hover:border-amber-400/50 hover:bg-[#0D121B] hover:shadow-[0_8px_20px_-10px_rgba(245,158,11,0.22)]"
+                      >
+                        {isHighlighted && (
+                          <motion.div
+                            layoutId="debloat-hovered-event-ring"
+                            transition={TELEMETRY_LAYOUT_SPRING}
+                            className="pointer-events-none absolute inset-0 rounded-lg border border-amber-400/80 bg-amber-400/[0.07]"
+                          />
+                        )}
+                        <div className="relative z-10 min-w-0">
+                          <div className="font-semibold text-slate-200 truncate transition-colors duration-200 group-hover:text-white">
+                            {ev.eventLabel}
+                          </div>
+                          <div className="font-mono text-slate-400 tabular-nums">
+                            {ev.time}
+                            {ev.packagesAffected
+                              ? ` · ${ev.packagesAffected} paket`
+                              : ''}
+                          </div>
                         </div>
-                        <div className="font-mono text-slate-400 tabular-nums">
-                          {ev.time}
-                          {ev.packagesAffected ? ` · ${ev.packagesAffected} paket` : ''}
+                        <div className="relative z-10 text-right font-mono tabular-nums shrink-0">
+                          <div className="text-sky-300 font-semibold">
+                            {ev.memUsedMb !== null
+                              ? `${ev.memUsedMb.toLocaleString('id-ID')} MB`
+                              : '-'}
+                          </div>
+                          <div className="text-amber-300">
+                            {ev.socTempC !== null
+                              ? `${ev.socTempC.toFixed(1)}°C`
+                              : '-'}
+                          </div>
                         </div>
-                      </div>
-                      <div className="text-right font-mono tabular-nums shrink-0">
-                        <div className="text-sky-300 font-semibold">
-                          {ev.memUsedMb !== null
-                            ? `${ev.memUsedMb.toLocaleString('id-ID')} MB`
-                            : '-'}
-                        </div>
-                        <div className="text-amber-300">
-                          {ev.socTempC !== null ? `${ev.socTempC.toFixed(1)}°C` : '-'}
-                        </div>
-                      </div>
-                    </motion.div>
-                  ))}
+                      </motion.div>
+                    );
+                  })}
               </div>
-            </div>
+            </motion.div>
           )}
-        </motion.div>
+        </TelemetryChartViewportShell>
+        </LayoutGroup>
       )}
     </div>
     </MotionConfig>

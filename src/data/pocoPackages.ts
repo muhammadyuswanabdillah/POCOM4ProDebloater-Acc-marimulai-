@@ -1175,6 +1175,7 @@ export interface OneClickScenario {
     | 'thermal-throttle-guard'
     | 'gaming-tournament'
     | 'extreme-battery'
+    | 'aggressive-battery-location-sync'
     | 'daily-balanced'
     | 'factory-rollback';
   title: string;
@@ -1540,6 +1541,39 @@ export const ONE_CLICK_SCENARIOS: OneClickScenario[] = [
     ],
   },
   {
+    id: 'aggressive-battery-location-sync',
+    title: 'Hemat Baterai Agresif (Matikan Lokasi & Sinkronisasi Background)',
+    badge: 'Penghematan Maksimal · Lokasi & Sync Off',
+    summary:
+      'Mematikan layanan lokasi sistem (GPS/Wi-Fi/BLE scan), mengaktifkan Data Saver & Doze agresif, serta memblokir sinkronisasi latar belakang, wake-lock, dan lokasi pada aplikasi non-esensial (sosmed, e-commerce, telemetri MIUI) tanpa mengganggu WhatsApp/telepon.',
+    impact: 'Pangkas drastis konsumsi daya GPS & background sync',
+    tone: 'emerald',
+    highlights: [
+      'Matikan Location Services (location_mode 0), Wi-Fi/BLE Scan & Assisted GPS',
+      'Aktifkan Data Saver (restrict-background), Battery Saver, App Freezer & Deep Doze 60Hz',
+      'Blokir lokasi, background sync, WAKE_LOCK & bucket restricted pada 20+ aplikasi non-esensial',
+    ],
+    commands: [
+      'settings put secure location_mode 0',
+      'settings put global wifi_scan_always_enabled 0',
+      'settings put global ble_scan_always_enabled 0',
+      'settings put global assisted_gps_enabled 0',
+      'cmd netpolicy set restrict-background true',
+      'settings put global low_power 1',
+      'cmd power set-fixed-performance-mode-enabled false',
+      'settings put system speed_mode 0',
+      'settings put system user_refresh_rate 60',
+      'settings put system peak_refresh_rate 60',
+      'settings delete system min_refresh_rate',
+      'settings put global cached_apps_freezer enabled',
+      'settings put secure upload_log_pref 0',
+      'settings put global send_action_app_error 0',
+      'dumpsys deviceidle enable all',
+      'settings put global device_idle_constants inactive_to=15000,sensing_to=0,locating_to=0,motion_inactive_to=0,idle_after_inactive_to=15000',
+      'for p in com.zhiliaoapp.musically com.ss.android.ugc.trill com.instagram.android com.facebook.katana com.facebook.orca com.twitter.android com.shopee.id com.tokopedia.tkpd com.lazada.android com.bukalapak.android com.miui.analytics com.miui.daemon com.miui.msa.global com.xiaomi.mipicks com.xiaomi.joyose com.miui.gallery com.miui.player com.miui.videoplayer com.miui.weather2 com.miui.yellowpage; do am force-stop "$p" 2>/dev/null; cmd appops set "$p" COARSE_LOCATION ignore 2>/dev/null; cmd appops set "$p" FINE_LOCATION ignore 2>/dev/null; pm revoke "$p" android.permission.ACCESS_BACKGROUND_LOCATION 2>/dev/null || true; cmd appops set "$p" RUN_IN_BACKGROUND ignore 2>/dev/null; cmd appops set "$p" RUN_ANY_IN_BACKGROUND ignore 2>/dev/null; cmd appops set "$p" WAKE_LOCK ignore 2>/dev/null; am set-standby-bucket "$p" restricted 2>/dev/null; done; true',
+    ],
+  },
+  {
     id: 'daily-balanced',
     title: 'Mode Normal Harian Ringkas',
     badge: 'Seimbang & Bebas Iklan',
@@ -1569,13 +1603,13 @@ export const ONE_CLICK_SCENARIOS: OneClickScenario[] = [
     title: 'Rollback Semua Tweak ke Pengaturan Pabrik',
     badge: 'Pemulihan Total',
     summary:
-      'Mengembalikan resolusi layar, DPI, animasi sistem, refresh rate, governor/Fixed Performance Mode, layanan thermal, notifikasi & DND, izin latar belakang aplikasi, Doze, scan Wi-Fi/BLE, Stay Awake, dan Private DNS ke setelan awal pabrik MIUI/HyperOS.',
+      'Mengembalikan resolusi layar, DPI, animasi sistem, refresh rate, governor/Fixed Performance Mode, layanan lokasi & Data Saver, thermal, notifikasi & DND, izin latar belakang aplikasi, Doze, scan Wi-Fi/BLE, Stay Awake, dan Private DNS ke setelan awal pabrik MIUI/HyperOS.',
     impact: '100% aman untuk mengembalikan kondisi standar',
     tone: 'danger',
     highlights: [
       'Reset ukuran layar FHD+, DPI bawaan & Refresh Rate standar',
-      'Matikan Fixed Performance Mode, Speed Mode & pulihkan governor schedutil + thermal service',
-      'Kembalikan animasi 1.0x, notifikasi Heads-Up/DND, Doze standar, izin background & Private DNS otomatis',
+      'Pulihkan Lokasi (location_mode 3), Data Saver Off & izin background/lokasi aplikasi',
+      'Matikan Fixed Performance Mode, Speed Mode & pulihkan governor schedutil + animasi 1.0x + Private DNS',
     ],
     commands: [
       'wm size reset',
@@ -1585,9 +1619,13 @@ export const ONE_CLICK_SCENARIOS: OneClickScenario[] = [
       'settings put system user_refresh_rate 90',
       'cmd power set-fixed-performance-mode-enabled false',
       'settings put system speed_mode 0',
+      'settings put global low_power 0',
+      'cmd netpolicy set restrict-background false',
+      'settings put secure location_mode 3',
+      'settings put global assisted_gps_enabled 1',
       'cmd thermalservice reset',
       'for g in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do echo schedutil > "$g" 2>/dev/null || true; done',
-      'for p in com.zhiliaoapp.musically com.ss.android.ugc.trill com.instagram.android com.facebook.katana com.shopee.id com.tokopedia.tkpd com.miui.analytics com.miui.daemon com.xiaomi.joyose; do cmd appops set "$p" RUN_ANY_IN_BACKGROUND allow 2>/dev/null; am set-standby-bucket "$p" active 2>/dev/null; done; true',
+      'for p in com.zhiliaoapp.musically com.ss.android.ugc.trill com.instagram.android com.facebook.katana com.facebook.orca com.twitter.android com.shopee.id com.tokopedia.tkpd com.lazada.android com.bukalapak.android com.miui.analytics com.miui.daemon com.miui.msa.global com.xiaomi.mipicks com.xiaomi.joyose com.miui.gallery com.miui.player com.miui.videoplayer com.miui.weather2 com.miui.yellowpage; do cmd appops set "$p" COARSE_LOCATION allow 2>/dev/null; cmd appops set "$p" FINE_LOCATION allow 2>/dev/null; cmd appops set "$p" RUN_IN_BACKGROUND allow 2>/dev/null; cmd appops set "$p" RUN_ANY_IN_BACKGROUND allow 2>/dev/null; cmd appops set "$p" WAKE_LOCK allow 2>/dev/null; am set-standby-bucket "$p" active 2>/dev/null; done; true',
       'settings put global heads_up_notifications_enabled 1',
       'cmd notification set_dnd off',
       'settings put system screen_brightness_mode 1',

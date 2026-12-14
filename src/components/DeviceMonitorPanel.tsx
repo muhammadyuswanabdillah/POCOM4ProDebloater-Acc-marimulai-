@@ -59,11 +59,28 @@ import {
 } from '../utils/thermalAlertSettings';
 import { useProcessNotification } from './ProcessNotificationContext';
 import { ChargingMonitorPanel } from './ChargingMonitorPanel';
+import { ChargeLimit80Control } from './ChargeLimit80Control';
 import { FpsHistoryChartPanel } from './FpsHistoryChartPanel';
 import { GamingSessionReportPanel } from './GamingSessionReportPanel';
 import { SocThermalHistoryPanel } from './SocThermalHistoryPanel';
 import { ThermalPulseSettingsPanel } from './ThermalPulseSettingsPanel';
 import { CustomFpsTarget } from './FloatingFpsOverlay';
+import {
+  CounterTransitionBadge,
+  NumberTicker,
+  PollingIntervalSelector,
+  PulsingIndicatorDot,
+  SpringAnimatedNumber,
+  SpringProgressBar,
+  TelemetryStatBadge,
+  formatIntervalShort,
+  formatIntervalVerbose,
+  loadSavedPollIntervalMs,
+  savePollIntervalMs,
+} from './TelemetryMotionPrimitives';
+
+const HEALTH_POLL_STORAGE_KEY = 'poco_health_metrics_poll_ms_v1';
+const MONITOR_THERMAL_POLL_STORAGE_KEY = 'poco_monitor_thermal_poll_ms_v1';
 
 export interface DeviceHealthMetrics {
   batteryLevel: number | null;
@@ -105,7 +122,7 @@ interface DeviceMonitorPanelProps {
   selectedIds: string[];
   screenshotUrl: string | null;
   onConnectUsb: () => void;
-  onRefreshMetrics: () => void;
+  onRefreshMetrics: (silent?: boolean) => Promise<void> | void;
   onScanBatteryDiagnostics: () => void;
   onScanRamProcesses: () => void;
   onSampleThermalFps: (silent?: boolean) => Promise<void> | void;
@@ -118,6 +135,11 @@ interface DeviceMonitorPanelProps {
   onScanHardwareInfo: () => Promise<void> | void;
   onTestVibration: () => Promise<void> | void;
   onRunCommands: (title: string, commands: string[]) => Promise<void> | void;
+  onRunCommandsWithResult?: (
+    title: string,
+    commands: string[]
+  ) => Promise<boolean>;
+  isCrossOemNonXiaomi?: boolean;
   onAddToQueue: (pkgId: string) => void;
   onCaptureScreenshot: () => void;
   onReboot: (target: 'system' | 'recovery' | 'bootloader') => void;
@@ -166,6 +188,8 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
   onScanHardwareInfo,
   onTestVibration,
   onRunCommands,
+  onRunCommandsWithResult,
+  isCrossOemNonXiaomi = false,
   onAddToQueue,
   onCaptureScreenshot,
   onReboot,
@@ -187,7 +211,16 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
 }) => {
   const { confirmAction, notifyQuickProcess } = useProcessNotification();
   const { settings: pulseSettings } = useThermalPulseSettings();
+  const [isLiveHealth, setIsLiveHealth] = React.useState(false);
+  const [healthPollIntervalMs, setHealthPollIntervalMs] = React.useState<number>(
+    () => loadSavedPollIntervalMs(HEALTH_POLL_STORAGE_KEY, 3000, 500, 30000)
+  );
+  const [healthSampleTick, setHealthSampleTick] = React.useState(0);
   const [isLiveThermal, setIsLiveThermal] = React.useState(false);
+  const [thermalPollIntervalMs, setThermalPollIntervalMs] =
+    React.useState<number>(() =>
+      loadSavedPollIntervalMs(MONITOR_THERMAL_POLL_STORAGE_KEY, 2200, 500, 30000)
+    );
   const [isWatchingPopup, setIsWatchingPopup] = React.useState(false);
   const [showQuickPulseSettings, setShowQuickPulseSettings] =
     React.useState(false);
@@ -197,6 +230,22 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
   const lastMonitorAlertKeyRef = React.useRef<string | null>(null);
   const lastMonitorAlertAtMsRef = React.useRef<number>(0);
   const wasMonitorAboveRef = React.useRef<boolean>(false);
+  const healthPollingInFlightRef = React.useRef(false);
+  const thermalPollingInFlightRef = React.useRef(false);
+  const refreshMetricsRef = React.useRef(onRefreshMetrics);
+  refreshMetricsRef.current = onRefreshMetrics;
+  const sampleThermalFpsRef = React.useRef(onSampleThermalFps);
+  sampleThermalFpsRef.current = onSampleThermalFps;
+
+  const handleChangeHealthPollInterval = (nextMs: number) => {
+    setHealthPollIntervalMs(nextMs);
+    savePollIntervalMs(HEALTH_POLL_STORAGE_KEY, nextMs);
+  };
+
+  const handleChangeThermalPollInterval = (nextMs: number) => {
+    setThermalPollIntervalMs(nextMs);
+    savePollIntervalMs(MONITOR_THERMAL_POLL_STORAGE_KEY, nextMs);
+  };
 
   React.useEffect(() => {
     if (!thermalFps || sharedThermalHistory !== undefined) return;
@@ -281,14 +330,55 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
   ]);
 
   React.useEffect(() => {
-    if (!isUsbConnected || !isLiveThermal) return;
-    const timer = window.setInterval(() => {
-      if (!isExecuting) {
-        onSampleThermalFps(true);
+    if (!isUsbConnected) {
+      setIsLiveHealth(false);
+      setIsLiveThermal(false);
+      setIsWatchingPopup(false);
+    }
+  }, [isUsbConnected]);
+
+  React.useEffect(() => {
+    if (!isUsbConnected || !isLiveHealth) return;
+    let active = true;
+    const poll = async () => {
+      if (!active || isExecuting || healthPollingInFlightRef.current) return;
+      healthPollingInFlightRef.current = true;
+      try {
+        await refreshMetricsRef.current(true);
+        if (active) setHealthSampleTick((t) => t + 1);
+      } finally {
+        healthPollingInFlightRef.current = false;
       }
-    }, 2200);
-    return () => window.clearInterval(timer);
-  }, [isUsbConnected, isLiveThermal, isExecuting, onSampleThermalFps]);
+    };
+    const timer = window.setInterval(() => {
+      void poll();
+    }, healthPollIntervalMs);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [isUsbConnected, isLiveHealth, isExecuting, healthPollIntervalMs]);
+
+  React.useEffect(() => {
+    if (!isUsbConnected || !isLiveThermal) return;
+    let active = true;
+    const poll = async () => {
+      if (!active || isExecuting || thermalPollingInFlightRef.current) return;
+      thermalPollingInFlightRef.current = true;
+      try {
+        await sampleThermalFpsRef.current(true);
+      } finally {
+        thermalPollingInFlightRef.current = false;
+      }
+    };
+    const timer = window.setInterval(() => {
+      void poll();
+    }, thermalPollIntervalMs);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [isUsbConnected, isLiveThermal, isExecuting, thermalPollIntervalMs]);
 
   React.useEffect(() => {
     if (!isUsbConnected || !isWatchingPopup) return;
@@ -300,6 +390,22 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
     return () => window.clearInterval(timer);
   }, [isUsbConnected, isWatchingPopup, isExecuting, onDetectForeground]);
 
+  const handleToggleLiveHealth = async () => {
+    if (isLiveHealth) {
+      setIsLiveHealth(false);
+      return;
+    }
+    const confirmed = await confirmAction({
+      title: 'Aktifkan Live Statistik HP?',
+      message: `Sensor baterai, suhu, penggunaan RAM, dan kapasitas penyimpanan perangkat Android Anda akan diperbarui otomatis tiap ${formatIntervalVerbose(healthPollIntervalMs)}.`,
+      confirmLabel: 'Mulai Live Statistik',
+    });
+    if (!confirmed) return;
+    setIsLiveHealth(true);
+    void onRefreshMetrics(true);
+    setHealthSampleTick((t) => t + 1);
+  };
+
   const handleToggleLiveThermal = async () => {
     if (isLiveThermal) {
       setIsLiveThermal(false);
@@ -307,8 +413,7 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
     }
     const confirmed = await confirmAction({
       title: 'Aktifkan Live Monitor FPS & Suhu?',
-      message:
-        'Sensor FPS SurfaceFlinger, suhu SoC/baterai, dan frekuensi CPU perangkat Android Anda akan dipantau otomatis tiap 2,2 detik.',
+      message: `Sensor FPS SurfaceFlinger, suhu SoC/baterai, dan frekuensi CPU perangkat Android Anda akan dipantau otomatis tiap ${formatIntervalVerbose(thermalPollIntervalMs)}.`,
       confirmLabel: 'Mulai Pantau Live',
     });
     if (!confirmed) return;
@@ -400,25 +505,69 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
       <div className="pt-5 space-y-5">
       {/* Live Health Metrics */}
       <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-800/80">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-3 border-b border-slate-800/80">
           <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
             <Activity className="w-4 h-4 text-amber-400" />
             <span>Statistik Perangkat Langsung</span>
+            {isLiveHealth && (
+              <TelemetryStatBadge
+                accent="emerald"
+                pulse
+                pulseSpeed="fast"
+                className="font-mono text-[10px] rounded-full"
+              >
+                <span>LIVE {formatIntervalShort(healthPollIntervalMs)}</span>
+              </TelemetryStatBadge>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={onRefreshMetrics}
-            disabled={isExecuting}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap self-start sm:self-auto"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Segarkan Data HP</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <PollingIntervalSelector
+              intervalMs={healthPollIntervalMs}
+              onChangeIntervalMs={handleChangeHealthPollInterval}
+              presetsMs={[1500, 3000, 5000, 10000]}
+              minMs={500}
+              maxMs={30000}
+              isLive={isLiveHealth}
+              accent="amber"
+              compact
+              samplePulseKey={healthSampleTick}
+            />
+            <button
+              type="button"
+              onClick={handleToggleLiveHealth}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                isLiveHealth
+                  ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                  : 'border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500'
+              }`}
+            >
+              {isLiveHealth ? (
+                <>
+                  <Pause className="w-3.5 h-3.5" />
+                  <span>Hentikan Live</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Live ({formatIntervalShort(healthPollIntervalMs)})</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => void onRefreshMetrics(false)}
+              disabled={isExecuting}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Segarkan Data HP</span>
+            </button>
+          </div>
         </div>
 
         {!metrics ? (
           <div className="py-6 text-center text-xs text-slate-400">
-            Klik &ldquo;Segarkan Data HP&rdquo; untuk membaca sensor baterai, RAM, dan penyimpanan dari perangkat Android Anda.
+            Klik &ldquo;Segarkan Data HP&rdquo; atau aktifkan mode &ldquo;Live&rdquo; untuk membaca sensor baterai, RAM, dan penyimpanan dari perangkat Android Anda.
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -434,9 +583,14 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
                 : '';
               return (
                 <motion.div
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.28, delay: 0, ease: [0.16, 1, 0.3, 1] }}
+                  initial={{ opacity: 0, y: 12, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={{
+                    type: 'spring',
+                    stiffness: 340,
+                    damping: 26,
+                    mass: 0.85,
+                  }}
                   whileHover={{
                     y: -3,
                     scale: 1.012,
@@ -456,6 +610,11 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
                   />
                   <div className="flex items-center justify-between text-xs text-slate-400">
                     <span className="inline-flex items-center gap-1.5">
+                      <PulsingIndicatorDot
+                        accent={isBatteryMetricHot ? 'red' : 'emerald'}
+                        pulse={isLiveHealth || isBatteryMetricHot}
+                        speed={isBatteryMetricHot ? 'fast' : 'normal'}
+                      />
                       <BatteryCharging
                         className={`w-3.5 h-3.5 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3 ${
                           isBatteryMetricHot ? 'text-red-400' : 'text-emerald-400'
@@ -465,35 +624,63 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
                         Baterai &amp; Suhu
                       </span>
                     </span>
-                    <span
-                      className={`font-medium ${
-                        isBatteryMetricHot ? 'text-red-300' : 'text-emerald-400'
+                    <CounterTransitionBadge
+                      transitionKey={
+                        isBatteryMetricHot ? 'bat-hot' : metrics.batteryHealth
+                      }
+                      dotAccent={isBatteryMetricHot ? 'red' : 'emerald'}
+                      pulseDot={isBatteryMetricHot}
+                      dotSpeed="fast"
+                      entranceDelay={0.05}
+                      className={`font-medium px-2 py-0.5 rounded-md border ${
+                        isBatteryMetricHot
+                          ? 'border-red-500/45 bg-red-500/10 text-red-300'
+                          : 'border-emerald-500/30 bg-emerald-500/[0.08] text-emerald-300'
                       }`}
                     >
-                      {isBatteryMetricHot
-                        ? `≥ ${pulseSettings.thresholdC.toFixed(1)}°C`
-                        : metrics.batteryHealth}
-                    </span>
+                      <span>
+                        {isBatteryMetricHot
+                          ? `≥ ${pulseSettings.thresholdC.toFixed(1)}°C`
+                          : metrics.batteryHealth}
+                      </span>
+                    </CounterTransitionBadge>
                   </div>
                   <div className="flex items-baseline gap-2.5">
                     <span className="text-2xl font-display font-bold text-slate-50 tabular-nums transition-colors duration-200 group-hover:text-white">
-                      {metrics.batteryLevel ?? '-'}%
+                      <NumberTicker
+                        value={metrics.batteryLevel}
+                        decimals={0}
+                        suffix="%"
+                        highlightOnChange
+                      />
                     </span>
                     <span
                       className={`text-sm font-mono font-semibold tabular-nums ${
                         isBatteryMetricHot ? 'text-red-400' : 'text-amber-300'
                       }`}
                     >
-                      {metrics.batteryTempC !== null
-                        ? `${metrics.batteryTempC.toFixed(1)} °C`
-                        : '-'}
+                      <NumberTicker
+                        value={metrics.batteryTempC}
+                        decimals={1}
+                        locale={undefined}
+                        suffix=" °C"
+                        highlightOnChange
+                      />
                     </span>
                   </div>
-                  <div className="text-[11px] text-slate-400">
-                    {metrics.batteryStatus}
-                    {metrics.batteryVoltageMv
-                      ? ` · ${(metrics.batteryVoltageMv / 1000).toFixed(2)}V`
-                      : ''}
+                  <div className="text-[11px] text-slate-400 tabular-nums flex flex-wrap items-center gap-1">
+                    <span>{metrics.batteryStatus}</span>
+                    {metrics.batteryVoltageMv ? (
+                      <span className="inline-flex items-center gap-0.5 font-mono">
+                        <span>·</span>
+                        <NumberTicker
+                          value={metrics.batteryVoltageMv / 1000}
+                          decimals={2}
+                          locale={undefined}
+                          suffix="V"
+                        />
+                      </span>
+                    ) : null}
                   </div>
                 </motion.div>
               );
@@ -501,9 +688,15 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
 
             {/* RAM */}
             <motion.div
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.28, delay: 0.05, ease: [0.16, 1, 0.3, 1] }}
+              initial={{ opacity: 0, y: 12, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{
+                type: 'spring',
+                stiffness: 340,
+                damping: 26,
+                mass: 0.85,
+                delay: 0.04,
+              }}
               whileHover={{
                 y: -3,
                 scale: 1.012,
@@ -515,38 +708,76 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
               <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-amber-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
               <div className="flex items-center justify-between text-xs text-slate-400">
                 <span className="inline-flex items-center gap-1.5">
+                  <PulsingIndicatorDot
+                    accent="amber"
+                    pulse={isLiveHealth}
+                    speed="normal"
+                  />
                   <Cpu className="w-3.5 h-3.5 text-amber-400 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3" />
                   <span>RAM Fisik</span>
                 </span>
-                <span className="font-mono tabular-nums text-slate-300">
-                  {ramPct}% terpakai
-                </span>
+                <TelemetryStatBadge
+                  accent={ramPct >= 85 ? 'red' : 'amber'}
+                  pulse={isLiveHealth || ramPct >= 80}
+                  pulseSpeed={ramPct >= 85 ? 'fast' : 'normal'}
+                  entranceDelay={0.07}
+                  className="font-mono"
+                >
+                  <NumberTicker
+                    value={ramPct}
+                    decimals={0}
+                    suffix="% terpakai"
+                  />
+                </TelemetryStatBadge>
               </div>
-              <div className="text-2xl font-display font-bold text-slate-50 tabular-nums transition-colors duration-200 group-hover:text-white">
-                {metrics.memAvailableMb.toLocaleString('id-ID')} MB{' '}
+              <div className="text-2xl font-display font-bold text-slate-50 tabular-nums transition-colors duration-200 group-hover:text-white flex items-baseline gap-1.5">
+                <NumberTicker
+                  value={metrics.memAvailableMb}
+                  decimals={0}
+                  suffix=" MB"
+                  highlightOnChange
+                />
                 <span className="text-xs font-normal text-slate-400">bebas</span>
               </div>
-              <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
-                <motion.div
-                  className="h-full bg-amber-400 rounded-full group-hover:bg-amber-300 transition-colors duration-200"
-                  initial={{ width: 0 }}
-                  animate={{ width: `${Math.min(100, ramPct)}%` }}
-                  transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+              <SpringProgressBar
+                percent={ramPct}
+                trackClassName="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden"
+                barClassName="h-full bg-amber-400 rounded-full group-hover:bg-amber-300 transition-colors duration-200"
+              />
+              <div className="text-[11px] font-mono text-slate-400 tabular-nums flex flex-wrap items-center gap-x-1">
+                <span className="font-sans">Total:</span>
+                <NumberTicker
+                  value={metrics.memTotalMb}
+                  decimals={0}
+                  suffix=" MB"
                 />
-              </div>
-              <div className="text-[11px] text-slate-400 tabular-nums">
-                Total: {metrics.memTotalMb.toLocaleString('id-ID')} MB
-                {metrics.swapTotalMb > 0
-                  ? ` · Swap/Ekstensi: ${metrics.swapTotalMb} MB`
-                  : ' · Swap Nonaktif'}
+                {metrics.swapTotalMb > 0 ? (
+                  <span className="inline-flex items-center gap-1">
+                    <span>·</span>
+                    <span className="font-sans">Swap/Ekstensi:</span>
+                    <NumberTicker
+                      value={metrics.swapTotalMb}
+                      decimals={0}
+                      suffix=" MB"
+                    />
+                  </span>
+                ) : (
+                  <span className="font-sans">· Swap Nonaktif</span>
+                )}
               </div>
             </motion.div>
 
             {/* Storage */}
             <motion.div
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.28, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
+              initial={{ opacity: 0, y: 12, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{
+                type: 'spring',
+                stiffness: 340,
+                damping: 26,
+                mass: 0.85,
+                delay: 0.08,
+              }}
               whileHover={{
                 y: -3,
                 scale: 1.012,
@@ -558,25 +789,41 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
               <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-sky-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
               <div className="flex items-center justify-between text-xs text-slate-400">
                 <span className="inline-flex items-center gap-1.5">
+                  <PulsingIndicatorDot
+                    accent="sky"
+                    pulse={isLiveHealth}
+                    speed="slow"
+                  />
                   <HardDrive className="w-3.5 h-3.5 text-sky-400 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3" />
                   <span>Penyimpanan (/data)</span>
                 </span>
-                <span className="font-mono tabular-nums text-slate-300">
-                  {storagePct}% terisi
-                </span>
+                <TelemetryStatBadge
+                  accent={storagePct >= 90 ? 'red' : 'sky'}
+                  pulse={isLiveHealth}
+                  pulseSpeed="slow"
+                  entranceDelay={0.11}
+                  className="font-mono"
+                >
+                  <SpringAnimatedNumber
+                    value={storagePct}
+                    decimals={0}
+                    suffix="% terisi"
+                  />
+                </TelemetryStatBadge>
               </div>
               <div className="text-2xl font-display font-bold text-slate-50 tabular-nums transition-colors duration-200 group-hover:text-white">
-                {metrics.storageFreeGb.toFixed(1)} GB{' '}
+                <SpringAnimatedNumber
+                  value={metrics.storageFreeGb}
+                  decimals={1}
+                  suffix=" GB"
+                />{' '}
                 <span className="text-xs font-normal text-slate-400">kosong</span>
               </div>
-              <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
-                <motion.div
-                  className="h-full bg-sky-400 rounded-full group-hover:bg-sky-300 transition-colors duration-200"
-                  initial={{ width: 0 }}
-                  animate={{ width: `${Math.min(100, storagePct)}%` }}
-                  transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
-                />
-              </div>
+              <SpringProgressBar
+                percent={storagePct}
+                trackClassName="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden"
+                barClassName="h-full bg-sky-400 rounded-full group-hover:bg-sky-300 transition-colors duration-200"
+              />
               <div className="text-[11px] text-slate-400 tabular-nums">
                 Terpakai {storageUsedGb.toFixed(1)} GB dari{' '}
                 {metrics.storageTotalGb.toFixed(1)} GB
@@ -795,16 +1042,11 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
                     </span>
                   </div>
 
-                  <div className="w-full h-2 rounded-full bg-slate-800/95 overflow-hidden">
-                    <motion.div
-                      className={`h-full rounded-full ${barColorClass}`}
-                      initial={{ width: 0 }}
-                      animate={{
-                        width: `${Math.min(100, Math.max(4, healthPct ?? 100))}%`,
-                      }}
-                      transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
-                    />
-                  </div>
+                  <SpringProgressBar
+                    percent={Math.min(100, Math.max(4, healthPct ?? 100))}
+                    trackClassName="w-full h-2 rounded-full bg-slate-800/95 overflow-hidden"
+                    barClassName={`h-full rounded-full ${barColorClass}`}
+                  />
 
                   <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] font-mono tabular-nums text-slate-300">
                     <span>
@@ -907,6 +1149,21 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
             )}
           </div>
         )}
+
+        <ChargeLimit80Control
+          isUsbConnected={isUsbConnected}
+          isExecuting={isExecuting}
+          isCrossOemNonXiaomi={isCrossOemNonXiaomi}
+          currentLevelPct={
+            chargingSample?.level ??
+            batteryDiagnostics?.level ??
+            metrics?.batteryLevel ??
+            null
+          }
+          variant="inline-footer"
+          onRunCommands={onRunCommandsWithResult ?? onRunCommands}
+          onApplied={() => void onRefreshMetrics(true)}
+        />
       </div>
 
       {/* Live 33W Turbo Charge & Battery Health Curve */}
@@ -1011,47 +1268,78 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Live FPS & Thermal Monitor */}
         <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-800/80">
-            <div>
-              <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-                <Gauge className="w-4 h-4 text-amber-400" />
-                <span>Monitor FPS &amp; Suhu Thermal Game</span>
+          <div className="flex flex-col gap-3 pb-3 border-b border-slate-800/80">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+                  <Gauge className="w-4 h-4 text-amber-400" />
+                  <span>Monitor FPS &amp; Suhu Thermal Game</span>
+                </div>
+                <p className="text-xs text-slate-400 mt-1">
+                  Pantau estimasi FPS layar, jank frame, suhu SoC/baterai, dan clock CPU saat menguji mode 90Hz atau 720p Gaming.
+                </p>
               </div>
-              <p className="text-xs text-slate-400 mt-1">
-                Pantau estimasi FPS layar, jank frame, suhu SoC/baterai, dan clock CPU saat menguji mode 90Hz atau 720p Gaming.
-              </p>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={isExecuting}
+                  onClick={() => onSampleThermalFps(false)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Ukur Sekali</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleToggleLiveThermal}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                    isLiveThermal
+                      ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                      : 'border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500'
+                  }`}
+                >
+                  {isLiveThermal ? (
+                    <>
+                      <Pause className="w-3.5 h-3.5" />
+                      <span>Hentikan Live</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-3.5 h-3.5 text-amber-400" />
+                      <span>
+                        Live ({formatIntervalShort(thermalPollIntervalMs)})
+                      </span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                disabled={isExecuting}
-                onClick={() => onSampleThermalFps(false)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Ukur Sekali</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleToggleLiveThermal}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
-                  isLiveThermal
-                    ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
-                    : 'border-slate-700 bg-[#0B0E15] text-slate-200 hover:border-slate-500'
-                }`}
-              >
-                {isLiveThermal ? (
-                  <>
-                    <Pause className="w-3.5 h-3.5" />
-                    <span>Hentikan Live</span>
-                  </>
-                ) : (
-                  <>
-                    <Play className="w-3.5 h-3.5 text-amber-400" />
-                    <span>Live (2.2d)</span>
-                  </>
-                )}
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <PollingIntervalSelector
+                intervalMs={thermalPollIntervalMs}
+                onChangeIntervalMs={handleChangeThermalPollInterval}
+                presetsMs={[1000, 1500, 2200, 3000, 5000]}
+                minMs={500}
+                maxMs={30000}
+                isLive={isLiveThermal}
+                accent="emerald"
+                compact
+                samplePulseKey={
+                  thermalFps?.capturedAtMs ??
+                  thermalFps?.timestamp ??
+                  thermalHistory.length
+                }
+              />
+              {isLiveThermal && (
+                <TelemetryStatBadge
+                  accent="emerald"
+                  pulse
+                  pulseSpeed="fast"
+                  className="font-mono"
+                >
+                  <span>Polling tiap {formatIntervalShort(thermalPollIntervalMs)}</span>
+                </TelemetryStatBadge>
+              )}
             </div>
           </div>
 
@@ -1106,15 +1394,21 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
 
           {!thermalFps ? (
             <div className="py-5 text-center text-xs text-slate-400">
-              Klik &ldquo;Ukur Sekali&rdquo; atau &ldquo;Live (2.2d)&rdquo; untuk membaca FPS dan sensor thermal perangkat Android Anda.
+              Klik &ldquo;Ukur Sekali&rdquo; atau &ldquo;Live (
+              {formatIntervalShort(thermalPollIntervalMs)})&rdquo; untuk membaca FPS dan sensor thermal perangkat Android Anda.
             </div>
           ) : (
             <div className="space-y-3.5">
               <div className="grid grid-cols-2 gap-2.5">
                 <motion.div
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.26, delay: 0, ease: [0.16, 1, 0.3, 1] }}
+                  initial={{ opacity: 0, y: 12, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={{
+                    type: 'spring',
+                    stiffness: 340,
+                    damping: 26,
+                    mass: 0.85,
+                  }}
                   whileHover={{
                     y: -3,
                     scale: 1.012,
@@ -1124,14 +1418,41 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
                   className="group relative overflow-hidden p-3 rounded-lg bg-[#0B0E15] border border-slate-800 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-amber-400/50 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(245,158,11,0.22)]"
                 >
                   <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-amber-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-                  <div className="text-[11px] text-slate-400">Estimasi FPS &amp; Target</div>
-                  <div className="text-lg font-display font-bold text-amber-400 tabular-nums mt-0.5 transition-colors duration-200 group-hover:text-amber-300">
-                    {thermalFps.estimatedFps !== null
-                      ? `${thermalFps.estimatedFps} FPS`
-                      : `${thermalFps.targetRefreshHz ?? '-'} Hz`}
+                  <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                    <PulsingIndicatorDot
+                      accent="amber"
+                      pulse={isLiveThermal}
+                      speed="normal"
+                    />
+                    <span>Estimasi FPS &amp; Target</span>
                   </div>
-                  <div className="text-[11px] text-slate-400 tabular-nums">
-                    Target: {thermalFps.targetRefreshHz ?? '-'} Hz · Jank: {thermalFps.jankFramesCount}
+                  <div className="text-lg font-display font-bold text-amber-400 tabular-nums mt-0.5 transition-colors duration-200 group-hover:text-amber-300">
+                    {thermalFps.estimatedFps !== null ? (
+                      <NumberTicker
+                        value={thermalFps.estimatedFps}
+                        decimals={0}
+                        suffix=" FPS"
+                        highlightOnChange
+                      />
+                    ) : (
+                      `${thermalFps.targetRefreshHz ?? '-'} Hz`
+                    )}
+                  </div>
+                  <div className="text-[11px] font-mono text-slate-400 tabular-nums flex flex-wrap items-center gap-x-1">
+                    <span className="font-sans">Target:</span>
+                    <NumberTicker
+                      value={thermalFps.targetRefreshHz}
+                      decimals={0}
+                      locale={undefined}
+                      suffix=" Hz"
+                      fallback="-"
+                    />
+                    <span>·</span>
+                    <span className="font-sans">Jank:</span>
+                    <NumberTicker
+                      value={thermalFps.jankFramesCount}
+                      decimals={0}
+                    />
                   </div>
                 </motion.div>
                 {(() => {
@@ -1143,11 +1464,19 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
                   const cardPulseClass = getThermalPulseClassName(
                     pulseSettings.pulseSpeed
                   );
+                  const displayTempC =
+                    thermalFps.socTempC ?? thermalFps.batteryTempC;
                   return (
                     <motion.div
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.26, delay: 0.05, ease: [0.16, 1, 0.3, 1] }}
+                      initial={{ opacity: 0, y: 12, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      transition={{
+                        type: 'spring',
+                        stiffness: 340,
+                        damping: 26,
+                        mass: 0.85,
+                        delay: 0.05,
+                      }}
                       whileHover={{
                         y: -3,
                         scale: 1.012,
@@ -1167,11 +1496,16 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
                       />
                       <div className="flex items-center justify-between gap-2">
                         <span
-                          className={`text-[11px] ${
+                          className={`inline-flex items-center gap-1.5 text-[11px] ${
                             isTempCardPulsing ? 'text-red-300' : 'text-slate-400'
                           }`}
                         >
-                          Suhu SoC &amp; Baterai
+                          <PulsingIndicatorDot
+                            accent={isTempCardPulsing ? 'red' : 'emerald'}
+                            pulse={isLiveThermal || isTempCardPulsing}
+                            speed={isTempCardPulsing ? 'fast' : 'normal'}
+                          />
+                          <span>Suhu SoC &amp; Baterai</span>
                         </span>
                         <button
                           type="button"
@@ -1179,10 +1513,18 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
                             setShowQuickPulseSettings((prev) => !prev)
                           }
                           title="Atur batas ambang denyut merah"
-                          className="inline-flex items-center gap-1 text-[10px] font-mono text-amber-300 hover:text-amber-200 cursor-pointer"
+                          className="cursor-pointer"
                         >
-                          <SlidersHorizontal className="w-3 h-3" />
-                          <span>{pulseSettings.thresholdC.toFixed(1)}°C</span>
+                          <TelemetryStatBadge
+                            accent={isTempCardPulsing ? 'red' : 'amber'}
+                            pulse={isLiveThermal || isTempCardPulsing}
+                            pulseSpeed={isTempCardPulsing ? 'fast' : 'slow'}
+                            entranceDelay={0.08}
+                            className="font-mono text-[10px]"
+                          >
+                            <SlidersHorizontal className="w-3 h-3" />
+                            <span>{pulseSettings.thresholdC.toFixed(1)}°C</span>
+                          </TelemetryStatBadge>
                         </button>
                       </div>
                       <div
@@ -1196,24 +1538,29 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
                             : 'text-emerald-400'
                         }`}
                       >
-                        {thermalFps.socTempC !== null
-                          ? `${thermalFps.socTempC.toFixed(1)} °C`
-                          : thermalFps.batteryTempC !== null
-                          ? `${thermalFps.batteryTempC.toFixed(1)} °C`
-                          : '-'}
+                        <NumberTicker
+                          value={displayTempC}
+                          decimals={1}
+                          locale={undefined}
+                          suffix=" °C"
+                          highlightOnChange
+                        />
                       </div>
                       <div
-                        className={`text-[11px] tabular-nums ${
+                        className={`text-[11px] tabular-nums flex flex-wrap items-center gap-x-1 ${
                           isTempCardPulsing
                             ? 'text-red-200/85'
                             : 'text-slate-400'
                         }`}
                       >
-                        Baterai:{' '}
-                        {thermalFps.batteryTempC !== null
-                          ? `${thermalFps.batteryTempC.toFixed(1)} °C`
-                          : '-'}{' '}
-                        · {thermalFps.timestamp}
+                        <span>Baterai:</span>
+                        <NumberTicker
+                          value={thermalFps.batteryTempC}
+                          decimals={1}
+                          locale={undefined}
+                          suffix=" °C"
+                        />
+                        <span>· {thermalFps.timestamp}</span>
                       </div>
                       <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px]">
                         <span
@@ -1272,18 +1619,39 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
 
               {(thermalFps.cpuLittleMhz !== null || thermalFps.cpuBigMhz !== null) && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-300 font-mono tabular-nums">
-                  <span>CPU Little: {thermalFps.cpuLittleMhz ?? '-'} MHz</span>
+                  <span className="inline-flex items-center gap-1">
+                    <span>CPU Little:</span>
+                    <NumberTicker
+                      value={thermalFps.cpuLittleMhz}
+                      decimals={0}
+                      locale={undefined}
+                      suffix=" MHz"
+                      fallback="-"
+                    />
+                  </span>
                   <span aria-hidden="true">·</span>
-                  <span>CPU Big: {thermalFps.cpuBigMhz ?? '-'} MHz</span>
+                  <span className="inline-flex items-center gap-1">
+                    <span>CPU Big:</span>
+                    <NumberTicker
+                      value={thermalFps.cpuBigMhz}
+                      decimals={0}
+                      locale={undefined}
+                      suffix=" MHz"
+                      fallback="-"
+                    />
+                  </span>
                 </div>
               )}
 
               {thermalHistory.length > 0 && (
                 <div className="px-3 py-2 rounded-lg bg-[#07090D] border border-slate-800 text-[11px] text-slate-400 flex items-center justify-between gap-2 tabular-nums">
-                  <span>
-                    Rekaman suhu CPU &amp; baterai (30 menit terakhir) tersimpan:{' '}
-                    <span className="text-amber-300 font-mono font-semibold">
-                      {thermalHistory.length} sampel
+                  <span className="inline-flex flex-wrap items-center gap-1">
+                    <span>
+                      Rekaman suhu CPU &amp; baterai (30 menit terakhir) tersimpan:
+                    </span>
+                    <span className="text-amber-300 font-mono font-semibold inline-flex items-center gap-1">
+                      <NumberTicker value={thermalHistory.length} decimals={0} />
+                      <span>sampel</span>
                     </span>
                   </span>
                   <span className="text-slate-500">Grafik Recharts aktif di bawah</span>

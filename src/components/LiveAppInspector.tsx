@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import {
   Search,
   Square,
@@ -12,6 +12,12 @@ import {
   RefreshCw,
   Download,
 } from 'lucide-react';
+import {
+  LayoutGroup,
+  MotionConfig,
+  motion,
+  useReducedMotion,
+} from 'motion/react';
 import {
   ALL_CURATED_PACKAGES,
   COMMON_BACKGROUND_TARGETS,
@@ -56,10 +62,13 @@ export const LiveAppInspector: React.FC<LiveAppInspectorProps> = ({
   onRunCommands,
 }) => {
   const { confirmAction, notifyQuickProcess } = useProcessNotification();
+  const scopeGroupId = useId();
+  const shouldReduceMotion = Boolean(useReducedMotion());
   const [search, setSearch] = useState('');
   const [scope, setScope] = useState<AppScopeFilter>('user');
   const [manualPkg, setManualPkg] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const liveFilterKey = `${scope}::${search.trim().toLowerCase()}`;
 
   const nameLookup = useMemo(() => {
     const map = new Map<string, string>();
@@ -210,6 +219,7 @@ export const LiveAppInspector: React.FC<LiveAppInspectorProps> = ({
   }
 
   return (
+    <MotionConfig reducedMotion="user">
     <div>
       <div className="p-4 sm:p-5 border-b border-slate-800 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center gap-3">
@@ -275,34 +285,81 @@ export const LiveAppInspector: React.FC<LiveAppInspectorProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setScope(tab.id)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`relative px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 scope === tab.id
-                  ? 'bg-amber-400 text-slate-950 font-semibold'
+                  ? 'text-slate-950 font-semibold'
                   : 'bg-[#0B0E15] text-slate-400 hover:text-slate-100 border border-slate-800/80'
               }`}
             >
-              {tab.label}
+              {scope === tab.id && (
+                <motion.span
+                  layoutId={`live-scope-pill-${scopeGroupId}`}
+                  transition={{ type: 'spring', stiffness: 440, damping: 32 }}
+                  className="absolute inset-0 rounded-md bg-amber-400"
+                />
+              )}
+              <span className="relative z-10">{tab.label}</span>
             </button>
           ))}
         </div>
       </div>
 
-      {rows.length === 0 ? (
-        <div className="p-10 text-center text-xs text-slate-400">
-          Tidak ada paket terpasang yang cocok dengan pencarian Anda.
-        </div>
-      ) : (
-        <div className="divide-y divide-slate-800/80 max-h-[680px] overflow-y-auto">
-          {rows.slice(0, 120).map((row) => {
-            const isCritical = CRITICAL_IDS.has(row.id);
-            const isQueued = selectedSet.has(row.id);
-            const isBackedUp = backedUpIds.has(row.id);
+      <LayoutGroup id={`live-list-group-${scopeGroupId}`}>
+        {rows.length === 0 ? (
+          <motion.div
+            key={`live-empty-${liveFilterKey}`}
+            initial={shouldReduceMotion ? false : { opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ type: 'spring', stiffness: 380, damping: 28 }}
+            className="p-10 text-center text-xs text-slate-400"
+          >
+            Tidak ada paket terpasang yang cocok dengan pencarian Anda.
+          </motion.div>
+        ) : (
+          <motion.div
+            key={liveFilterKey}
+            layout="position"
+            className="p-3 sm:p-4 space-y-2 max-h-[680px] overflow-y-auto bg-[#090B10]/45"
+          >
+            {rows.slice(0, 120).map((row, index) => {
+              const isCritical = CRITICAL_IDS.has(row.id);
+              const isQueued = selectedSet.has(row.id);
+              const isBackedUp = backedUpIds.has(row.id);
+              const staggerDelay = shouldReduceMotion
+                ? 0
+                : Math.min(index, 14) * 0.025;
 
-            return (
-              <div
-                key={row.id}
-                className="px-4 sm:px-5 py-3.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 hover:bg-slate-800/30 transition-colors"
-              >
+              return (
+                <motion.div
+                  key={row.id}
+                  layout
+                  initial={
+                    shouldReduceMotion
+                      ? false
+                      : { opacity: 0, y: 12, scale: 0.985 }
+                  }
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={{
+                    layout: { type: 'spring', stiffness: 420, damping: 32 },
+                    opacity: {
+                      duration: shouldReduceMotion ? 0 : 0.2,
+                      delay: staggerDelay,
+                    },
+                    y: {
+                      type: 'spring',
+                      stiffness: 380,
+                      damping: 26,
+                      delay: staggerDelay,
+                    },
+                    scale: {
+                      type: 'spring',
+                      stiffness: 380,
+                      damping: 26,
+                      delay: staggerDelay,
+                    },
+                  }}
+                  className="px-4 sm:px-5 py-3.5 rounded-xl border border-slate-800/85 bg-[#0D1018] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 hover:border-slate-700 hover:bg-slate-800/30 transition-colors"
+                >
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
                     <span className="text-sm font-semibold text-slate-100">
@@ -424,16 +481,18 @@ export const LiveAppInspector: React.FC<LiveAppInspectorProps> = ({
                     </button>
                   )}
                 </div>
+                </motion.div>
+              );
+            })}
+            {rows.length > 120 && (
+              <div className="p-3 text-center text-xs text-slate-400 rounded-xl border border-slate-800/80 bg-[#0D1018]">
+                Menampilkan 120 dari {rows.length} paket. Gunakan kolom pencarian untuk menyaring lebih spesifik.
               </div>
-            );
-          })}
-          {rows.length > 120 && (
-            <div className="p-3 text-center text-xs text-slate-400 bg-[#0D1018]">
-              Menampilkan 120 dari {rows.length} paket. Gunakan kolom pencarian untuk menyaring lebih spesifik.
-            </div>
-          )}
-        </div>
-      )}
+            )}
+          </motion.div>
+        )}
+      </LayoutGroup>
     </div>
+    </MotionConfig>
   );
 };
