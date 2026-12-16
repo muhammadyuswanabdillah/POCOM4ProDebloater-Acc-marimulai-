@@ -75,11 +75,11 @@ type FilterCategory = 'all' | PackageCategory;
 
 const CATEGORY_TABS: Array<{ id: FilterCategory; label: string }> = [
   { id: 'all', label: 'Semua' },
-  { id: 'ads', label: 'Iklan & Pelacak' },
-  { id: 'miui', label: 'Bloatware Xiaomi' },
+  { id: 'miui', label: 'MIUI' },
   { id: 'google', label: 'Google' },
-  { id: 'vendor', label: 'MediaTek' },
-  { id: 'critical', label: 'Zona Kritis' },
+  { id: 'vendor', label: 'Vendor' },
+  { id: 'ads', label: 'Ads' },
+  { id: 'critical', label: 'Kritis' },
 ];
 
 const PACKAGE_LIST_LAYOUT_SPRING = {
@@ -226,25 +226,53 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
     );
   };
 
-  const filteredPackages = packages.filter((pkg) => {
-    if (!doesPackageMatchModel(pkg, model)) return false;
-    if (isUniversal && brandFilter !== 'all' && getPackageBrandId(pkg) !== brandFilter) {
-      return false;
-    }
-    if (category !== 'all' && pkg.category !== category) return false;
-    if (onlyInstalled && installedPackages && !installedPackages.has(pkg.id)) {
-      return false;
-    }
-    if (search.trim()) {
-      const q = search.trim().toLowerCase();
-      return (
-        pkg.name.toLowerCase().includes(q) ||
-        pkg.id.toLowerCase().includes(q) ||
-        pkg.description.toLowerCase().includes(q)
-      );
-    }
-    return true;
-  });
+  const baseFilteredPackages = React.useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return packages.filter((pkg) => {
+      if (!doesPackageMatchModel(pkg, model)) return false;
+      if (
+        isUniversal &&
+        brandFilter !== 'all' &&
+        getPackageBrandId(pkg) !== brandFilter
+      ) {
+        return false;
+      }
+      if (onlyInstalled && installedPackages && !installedPackages.has(pkg.id)) {
+        return false;
+      }
+      if (q) {
+        return (
+          pkg.name.toLowerCase().includes(q) ||
+          pkg.id.toLowerCase().includes(q) ||
+          pkg.description.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [packages, model, isUniversal, brandFilter, onlyInstalled, installedPackages, search]);
+
+  const categoryCounts = React.useMemo(() => {
+    const counts: Record<FilterCategory, number> = {
+      all: baseFilteredPackages.length,
+      miui: 0,
+      google: 0,
+      vendor: 0,
+      ads: 0,
+      critical: 0,
+    };
+    baseFilteredPackages.forEach((pkg) => {
+      counts[pkg.category] = (counts[pkg.category] || 0) + 1;
+    });
+    return counts;
+  }, [baseFilteredPackages]);
+
+  const filteredPackages = React.useMemo(
+    () =>
+      category === 'all'
+        ? baseFilteredPackages
+        : baseFilteredPackages.filter((pkg) => pkg.category === category),
+    [baseFilteredPackages, category]
+  );
 
   const visibleSafeIds = filteredPackages
     .filter((p) => p.safety === 'safe')
@@ -1174,37 +1202,86 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
           )}
 
           {/* Category Filter Tabs */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-            {CATEGORY_TABS.map((tab) => {
-              const active = category === tab.id;
-              const tabLabel =
-                isUniversal && tab.id === 'miui'
-                  ? 'Bloatware OEM'
-                  : isUniversal && tab.id === 'vendor'
-                  ? 'Sistem & Vendor'
-                  : tab.label;
-              return (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+              <span>Filter Kategori Bloatware</span>
+              {(category !== 'all' || search.trim() !== '' || onlyInstalled) && (
                 <button
-                  key={tab.id}
                   type="button"
-                  onClick={() => setCategory(tab.id)}
-                  className={`relative px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    active
-                      ? 'text-slate-950 font-semibold'
-                      : 'bg-[#0B0E15] text-slate-400 hover:text-slate-100 border border-slate-800/80'
-                  }`}
+                  onClick={() => {
+                    setCategory('all');
+                    setSearch('');
+                    setOnlyInstalled(false);
+                  }}
+                  className="text-amber-300 hover:text-amber-200 underline underline-offset-2 cursor-pointer"
                 >
-                  {active && (
-                    <motion.span
-                      layoutId={`pkg-cat-pill-${filterGroupId}`}
-                      transition={PACKAGE_LIST_LAYOUT_SPRING}
-                      className="absolute inset-0 rounded-md bg-amber-400"
-                    />
-                  )}
-                  <span className="relative z-10">{tabLabel}</span>
+                  Reset filter ({filteredPackages.length} tampil)
                 </button>
-              );
-            })}
+              )}
+            </div>
+            <div
+              role="tablist"
+              aria-label="Filter kategori bloatware"
+              className="flex items-center gap-1.5 overflow-x-auto pb-1"
+            >
+              {CATEGORY_TABS.map((tab) => {
+                const active = category === tab.id;
+                const tabCount = categoryCounts[tab.id];
+                const tabLabel =
+                  isUniversal && tab.id === 'miui'
+                    ? 'MIUI / OEM'
+                    : isUniversal && tab.id === 'vendor'
+                    ? 'Vendor / Sistem'
+                    : tab.label;
+                const activePillBg =
+                  tab.id === 'critical' ? 'bg-red-500' : 'bg-amber-400';
+                const activeTextClass =
+                  tab.id === 'critical'
+                    ? 'text-white font-semibold'
+                    : 'text-slate-950 font-semibold';
+
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setCategory(tab.id)}
+                    className={`relative inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+                      active
+                        ? activeTextClass
+                        : 'bg-[#0B0E15] text-slate-300 hover:text-slate-100 border border-slate-800/80 hover:border-slate-700'
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId={`pkg-cat-pill-${filterGroupId}`}
+                        transition={PACKAGE_LIST_LAYOUT_SPRING}
+                        className={`absolute inset-0 rounded-md ${activePillBg}`}
+                      />
+                    )}
+                    {tab.id === 'critical' && !active && (
+                      <span
+                        aria-hidden="true"
+                        className="relative z-10 w-1.5 h-1.5 rounded-full bg-red-400 shrink-0"
+                      />
+                    )}
+                    <span className="relative z-10">{tabLabel}</span>
+                    <span
+                      className={`relative z-10 font-mono text-[10px] tabular-nums px-1.5 py-0.2 rounded ${
+                        active
+                          ? tab.id === 'critical'
+                            ? 'bg-black/20 text-white'
+                            : 'bg-slate-950/15 text-slate-950'
+                          : 'bg-slate-800/80 text-slate-400'
+                      }`}
+                    >
+                      {tabCount}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 

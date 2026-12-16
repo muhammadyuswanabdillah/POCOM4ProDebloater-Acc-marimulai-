@@ -21,6 +21,7 @@ import {
 import {
   ALL_CURATED_PACKAGES,
   COMMON_BACKGROUND_TARGETS,
+  PackageCategory,
 } from '../data/pocoPackages';
 import { useProcessNotification } from './ProcessNotificationContext';
 
@@ -41,6 +42,57 @@ interface LiveAppInspectorProps {
 }
 
 type AppScopeFilter = 'all' | 'user' | 'system';
+type LiveBloatCategory = 'all' | 'miui' | 'google' | 'vendor' | 'ads';
+
+const LIVE_CATEGORY_TABS: Array<{ id: LiveBloatCategory; label: string }> = [
+  { id: 'all', label: 'Semua Kategori' },
+  { id: 'miui', label: 'MIUI' },
+  { id: 'google', label: 'Google' },
+  { id: 'vendor', label: 'Vendor' },
+  { id: 'ads', label: 'Ads' },
+];
+
+const CURATED_CATEGORY_MAP = new Map<string, PackageCategory>(
+  ALL_CURATED_PACKAGES.map((p) => [p.id, p.category])
+);
+
+function inferLivePackageCategory(
+  pkgId: string
+): Exclude<LiveBloatCategory, 'all'> | 'other' {
+  const curated = CURATED_CATEGORY_MAP.get(pkgId);
+  if (
+    curated === 'miui' ||
+    curated === 'google' ||
+    curated === 'vendor' ||
+    curated === 'ads'
+  ) {
+    return curated;
+  }
+  const lower = pkgId.toLowerCase();
+  if (
+    /(^|\.)(ads|adservice|analytics|telemetry|msa|daemon|tracker)(\.|$)|facebook\.(appmanager|services|system)/.test(
+      lower
+    )
+  ) {
+    return 'ads';
+  }
+  if (/^(com\.miui\.|com\.xiaomi\.|com\.mi\.|com\.poco\.)/.test(lower)) {
+    return 'miui';
+  }
+  if (
+    /^(com\.google\.|com\.android\.vending|com\.android\.chrome)/.test(lower)
+  ) {
+    return 'google';
+  }
+  if (
+    /^(com\.mediatek\.|com\.qualcomm\.|com\.qti\.|com\.samsung\.|com\.sec\.|com\.coloros\.|com\.oplus\.|com\.oppo\.|com\.realme\.|com\.vivo\.|com\.iqoo\.|com\.transsion\.|com\.infinix\.|com\.tecno\.|com\.android\.)/.test(
+      lower
+    )
+  ) {
+    return 'vendor';
+  }
+  return 'other';
+}
 
 const CRITICAL_IDS = new Set(
   ALL_CURATED_PACKAGES.filter((p) => p.safety === 'critical').map((p) => p.id)
@@ -66,9 +118,10 @@ export const LiveAppInspector: React.FC<LiveAppInspectorProps> = ({
   const shouldReduceMotion = Boolean(useReducedMotion());
   const [search, setSearch] = useState('');
   const [scope, setScope] = useState<AppScopeFilter>('user');
+  const [categoryFilter, setCategoryFilter] = useState<LiveBloatCategory>('all');
   const [manualPkg, setManualPkg] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const liveFilterKey = `${scope}::${search.trim().toLowerCase()}`;
+  const liveFilterKey = `${scope}::${categoryFilter}::${search.trim().toLowerCase()}`;
 
   const nameLookup = useMemo(() => {
     const map = new Map<string, string>();
@@ -81,9 +134,14 @@ export const LiveAppInspector: React.FC<LiveAppInspectorProps> = ({
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
-  const rows = useMemo(() => {
+  const baseRows = useMemo(() => {
     if (!installedPackages) return [];
-    const list: Array<{ id: string; name: string; isUser: boolean }> = [];
+    const list: Array<{
+      id: string;
+      name: string;
+      isUser: boolean;
+      category: Exclude<LiveBloatCategory, 'all'> | 'other';
+    }> = [];
     installedPackages.forEach((id) => {
       const isUser = userPackages ? userPackages.has(id) : false;
       const isSystem = systemPackages ? systemPackages.has(id) : !isUser;
@@ -100,12 +158,41 @@ export const LiveAppInspector: React.FC<LiveAppInspectorProps> = ({
           return;
         }
       }
-      list.push({ id, name: friendly, isUser });
+      list.push({
+        id,
+        name: friendly,
+        isUser,
+        category: inferLivePackageCategory(id),
+      });
     });
 
     list.sort((a, b) => a.name.localeCompare(b.name));
     return list;
   }, [installedPackages, userPackages, systemPackages, scope, search, nameLookup]);
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<LiveBloatCategory, number> = {
+      all: baseRows.length,
+      miui: 0,
+      google: 0,
+      vendor: 0,
+      ads: 0,
+    };
+    baseRows.forEach((row) => {
+      if (row.category !== 'other') {
+        counts[row.category] += 1;
+      }
+    });
+    return counts;
+  }, [baseRows]);
+
+  const rows = useMemo(
+    () =>
+      categoryFilter === 'all'
+        ? baseRows
+        : baseRows.filter((row) => row.category === categoryFilter),
+    [baseRows, categoryFilter]
+  );
 
   const handleCopy = async (key: string, cmd: string) => {
     const confirmed = await confirmAction({
@@ -266,41 +353,85 @@ export const LiveAppInspector: React.FC<LiveAppInspectorProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 overflow-x-auto">
-          {[
-            {
-              id: 'user' as AppScopeFilter,
-              label: `Aplikasi Pengguna (${userPackages?.size ?? 0})`,
-            },
-            {
-              id: 'system' as AppScopeFilter,
-              label: `Aplikasi Sistem (${systemPackages?.size ?? 0})`,
-            },
-            {
-              id: 'all' as AppScopeFilter,
-              label: `Semua (${installedPackages.size})`,
-            },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setScope(tab.id)}
-              className={`relative px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                scope === tab.id
-                  ? 'text-slate-950 font-semibold'
-                  : 'bg-[#0B0E15] text-slate-400 hover:text-slate-100 border border-slate-800/80'
-              }`}
-            >
-              {scope === tab.id && (
-                <motion.span
-                  layoutId={`live-scope-pill-${scopeGroupId}`}
-                  transition={{ type: 'spring', stiffness: 440, damping: 32 }}
-                  className="absolute inset-0 rounded-md bg-amber-400"
-                />
-              )}
-              <span className="relative z-10">{tab.label}</span>
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 overflow-x-auto">
+            {[
+              {
+                id: 'user' as AppScopeFilter,
+                label: `Aplikasi Pengguna (${userPackages?.size ?? 0})`,
+              },
+              {
+                id: 'system' as AppScopeFilter,
+                label: `Aplikasi Sistem (${systemPackages?.size ?? 0})`,
+              },
+              {
+                id: 'all' as AppScopeFilter,
+                label: `Semua (${installedPackages.size})`,
+              },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setScope(tab.id)}
+                className={`relative px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  scope === tab.id
+                    ? 'text-slate-950 font-semibold'
+                    : 'bg-[#0B0E15] text-slate-400 hover:text-slate-100 border border-slate-800/80'
+                }`}
+              >
+                {scope === tab.id && (
+                  <motion.span
+                    layoutId={`live-scope-pill-${scopeGroupId}`}
+                    transition={{ type: 'spring', stiffness: 440, damping: 32 }}
+                    className="absolute inset-0 rounded-md bg-amber-400"
+                  />
+                )}
+                <span className="relative z-10">{tab.label}</span>
+              </button>
+            ))}
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="Filter kategori bloatware live"
+            className="flex items-center gap-1.5 overflow-x-auto"
+          >
+            {LIVE_CATEGORY_TABS.map((tab) => {
+              const active = categoryFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setCategoryFilter(tab.id)}
+                  className={`relative inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'text-slate-950 font-semibold'
+                      : 'bg-[#0B0E15] text-slate-300 hover:text-slate-100 border border-slate-800/80'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId={`live-cat-pill-${scopeGroupId}`}
+                      transition={{ type: 'spring', stiffness: 440, damping: 32 }}
+                      className="absolute inset-0 rounded-md bg-sky-400"
+                    />
+                  )}
+                  <span className="relative z-10">{tab.label}</span>
+                  <span
+                    className={`relative z-10 font-mono text-[10px] tabular-nums px-1.5 rounded ${
+                      active
+                        ? 'bg-slate-950/15 text-slate-950'
+                        : 'bg-slate-800/80 text-slate-400'
+                    }`}
+                  >
+                    {categoryCounts[tab.id]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
