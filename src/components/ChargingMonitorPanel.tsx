@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { motion, MotionConfig } from 'motion/react';
+import { motion, MotionConfig, useReducedMotion } from 'motion/react';
 import {
   BatteryCharging,
   Clock,
@@ -207,6 +207,7 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
   onResetChargingHistory,
 }) => {
   const tabGroupId = useId();
+  const shouldReduceMotion = Boolean(useReducedMotion());
   const [chargeLimit80Enabled] = useChargeLimit80();
   const [chartMode, setChartMode] = useState<ChargeChartMode>('watt');
   const [windowFilter, setWindowFilter] = useState<ChargeWindowFilter>('30m');
@@ -360,10 +361,48 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
     );
   };
 
+  const isLiveOrCharging = Boolean(
+    (isAutoPolling && isUsbConnected) ||
+      latest?.isCharging ||
+      latest?.isFastCharging
+  );
+
   return (
     <MotionConfig reducedMotion="user">
-      <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
-      <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 pb-3 border-b border-slate-800/80">
+      <div
+        className={`relative overflow-hidden border bg-[#0D1018] rounded-xl p-5 space-y-4 transition-colors duration-300 ${
+          isAutoPolling && isUsbConnected
+            ? 'border-amber-400/45 shadow-[0_0_28px_-14px_rgba(251,191,36,0.38)]'
+            : latest?.isCharging
+            ? 'border-amber-400/35 shadow-[0_0_24px_-14px_rgba(251,191,36,0.28)]'
+            : 'border-slate-800'
+        }`}
+      >
+      {isLiveOrCharging && !shouldReduceMotion && (
+        <>
+          <motion.div
+            aria-hidden="true"
+            animate={{ opacity: [0.12, 0.35, 0.12], scale: [0.98, 1.03, 0.98] }}
+            transition={{
+              duration: isAutoPolling || latest?.isFastCharging ? 2.0 : 3.0,
+              repeat: Infinity,
+              ease: 'easeInOut',
+            }}
+            className="pointer-events-none absolute -top-24 right-12 h-44 w-72 rounded-full bg-amber-400/15 blur-3xl"
+          />
+          <motion.div
+            aria-hidden="true"
+            animate={{ opacity: [0.3, 0.9, 0.3] }}
+            transition={{
+              duration: isAutoPolling || latest?.isFastCharging ? 1.8 : 2.8,
+              repeat: Infinity,
+              ease: 'easeInOut',
+            }}
+            className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-amber-400/80 to-transparent"
+          />
+        </>
+      )}
+      <div className="relative flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 pb-3 border-b border-slate-800/80">
         <div>
           <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
             <span className="inline-flex items-center gap-1.5 font-medium text-amber-300">
@@ -474,8 +513,20 @@ export const ChargingMonitorPanel: React.FC<ChargingMonitorPanelProps> = ({
             transition: { type: 'spring', stiffness: 420, damping: 26 },
           }}
           whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
-          className="group relative overflow-hidden rounded-lg border border-slate-800 bg-[#0B0E15] p-3.5 space-y-1 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-amber-400/50 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(245,158,11,0.22)]"
+          className={`group relative overflow-hidden rounded-lg border bg-[#0B0E15] p-3.5 space-y-1 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-amber-400/50 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(245,158,11,0.22)] ${
+            isLiveOrCharging
+              ? 'border-amber-400/40 shadow-[0_0_18px_-11px_rgba(251,191,36,0.45)]'
+              : 'border-slate-800'
+          }`}
         >
+          {isLiveOrCharging && !shouldReduceMotion && (
+            <motion.div
+              aria-hidden="true"
+              animate={{ opacity: [0.28, 0.9, 0.28] }}
+              transition={{ duration: 1.6, repeat: Infinity, ease: 'easeInOut' }}
+              className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-amber-400/85 to-transparent"
+            />
+          )}
           <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-amber-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
           <div className="flex items-center justify-between text-[11px] text-slate-400">
             <span className="inline-flex items-center gap-1.5">

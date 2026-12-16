@@ -6,7 +6,6 @@ import {
   ShieldAlert,
   Plus,
   ChevronDown,
-  ChevronUp,
   Smartphone,
   Archive,
   RotateCcw,
@@ -16,10 +15,12 @@ import {
   X,
 } from 'lucide-react';
 import {
+  animate,
   AnimatePresence,
   LayoutGroup,
   MotionConfig,
   motion,
+  useMotionValue,
   useReducedMotion,
 } from 'motion/react';
 import {
@@ -94,6 +95,469 @@ const PACKAGE_CARD_SPRING = {
   stiffness: 380,
   damping: 26,
   mass: 0.72,
+};
+
+const PACKAGE_HOVER_SPRING = {
+  type: 'spring' as const,
+  stiffness: 460,
+  damping: 24,
+  mass: 0.7,
+};
+
+const PACKAGE_CHECK_SPRING = {
+  type: 'spring' as const,
+  stiffness: 560,
+  damping: 22,
+  mass: 0.58,
+};
+
+const TAB_INTERACTION_SPRING = {
+  type: 'spring' as const,
+  stiffness: 520,
+  damping: 24,
+  mass: 0.65,
+};
+
+interface PackageListCardProps {
+  pkg: PocoPackage;
+  index: number;
+  isSelected: boolean;
+  isCriticalBlocked: boolean;
+  isExpanded: boolean;
+  isInstalledOnDevice: boolean | null;
+  hasLocalBackup: boolean;
+  isUsbConnected: boolean;
+  isExecuting: boolean;
+  copied: boolean;
+  mode: ActionMode;
+  shouldReduceMotion: boolean;
+  onToggle: (id: string) => void;
+  onCopyRow: (id: string) => void;
+  onToggleExpand: (id: string) => void;
+  onBackupSingle: (pkg: PocoPackage) => void;
+  onRestoreSingle: (id: string) => void;
+}
+
+const PackageListCard: React.FC<PackageListCardProps> = ({
+  pkg,
+  index,
+  isSelected,
+  isCriticalBlocked,
+  isExpanded,
+  isInstalledOnDevice,
+  hasLocalBackup,
+  isUsbConnected,
+  isExecuting,
+  copied,
+  mode,
+  shouldReduceMotion,
+  onToggle,
+  onCopyRow,
+  onToggleExpand,
+  onBackupSingle,
+  onRestoreSingle,
+}) => {
+  const prevSelectedRef = useRef(isSelected);
+  const selectScaleMV = useMotionValue(1);
+  const activeCtrlRef = useRef<ReturnType<typeof animate> | null>(null);
+  const [selectPulseNonce, setSelectPulseNonce] = useState(0);
+  const [lastSelectAction, setLastSelectAction] = useState<
+    'select' | 'deselect'
+  >('select');
+
+  useEffect(() => {
+    return () => {
+      activeCtrlRef.current?.stop();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (prevSelectedRef.current === isSelected) return;
+    prevSelectedRef.current = isSelected;
+
+    activeCtrlRef.current?.stop();
+    activeCtrlRef.current = null;
+
+    if (shouldReduceMotion) {
+      selectScaleMV.set(1);
+      return;
+    }
+
+    setLastSelectAction(isSelected ? 'select' : 'deselect');
+    setSelectPulseNonce((n) => n + 1);
+
+    let cancelled = false;
+    const kick = animate(selectScaleMV, isSelected ? 1.016 : 0.986, {
+      duration: 0.075,
+      ease: [0.2, 0, 0.2, 1],
+    });
+    activeCtrlRef.current = kick;
+
+    void kick.then(() => {
+      if (cancelled) return;
+      activeCtrlRef.current = animate(selectScaleMV, 1, {
+        type: 'spring',
+        stiffness: 460,
+        damping: 16,
+        mass: 0.65,
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isSelected, shouldReduceMotion, selectScaleMV]);
+
+  const staggerDelay = shouldReduceMotion ? 0 : Math.min(index, 14) * 0.028;
+
+  const safetyTextClass =
+    pkg.safety === 'safe'
+      ? 'text-emerald-400'
+      : pkg.safety === 'caution'
+      ? 'text-amber-300'
+      : 'text-red-400 font-semibold';
+
+  return (
+    <motion.div
+      layout
+      initial={
+        shouldReduceMotion ? false : { opacity: 0, y: 14, scale: 0.985 }
+      }
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{
+        layout: PACKAGE_LIST_LAYOUT_SPRING,
+        opacity: {
+          duration: shouldReduceMotion ? 0 : 0.22,
+          delay: staggerDelay,
+        },
+        y: {
+          ...PACKAGE_CARD_SPRING,
+          delay: staggerDelay,
+        },
+        scale: {
+          ...PACKAGE_CARD_SPRING,
+          delay: staggerDelay,
+        },
+      }}
+      whileHover={
+        shouldReduceMotion
+          ? undefined
+          : {
+              y: -2.5,
+              scale: 1.006,
+              transition: PACKAGE_HOVER_SPRING,
+            }
+      }
+      whileTap={
+        shouldReduceMotion || isCriticalBlocked
+          ? undefined
+          : {
+              scale: 0.995,
+              transition: { type: 'spring', stiffness: 560, damping: 28 },
+            }
+      }
+      className="group will-change-transform"
+    >
+      <motion.div
+        style={{ scale: selectScaleMV, transformOrigin: 'center' }}
+        className={`relative overflow-hidden px-4 sm:px-5 py-3.5 rounded-xl border transition-[border-color,background-color,box-shadow] duration-200 ${
+          isSelected
+            ? 'border-amber-400/55 bg-amber-400/[0.075] shadow-[0_8px_24px_-12px_rgba(251,191,36,0.32)]'
+            : 'border-slate-800/85 bg-[#0D1018] hover:border-slate-600/90 hover:bg-slate-800/35 hover:shadow-[0_10px_24px_-14px_rgba(15,23,42,0.85)]'
+        }`}
+      >
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-amber-400/75 to-transparent transition-opacity duration-200 ${
+            isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-70'
+          }`}
+        />
+
+        <motion.span
+          aria-hidden="true"
+          initial={false}
+          animate={{
+            scaleY: isSelected ? 1 : 0,
+            opacity: isSelected ? 1 : 0,
+          }}
+          transition={
+            shouldReduceMotion ? { duration: 0 } : PACKAGE_CHECK_SPRING
+          }
+          className="pointer-events-none absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-r-full bg-amber-400 origin-center"
+        />
+
+        {!shouldReduceMotion && selectPulseNonce > 0 && (
+          <motion.span
+            key={`sel-ring-${selectPulseNonce}`}
+            aria-hidden="true"
+            initial={{ opacity: 0.72, scale: 0.99 }}
+            animate={{ opacity: 0, scale: 1.012 }}
+            transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
+            className={`pointer-events-none absolute inset-0 rounded-[inherit] border ${
+              lastSelectAction === 'select'
+                ? 'border-amber-400/80'
+                : 'border-slate-400/50'
+            }`}
+          />
+        )}
+
+        <div className="relative z-10 flex items-start gap-3.5">
+          <div className="pt-0.5 shrink-0">
+            <label
+              className={`relative inline-flex items-center justify-center ${
+                isCriticalBlocked ? 'cursor-not-allowed' : 'cursor-pointer'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={isSelected}
+                disabled={isCriticalBlocked}
+                onChange={() => onToggle(pkg.id)}
+                aria-label={`Pilih ${pkg.name}`}
+                className="peer sr-only"
+              />
+              <motion.span
+                whileHover={
+                  shouldReduceMotion || isCriticalBlocked
+                    ? undefined
+                    : { scale: 1.12 }
+                }
+                whileTap={
+                  shouldReduceMotion || isCriticalBlocked
+                    ? undefined
+                    : { scale: 0.86 }
+                }
+                transition={PACKAGE_CHECK_SPRING}
+                className={`inline-flex items-center justify-center w-4 h-4 rounded border transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-amber-400 peer-focus-visible:ring-offset-1 peer-focus-visible:ring-offset-[#0D1018] ${
+                  isCriticalBlocked
+                    ? 'border-slate-700 bg-[#0B0E15] opacity-35'
+                    : isSelected
+                    ? 'border-amber-400 bg-amber-400 text-slate-950 shadow-[0_0_10px_-2px_rgba(251,191,36,0.65)]'
+                    : 'border-slate-600 bg-[#0B0E15] group-hover:border-amber-400/60'
+                }`}
+              >
+                <AnimatePresence initial={false}>
+                  {isSelected && (
+                    <motion.span
+                      key="check-icon"
+                      initial={
+                        shouldReduceMotion
+                          ? false
+                          : { scale: 0.35, opacity: 0 }
+                      }
+                      animate={{ scale: 1, opacity: 1 }}
+                      exit={
+                        shouldReduceMotion
+                          ? undefined
+                          : { scale: 0.35, opacity: 0 }
+                      }
+                      transition={PACKAGE_CHECK_SPRING}
+                      className="inline-flex items-center justify-center"
+                    >
+                      <Check className="w-3 h-3 stroke-[3]" />
+                    </motion.span>
+                  )}
+                </AnimatePresence>
+              </motion.span>
+            </label>
+          </div>
+
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
+              <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!isCriticalBlocked) {
+                      onToggle(pkg.id);
+                    }
+                  }}
+                  className={`text-sm font-semibold text-left transition-colors ${
+                    isCriticalBlocked
+                      ? 'text-slate-100 cursor-default'
+                      : isSelected
+                      ? 'text-amber-200 cursor-pointer hover:text-amber-100'
+                      : 'text-slate-100 cursor-pointer hover:text-amber-300'
+                  }`}
+                >
+                  {pkg.name}
+                </button>
+                <code className="text-xs font-mono text-slate-400 break-all">
+                  {pkg.id}
+                </code>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {isUsbConnected && pkg.safety !== 'critical' && (
+                  <motion.button
+                    type="button"
+                    whileHover={
+                      shouldReduceMotion ? undefined : { y: -1, scale: 1.03 }
+                    }
+                    whileTap={
+                      shouldReduceMotion ? undefined : { scale: 0.96 }
+                    }
+                    transition={TAB_INTERACTION_SPRING}
+                    onClick={() =>
+                      hasLocalBackup && isInstalledOnDevice === false
+                        ? onRestoreSingle(pkg.id)
+                        : onBackupSingle(pkg)
+                    }
+                    disabled={isExecuting}
+                    title={
+                      hasLocalBackup && isInstalledOnDevice === false
+                        ? 'Pulihkan APK dari cadangan lokal ke HP'
+                        : 'Cadangkan file APK ke memori lokal'
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-200 hover:text-slate-50 border border-slate-700 rounded-md bg-[#0B0E15] hover:border-amber-400/70 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {hasLocalBackup && isInstalledOnDevice === false ? (
+                      <>
+                        <RotateCcw className="w-3 h-3 text-emerald-400" />
+                        <span>Pulihkan APK</span>
+                      </>
+                    ) : (
+                      <>
+                        <Archive className="w-3 h-3 text-amber-400" />
+                        <span>Backup APK</span>
+                      </>
+                    )}
+                  </motion.button>
+                )}
+                <motion.button
+                  type="button"
+                  whileHover={
+                    shouldReduceMotion ? undefined : { y: -1, scale: 1.03 }
+                  }
+                  whileTap={shouldReduceMotion ? undefined : { scale: 0.96 }}
+                  transition={TAB_INTERACTION_SPRING}
+                  onClick={() => onCopyRow(pkg.id)}
+                  title="Salin perintah ADB untuk paket ini"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-300 hover:text-slate-50 border border-slate-700 rounded-md bg-[#0B0E15] hover:border-slate-500 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {copied ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-400" />
+                      <span>Tersalin</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" />
+                      <span>Salin</span>
+                    </>
+                  )}
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileHover={shouldReduceMotion ? undefined : { scale: 1.1 }}
+                  whileTap={shouldReduceMotion ? undefined : { scale: 0.9 }}
+                  transition={TAB_INTERACTION_SPRING}
+                  onClick={() => onToggleExpand(pkg.id)}
+                  aria-expanded={isExpanded}
+                  aria-label={`Detail ${pkg.name}`}
+                  className="p-1 text-slate-400 hover:text-slate-100 rounded-md cursor-pointer"
+                >
+                  <motion.span
+                    animate={{ rotate: isExpanded ? 180 : 0 }}
+                    transition={
+                      shouldReduceMotion ? { duration: 0 } : PACKAGE_CHECK_SPRING
+                    }
+                    className="inline-flex items-center justify-center"
+                  >
+                    <ChevronDown className="w-4 h-4" />
+                  </motion.span>
+                </motion.button>
+              </div>
+            </div>
+
+            {/* Unboxed Metadata Line (Zero-Pill Discipline) */}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400 mt-1">
+              <span>{CATEGORY_LABELS[pkg.category]}</span>
+              <span aria-hidden="true">·</span>
+              <span className={safetyTextClass}>
+                {SAFETY_LABELS[pkg.safety]}
+              </span>
+              {pkg.ramImpactMb > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums text-slate-300">
+                    ~{pkg.ramImpactMb} MB RAM
+                  </span>
+                </>
+              )}
+              {isInstalledOnDevice !== null && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span
+                    className={
+                      isInstalledOnDevice
+                        ? 'text-slate-200 font-medium'
+                        : 'text-slate-500'
+                    }
+                  >
+                    {isInstalledOnDevice
+                      ? 'Terpasang di HP'
+                      : 'Tidak terpasang'}
+                  </span>
+                </>
+              )}
+              {hasLocalBackup && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-amber-300 font-medium">
+                    APK Dicadangkan
+                  </span>
+                </>
+              )}
+            </div>
+
+            <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
+              {pkg.description}
+            </p>
+
+            <AnimatePresence initial={false}>
+              {(isExpanded || pkg.safety === 'critical') && pkg.sideEffect && (
+                <motion.div
+                  key="side-effect"
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                  className="overflow-hidden"
+                >
+                  <div
+                    className={`mt-2.5 text-xs leading-relaxed p-2.5 rounded-lg border ${
+                      pkg.safety === 'critical'
+                        ? 'bg-red-950/40 border-red-900/70 text-red-200'
+                        : 'bg-amber-950/30 border-amber-800/60 text-amber-200'
+                    }`}
+                  >
+                    <span className="font-semibold">Catatan: </span>
+                    {pkg.sideEffect}
+                  </div>
+                </motion.div>
+              )}
+
+              {isExpanded && (
+                <motion.div
+                  key="adb-cmd"
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                  className="overflow-hidden"
+                >
+                  <div className="mt-2.5 p-2.5 bg-[#07090D] border border-slate-800 text-amber-300 rounded-lg text-[11px] font-mono overflow-x-auto">
+                    {buildAdbCommand(pkg.id, mode)}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        </div>
+      </motion.div>
+    </motion.div>
+  );
 };
 
 export const PackageManager: React.FC<PackageManagerProps> = ({
@@ -1183,19 +1647,38 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
                   b.id !== 'all' &&
                   deviceInfo.detectedBrandId === b.id;
                 return (
-                  <button
+                  <motion.button
                     key={b.id}
                     type="button"
+                    whileHover={
+                      shouldReduceMotion
+                        ? undefined
+                        : { y: -1.5, scale: 1.03, transition: TAB_INTERACTION_SPRING }
+                    }
+                    whileTap={
+                      shouldReduceMotion
+                        ? undefined
+                        : { scale: 0.96, y: 0, transition: TAB_INTERACTION_SPRING }
+                    }
                     onClick={() => setBrandFilter(b.id)}
-                    className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`relative px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                       active
-                        ? 'bg-sky-400 text-slate-950 font-semibold'
-                        : 'bg-[#0B0E15] text-slate-300 hover:text-slate-100 border border-slate-800'
+                        ? 'text-slate-950 font-semibold'
+                        : 'bg-[#0B0E15] text-slate-300 hover:text-slate-100 border border-slate-800 hover:border-slate-700'
                     }`}
                   >
-                    {b.shortLabel}
-                    {isDetected ? ' (HP Anda)' : ''}
-                  </button>
+                    {active && (
+                      <motion.span
+                        layoutId={`pkg-brand-pill-${filterGroupId}`}
+                        transition={PACKAGE_LIST_LAYOUT_SPRING}
+                        className="absolute inset-0 rounded-md bg-sky-400"
+                      />
+                    )}
+                    <span className="relative z-10">
+                      {b.shortLabel}
+                      {isDetected ? ' (HP Anda)' : ''}
+                    </span>
+                  </motion.button>
                 );
               })}
             </div>
@@ -1206,8 +1689,11 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
             <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
               <span>Filter Kategori Bloatware</span>
               {(category !== 'all' || search.trim() !== '' || onlyInstalled) && (
-                <button
+                <motion.button
                   type="button"
+                  whileHover={shouldReduceMotion ? undefined : { scale: 1.03 }}
+                  whileTap={shouldReduceMotion ? undefined : { scale: 0.96 }}
+                  transition={TAB_INTERACTION_SPRING}
                   onClick={() => {
                     setCategory('all');
                     setSearch('');
@@ -1216,13 +1702,13 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
                   className="text-amber-300 hover:text-amber-200 underline underline-offset-2 cursor-pointer"
                 >
                   Reset filter ({filteredPackages.length} tampil)
-                </button>
+                </motion.button>
               )}
             </div>
             <div
               role="tablist"
               aria-label="Filter kategori bloatware"
-              className="flex items-center gap-1.5 overflow-x-auto pb-1"
+              className="flex items-center gap-1.5 overflow-x-auto py-1"
             >
               {CATEGORY_TABS.map((tab) => {
                 const active = category === tab.id;
@@ -1241,11 +1727,21 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
                     : 'text-slate-950 font-semibold';
 
                 return (
-                  <button
+                  <motion.button
                     key={tab.id}
                     type="button"
                     role="tab"
                     aria-selected={active}
+                    whileHover={
+                      shouldReduceMotion
+                        ? undefined
+                        : { y: -1.5, scale: 1.03, transition: TAB_INTERACTION_SPRING }
+                    }
+                    whileTap={
+                      shouldReduceMotion
+                        ? undefined
+                        : { scale: 0.95, y: 0, transition: TAB_INTERACTION_SPRING }
+                    }
                     onClick={() => setCategory(tab.id)}
                     className={`relative inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
                       active
@@ -1257,7 +1753,7 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
                       <motion.span
                         layoutId={`pkg-cat-pill-${filterGroupId}`}
                         transition={PACKAGE_LIST_LAYOUT_SPRING}
-                        className={`absolute inset-0 rounded-md ${activePillBg}`}
+                        className={`absolute inset-0 rounded-md ${activePillBg} shadow-[0_4px_14px_-4px_rgba(251,191,36,0.45)]`}
                       />
                     )}
                     {tab.id === 'critical' && !active && (
@@ -1267,7 +1763,13 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
                       />
                     )}
                     <span className="relative z-10">{tabLabel}</span>
-                    <span
+                    <motion.span
+                      animate={
+                        shouldReduceMotion
+                          ? undefined
+                          : { scale: active ? 1.08 : 1 }
+                      }
+                      transition={PACKAGE_CHECK_SPRING}
                       className={`relative z-10 font-mono text-[10px] tabular-nums px-1.5 py-0.2 rounded ${
                         active
                           ? tab.id === 'critical'
@@ -1277,8 +1779,8 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
                       }`}
                     >
                       {tabCount}
-                    </span>
-                  </button>
+                    </motion.span>
+                  </motion.button>
                 );
               })}
             </div>
@@ -1332,263 +1834,35 @@ export const PackageManager: React.FC<PackageManagerProps> = ({
               layout="position"
               className="p-3 sm:p-4 space-y-2.5 bg-[#090B10]/45"
             >
-              {filteredPackages.map((pkg, index) => {
-                const isSelected = selectedSet.has(pkg.id);
-                const isCriticalBlocked =
-                  pkg.safety === 'critical' && mode !== 'restore';
-                const isExpanded = expandedId === pkg.id;
-                const isInstalledOnDevice = installedPackages
-                  ? installedPackages.has(pkg.id)
-                  : null;
-                const hasLocalBackup = backedUpIds.has(pkg.id);
-                const staggerDelay = shouldReduceMotion
-                  ? 0
-                  : Math.min(index, 14) * 0.028;
-
-                const safetyTextClass =
-                  pkg.safety === 'safe'
-                    ? 'text-emerald-400'
-                    : pkg.safety === 'caution'
-                    ? 'text-amber-300'
-                    : 'text-red-400 font-semibold';
-
-                return (
-                  <motion.div
-                    key={pkg.id}
-                    layout
-                    initial={
-                      shouldReduceMotion
-                        ? false
-                        : { opacity: 0, y: 14, scale: 0.985 }
-                    }
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    transition={{
-                      layout: PACKAGE_LIST_LAYOUT_SPRING,
-                      opacity: {
-                        duration: shouldReduceMotion ? 0 : 0.22,
-                        delay: staggerDelay,
-                      },
-                      y: {
-                        ...PACKAGE_CARD_SPRING,
-                        delay: staggerDelay,
-                      },
-                      scale: {
-                        ...PACKAGE_CARD_SPRING,
-                        delay: staggerDelay,
-                      },
-                    }}
-                    whileHover={
-                      shouldReduceMotion
-                        ? undefined
-                        : {
-                            y: -1,
-                            transition: {
-                              type: 'spring',
-                              stiffness: 460,
-                              damping: 26,
-                            },
-                          }
-                    }
-                    className={`px-4 sm:px-5 py-3.5 rounded-xl border transition-colors ${
-                      isSelected
-                        ? 'border-amber-400/50 bg-amber-400/[0.06]'
-                        : 'border-slate-800/85 bg-[#0D1018] hover:border-slate-700 hover:bg-slate-800/35'
-                    }`}
-                  >
-                    <div className="flex items-start gap-3.5">
-                      <div className="pt-0.5 shrink-0">
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          disabled={isCriticalBlocked}
-                          onChange={() => {
-                            setActivePreset(null);
-                            onTogglePackage(pkg.id);
-                          }}
-                          aria-label={`Pilih ${pkg.name}`}
-                          className="w-4 h-4 rounded border-slate-600 bg-[#0B0E15] accent-amber-400 focus:ring-amber-400 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
-                        />
-                      </div>
-
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
-                          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (!isCriticalBlocked) {
-                                  setActivePreset(null);
-                                  onTogglePackage(pkg.id);
-                                }
-                              }}
-                              className={`text-sm font-semibold text-slate-100 text-left ${
-                                isCriticalBlocked
-                                  ? 'cursor-default'
-                                  : 'cursor-pointer hover:text-amber-300 transition-colors'
-                              }`}
-                            >
-                              {pkg.name}
-                            </button>
-                            <code className="text-xs font-mono text-slate-400 break-all">
-                              {pkg.id}
-                            </code>
-                          </div>
-
-                          <div className="flex items-center gap-2 shrink-0">
-                            {isUsbConnected && pkg.safety !== 'critical' && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  hasLocalBackup && isInstalledOnDevice === false
-                                    ? onRestoreSinglePackage(pkg.id)
-                                    : onBackupSinglePackage(pkg)
-                                }
-                                disabled={isExecuting}
-                                title={
-                                  hasLocalBackup && isInstalledOnDevice === false
-                                    ? 'Pulihkan APK dari cadangan lokal ke HP'
-                                    : 'Cadangkan file APK ke memori lokal'
-                                }
-                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-200 hover:text-slate-50 border border-slate-700 rounded-md bg-[#0B0E15] hover:border-amber-400/70 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
-                              >
-                                {hasLocalBackup && isInstalledOnDevice === false ? (
-                                  <>
-                                    <RotateCcw className="w-3 h-3 text-emerald-400" />
-                                    <span>Pulihkan APK</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <Archive className="w-3 h-3 text-amber-400" />
-                                    <span>Backup APK</span>
-                                  </>
-                                )}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => handleCopyRow(pkg.id)}
-                              title="Salin perintah ADB untuk paket ini"
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-300 hover:text-slate-50 border border-slate-700 rounded-md bg-[#0B0E15] hover:border-slate-500 transition-colors cursor-pointer whitespace-nowrap"
-                            >
-                              {copiedId === pkg.id ? (
-                                <>
-                                  <Check className="w-3 h-3 text-emerald-400" />
-                                  <span>Tersalin</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="w-3 h-3" />
-                                  <span>Salin</span>
-                                </>
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setExpandedId(isExpanded ? null : pkg.id)
-                              }
-                              aria-expanded={isExpanded}
-                              aria-label={`Detail ${pkg.name}`}
-                              className="p-1 text-slate-400 hover:text-slate-100 rounded-md cursor-pointer"
-                            >
-                              {isExpanded ? (
-                                <ChevronUp className="w-4 h-4" />
-                              ) : (
-                                <ChevronDown className="w-4 h-4" />
-                              )}
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Unboxed Metadata Line (Zero-Pill Discipline) */}
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400 mt-1">
-                          <span>{CATEGORY_LABELS[pkg.category]}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className={safetyTextClass}>
-                            {SAFETY_LABELS[pkg.safety]}
-                          </span>
-                          {pkg.ramImpactMb > 0 && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="tabular-nums text-slate-300">
-                                ~{pkg.ramImpactMb} MB RAM
-                              </span>
-                            </>
-                          )}
-                          {isInstalledOnDevice !== null && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span
-                                className={
-                                  isInstalledOnDevice
-                                    ? 'text-slate-200 font-medium'
-                                    : 'text-slate-500'
-                                }
-                              >
-                                {isInstalledOnDevice
-                                  ? 'Terpasang di HP'
-                                  : 'Tidak terpasang'}
-                              </span>
-                            </>
-                          )}
-                          {hasLocalBackup && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="text-amber-300 font-medium">
-                                APK Dicadangkan
-                              </span>
-                            </>
-                          )}
-                        </div>
-
-                        <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
-                          {pkg.description}
-                        </p>
-
-                        <AnimatePresence initial={false}>
-                          {(isExpanded || pkg.safety === 'critical') &&
-                            pkg.sideEffect && (
-                              <motion.div
-                                key="side-effect"
-                                initial={{ opacity: 0, height: 0 }}
-                                animate={{ opacity: 1, height: 'auto' }}
-                                exit={{ opacity: 0, height: 0 }}
-                                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                                className="overflow-hidden"
-                              >
-                                <div
-                                  className={`mt-2.5 text-xs leading-relaxed p-2.5 rounded-lg border ${
-                                    pkg.safety === 'critical'
-                                      ? 'bg-red-950/40 border-red-900/70 text-red-200'
-                                      : 'bg-amber-950/30 border-amber-800/60 text-amber-200'
-                                  }`}
-                                >
-                                  <span className="font-semibold">Catatan: </span>
-                                  {pkg.sideEffect}
-                                </div>
-                              </motion.div>
-                            )}
-
-                          {isExpanded && (
-                            <motion.div
-                              key="adb-cmd"
-                              initial={{ opacity: 0, height: 0 }}
-                              animate={{ opacity: 1, height: 'auto' }}
-                              exit={{ opacity: 0, height: 0 }}
-                              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                              className="overflow-hidden"
-                            >
-                              <div className="mt-2.5 p-2.5 bg-[#07090D] border border-slate-800 text-amber-300 rounded-lg text-[11px] font-mono overflow-x-auto">
-                                {buildAdbCommand(pkg.id, mode)}
-                              </div>
-                            </motion.div>
-                          )}
-                        </AnimatePresence>
-                      </div>
-                    </div>
-                  </motion.div>
-                );
-              })}
+              {filteredPackages.map((pkg, index) => (
+                <PackageListCard
+                  key={pkg.id}
+                  pkg={pkg}
+                  index={index}
+                  isSelected={selectedSet.has(pkg.id)}
+                  isCriticalBlocked={pkg.safety === 'critical' && mode !== 'restore'}
+                  isExpanded={expandedId === pkg.id}
+                  isInstalledOnDevice={
+                    installedPackages ? installedPackages.has(pkg.id) : null
+                  }
+                  hasLocalBackup={backedUpIds.has(pkg.id)}
+                  isUsbConnected={isUsbConnected}
+                  isExecuting={isExecuting}
+                  copied={copiedId === pkg.id}
+                  mode={mode}
+                  shouldReduceMotion={shouldReduceMotion}
+                  onToggle={(id) => {
+                    setActivePreset(null);
+                    onTogglePackage(id);
+                  }}
+                  onCopyRow={handleCopyRow}
+                  onToggleExpand={(id) =>
+                    setExpandedId((prev) => (prev === id ? null : id))
+                  }
+                  onBackupSingle={onBackupSinglePackage}
+                  onRestoreSingle={onRestoreSinglePackage}
+                />
+              ))}
             </motion.div>
           )}
         </LayoutGroup>

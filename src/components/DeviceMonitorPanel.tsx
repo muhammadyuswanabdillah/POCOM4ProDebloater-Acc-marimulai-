@@ -1,5 +1,15 @@
 import React from 'react';
-import { motion, MotionConfig } from 'motion/react';
+import { motion, MotionConfig, useReducedMotion } from 'motion/react';
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import {
   Activity,
   BatteryCharging,
@@ -211,6 +221,8 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
 }) => {
   const { confirmAction, notifyQuickProcess } = useProcessNotification();
   const { settings: pulseSettings } = useThermalPulseSettings();
+  const shouldReduceMotion = Boolean(useReducedMotion());
+  const monitorBatteryChartId = React.useId().replace(/:/g, '');
   const [isLiveHealth, setIsLiveHealth] = React.useState(false);
   const [healthPollIntervalMs, setHealthPollIntervalMs] = React.useState<number>(
     () => loadSavedPollIntervalMs(HEALTH_POLL_STORAGE_KEY, 3000, 500, 30000)
@@ -834,149 +846,489 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
       </div>
 
       {/* Audit Kesehatan Baterai & Siklus Pengisian */}
-      <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-800/80">
-          <div>
-            <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-              <Battery className="w-4 h-4 text-emerald-400" />
-              <span>Audit Kesehatan Baterai &amp; Siklus Pengisian</span>
-            </div>
-            <p className="text-xs text-slate-400 mt-1">
-              Menghitung estimasi kesehatan kapasitas asli sel baterai perangkat Android Anda terhadap kapasitas desain pabrik, jumlah siklus cas, daya masuk/keluar, serta aplikasi paling rakus baterai.
-            </p>
-          </div>
-          <button
-            type="button"
-            disabled={isExecuting}
-            onClick={onScanBatteryDiagnostics}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-400 text-slate-950 hover:bg-emerald-300 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap self-start sm:self-auto"
+      {(() => {
+        const latestCharge =
+          chargingSample ??
+          (chargingHistory.length > 0
+            ? chargingHistory[chargingHistory.length - 1]
+            : null);
+        const diagCharging = Boolean(
+          latestCharge?.isCharging ||
+            (batteryDiagnostics?.statusText ?? '')
+              .toLowerCase()
+              .includes('charging') ||
+            (batteryDiagnostics?.statusText ?? '')
+              .toLowerCase()
+              .includes('mengisi')
+        );
+        const diagFastCharging = Boolean(
+          latestCharge?.isFastCharging || batteryDiagnostics?.isFastCharging
+        );
+        const diagTemp =
+          latestCharge?.batteryTempC ??
+          batteryDiagnostics?.temperatureC ??
+          metrics?.batteryTempC ??
+          null;
+        const diagWarm = diagTemp !== null && diagTemp >= 40;
+        const diagPulseActive = diagCharging || diagFastCharging || diagWarm;
+
+        const miniWattData = chargingHistory
+          .filter(
+            (s) => typeof s.wattageW === 'number' && Number.isFinite(s.wattageW)
+          )
+          .slice(-28)
+          .map((s, idx) => ({
+            idx: idx + 1,
+            time: s.timestamp,
+            wattageW: Math.max(0, Math.round((s.wattageW ?? 0) * 10) / 10),
+            currentMa: s.currentMa !== null ? Math.abs(s.currentMa) : null,
+            voltageV:
+              s.voltageMv !== null
+                ? Math.round((s.voltageMv / 1000) * 100) / 100
+                : null,
+          }));
+        const miniWattPeak =
+          miniWattData.length > 0
+            ? Math.max(...miniWattData.map((d) => d.wattageW))
+            : null;
+        const miniWattAvg =
+          miniWattData.length > 0
+            ? Math.round(
+                (miniWattData.reduce((a, b) => a + b.wattageW, 0) /
+                  miniWattData.length) *
+                  10
+              ) / 10
+            : null;
+        const miniWattAxisMax =
+          miniWattPeak !== null && miniWattPeak > 34
+            ? Math.ceil(miniWattPeak + 4)
+            : miniWattPeak !== null && miniWattPeak > 20
+            ? 36
+            : 22;
+        const miniGradId = `monitor-diag-watt-${monitorBatteryChartId}`;
+
+        return (
+          <div
+            className={`relative overflow-hidden border bg-[#0D1018] rounded-xl p-5 space-y-4 transition-colors duration-300 ${
+              diagWarm
+                ? 'border-red-500/45 shadow-[0_0_26px_-14px_rgba(248,113,113,0.45)]'
+                : diagFastCharging
+                ? 'border-amber-400/40 shadow-[0_0_26px_-14px_rgba(251,191,36,0.35)]'
+                : diagCharging
+                ? 'border-emerald-500/40 shadow-[0_0_24px_-14px_rgba(52,211,153,0.32)]'
+                : 'border-slate-800'
+            }`}
           >
-            <Zap className="w-3.5 h-3.5" />
-            <span>Audit Baterai Detail</span>
-          </button>
-        </div>
+            {diagPulseActive && !shouldReduceMotion && (
+              <>
+                <motion.div
+                  aria-hidden="true"
+                  animate={{ opacity: [0.14, 0.38, 0.14], scale: [0.97, 1.04, 0.97] }}
+                  transition={{
+                    duration: diagFastCharging || diagWarm ? 2.0 : 3.0,
+                    repeat: Infinity,
+                    ease: 'easeInOut',
+                  }}
+                  className={`pointer-events-none absolute -top-24 right-10 h-44 w-64 rounded-full blur-3xl ${
+                    diagWarm
+                      ? 'bg-red-500/15'
+                      : diagFastCharging
+                      ? 'bg-amber-400/15'
+                      : 'bg-emerald-400/15'
+                  }`}
+                />
+                <motion.div
+                  aria-hidden="true"
+                  animate={{ opacity: [0.35, 0.95, 0.35] }}
+                  transition={{
+                    duration: diagFastCharging || diagWarm ? 1.8 : 2.8,
+                    repeat: Infinity,
+                    ease: 'easeInOut',
+                  }}
+                  className={`pointer-events-none absolute inset-x-0 top-0 h-[1.5px] bg-gradient-to-r from-transparent ${
+                    diagWarm
+                      ? 'via-red-400/80'
+                      : diagFastCharging
+                      ? 'via-amber-400/80'
+                      : 'via-emerald-400/80'
+                  } to-transparent`}
+                />
+              </>
+            )}
 
-        {!batteryDiagnostics ? (
-          <div className="py-5 text-center text-xs text-slate-400">
-            Klik &ldquo;Audit Baterai Detail&rdquo; untuk membaca sensor kernel baterai, siklus cas, estimasi mAh tersisa, dan daftar penguras baterai teratas.
-          </div>
-        ) : (
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.26, delay: 0, ease: [0.16, 1, 0.3, 1] }}
-                whileHover={{
-                  y: -3,
-                  scale: 1.012,
-                  transition: { type: 'spring', stiffness: 420, damping: 26 },
-                }}
-                whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
-                className="group relative overflow-hidden p-3.5 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-1 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-emerald-500/45 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(16,185,129,0.22)]"
+            <div className="relative flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-800/80">
+              <div>
+                <div className="flex flex-wrap items-center gap-2 text-sm font-semibold text-slate-100">
+                  <Battery className="w-4 h-4 text-emerald-400" />
+                  <span>Audit Kesehatan Baterai &amp; Siklus Pengisian</span>
+                  <TelemetryStatBadge
+                    accent={
+                      diagWarm
+                        ? 'red'
+                        : diagFastCharging
+                        ? 'amber'
+                        : diagCharging
+                        ? 'emerald'
+                        : batteryDiagnostics
+                        ? 'sky'
+                        : 'slate'
+                    }
+                    pulse={diagPulseActive}
+                    pulseSpeed={diagWarm || diagFastCharging ? 'fast' : 'normal'}
+                  >
+                    <span>
+                      {diagWarm
+                        ? `Suhu Tinggi · ${diagTemp?.toFixed(1)}°C`
+                        : diagFastCharging
+                        ? 'Fast Charging Aktif'
+                        : diagCharging
+                        ? 'Mengisi Daya'
+                        : batteryDiagnostics
+                        ? 'Sensor Terkalibrasi'
+                        : 'Siap Audit'}
+                    </span>
+                  </TelemetryStatBadge>
+                </div>
+                <p className="text-xs text-slate-400 mt-1">
+                  Menghitung estimasi kesehatan kapasitas asli sel baterai perangkat Android Anda terhadap kapasitas desain pabrik, jumlah siklus cas, daya masuk/keluar, serta aplikasi paling rakus baterai.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isExecuting}
+                onClick={onScanBatteryDiagnostics}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-400 text-slate-950 hover:bg-emerald-300 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap self-start sm:self-auto"
               >
-                <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-emerald-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-                <div className="text-[11px] text-slate-400">
-                  Estimasi Kesehatan Kapasitas
-                </div>
-                <div className="text-xl font-display font-bold text-emerald-400 tabular-nums transition-colors duration-200 group-hover:text-emerald-300">
-                  {batteryDiagnostics.healthPercent !== null
-                    ? `${batteryDiagnostics.healthPercent}%`
-                    : batteryDiagnostics.healthText}
-                </div>
-                <div className="text-[11px] text-slate-400 tabular-nums">
-                  {batteryDiagnostics.estimatedFullMah !== null
-                    ? `~${batteryDiagnostics.estimatedFullMah.toLocaleString('id-ID')} / ${batteryDiagnostics.designCapacityMah.toLocaleString('id-ID')} mAh`
-                    : `Desain: ${batteryDiagnostics.designCapacityMah.toLocaleString('id-ID')} mAh`}
-                </div>
-              </motion.div>
-
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.26, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
-                whileHover={{
-                  y: -3,
-                  scale: 1.012,
-                  transition: { type: 'spring', stiffness: 420, damping: 26 },
-                }}
-                whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
-                className="group relative overflow-hidden p-3.5 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-1 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-slate-600/80 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(148,163,184,0.18)]"
-              >
-                <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-slate-300/60 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-                <div className="text-[11px] text-slate-400">
-                  Siklus Pengisian (Cycle)
-                </div>
-                <div className="text-xl font-display font-bold text-slate-50 tabular-nums transition-colors duration-200 group-hover:text-white">
-                  {batteryDiagnostics.cycleCount !== null
-                    ? `${batteryDiagnostics.cycleCount}x`
-                    : 'Tidak Diekspos'}
-                </div>
-                <div className="text-[11px] text-slate-400">
-                  Teknologi: {batteryDiagnostics.technology}
-                </div>
-              </motion.div>
-
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.26, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
-                whileHover={{
-                  y: -3,
-                  scale: 1.012,
-                  transition: { type: 'spring', stiffness: 420, damping: 26 },
-                }}
-                whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
-                className="group relative overflow-hidden p-3.5 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-1 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-amber-400/50 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(245,158,11,0.22)]"
-              >
-                <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-amber-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-                <div className="text-[11px] text-slate-400">
-                  Arus &amp; Daya Saat Ini
-                </div>
-                <div className="text-xl font-display font-bold text-amber-300 tabular-nums transition-colors duration-200 group-hover:text-amber-200">
-                  {batteryDiagnostics.currentMa !== null
-                    ? `${batteryDiagnostics.currentMa} mA`
-                    : '-'}
-                </div>
-                <div className="text-[11px] text-slate-400 tabular-nums">
-                  {batteryDiagnostics.wattageW !== null
-                    ? `${batteryDiagnostics.wattageW.toFixed(1)} W`
-                    : '-'}
-                  {batteryDiagnostics.voltageMv
-                    ? ` · ${(batteryDiagnostics.voltageMv / 1000).toFixed(2)}V`
-                    : ''}
-                </div>
-              </motion.div>
-
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.26, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
-                whileHover={{
-                  y: -3,
-                  scale: 1.012,
-                  transition: { type: 'spring', stiffness: 420, damping: 26 },
-                }}
-                whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
-                className="group relative overflow-hidden p-3.5 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-1 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-sky-400/50 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(56,189,248,0.2)]"
-              >
-                <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-sky-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-                <div className="text-[11px] text-slate-400">
-                  Muatan Tersimpan &amp; Suhu
-                </div>
-                <div className="text-xl font-display font-bold text-slate-50 tabular-nums transition-colors duration-200 group-hover:text-white">
-                  {batteryDiagnostics.chargeCounterMah !== null
-                    ? `${batteryDiagnostics.chargeCounterMah.toLocaleString('id-ID')} mAh`
-                    : `${batteryDiagnostics.level ?? '-'}%`}
-                </div>
-                <div className="text-[11px] text-slate-400 tabular-nums">
-                  {batteryDiagnostics.statusText} ·{' '}
-                  {batteryDiagnostics.temperatureC !== null
-                    ? `${batteryDiagnostics.temperatureC.toFixed(1)} °C`
-                    : '-'}
-                </div>
-              </motion.div>
+                <Zap className="w-3.5 h-3.5" />
+                <span>Audit Baterai Detail</span>
+              </button>
             </div>
+
+            {!batteryDiagnostics ? (
+              <div className="py-5 text-center text-xs text-slate-400">
+                Klik &ldquo;Audit Baterai Detail&rdquo; untuk membaca sensor kernel baterai, siklus cas, estimasi mAh tersisa, dan daftar penguras baterai teratas.
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <motion.div
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.26, delay: 0, ease: [0.16, 1, 0.3, 1] }}
+                    whileHover={{
+                      y: -3,
+                      scale: 1.012,
+                      transition: { type: 'spring', stiffness: 420, damping: 26 },
+                    }}
+                    whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+                    className="group relative overflow-hidden p-3.5 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-1 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-emerald-500/45 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(16,185,129,0.22)]"
+                  >
+                    <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-emerald-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+                    <div className="flex items-center justify-between gap-1.5 text-[11px] text-slate-400">
+                      <span className="inline-flex items-center gap-1.5">
+                        <PulsingIndicatorDot
+                          accent="emerald"
+                          pulse={batteryDiagnostics.healthPercent !== null}
+                          speed="slow"
+                        />
+                        <span>Estimasi Kesehatan Kapasitas</span>
+                      </span>
+                    </div>
+                    <div className="text-xl font-display font-bold text-emerald-400 tabular-nums transition-colors duration-200 group-hover:text-emerald-300">
+                      {batteryDiagnostics.healthPercent !== null ? (
+                        <NumberTicker
+                          value={batteryDiagnostics.healthPercent}
+                          suffix="%"
+                          highlightOnChange
+                        />
+                      ) : (
+                        batteryDiagnostics.healthText
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-400 tabular-nums">
+                      {batteryDiagnostics.estimatedFullMah !== null
+                        ? `~${batteryDiagnostics.estimatedFullMah.toLocaleString('id-ID')} / ${batteryDiagnostics.designCapacityMah.toLocaleString('id-ID')} mAh`
+                        : `Desain: ${batteryDiagnostics.designCapacityMah.toLocaleString('id-ID')} mAh`}
+                    </div>
+                  </motion.div>
+
+                  <motion.div
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.26, delay: 0.04, ease: [0.16, 1, 0.3, 1] }}
+                    whileHover={{
+                      y: -3,
+                      scale: 1.012,
+                      transition: { type: 'spring', stiffness: 420, damping: 26 },
+                    }}
+                    whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+                    className="group relative overflow-hidden p-3.5 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-1 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-slate-600/80 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(148,163,184,0.18)]"
+                  >
+                    <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-slate-300/60 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                      <PulsingIndicatorDot
+                        accent="sky"
+                        pulse={batteryDiagnostics.cycleCount !== null}
+                        speed="slow"
+                      />
+                      <span>Siklus Pengisian (Cycle)</span>
+                    </div>
+                    <div className="text-xl font-display font-bold text-slate-50 tabular-nums transition-colors duration-200 group-hover:text-white">
+                      {batteryDiagnostics.cycleCount !== null ? (
+                        <NumberTicker
+                          value={batteryDiagnostics.cycleCount}
+                          suffix="x"
+                          highlightOnChange
+                        />
+                      ) : (
+                        'Tidak Diekspos'
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      Teknologi: {batteryDiagnostics.technology}
+                    </div>
+                  </motion.div>
+
+                  <motion.div
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.26, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
+                    whileHover={{
+                      y: -3,
+                      scale: 1.012,
+                      transition: { type: 'spring', stiffness: 420, damping: 26 },
+                    }}
+                    whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+                    className={`group relative overflow-hidden p-3.5 rounded-lg bg-[#0B0E15] border space-y-1 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-amber-400/50 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(245,158,11,0.22)] ${
+                      diagFastCharging || diagCharging
+                        ? 'border-amber-400/45 shadow-[0_0_20px_-12px_rgba(251,191,36,0.48)]'
+                        : 'border-slate-800'
+                    }`}
+                  >
+                    {(diagCharging || diagFastCharging) && !shouldReduceMotion && (
+                      <motion.div
+                        aria-hidden="true"
+                        animate={{ opacity: [0.25, 0.9, 0.25] }}
+                        transition={{
+                          duration: diagFastCharging ? 1.5 : 2.4,
+                          repeat: Infinity,
+                          ease: 'easeInOut',
+                        }}
+                        className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-amber-400/85 to-transparent"
+                      />
+                    )}
+                    <div className="flex items-center justify-between gap-1.5 text-[11px] text-slate-400">
+                      <span className="inline-flex items-center gap-1.5">
+                        <PulsingIndicatorDot
+                          accent="amber"
+                          pulse={diagCharging || diagFastCharging}
+                          speed={diagFastCharging ? 'fast' : 'normal'}
+                        />
+                        <span>Arus &amp; Daya Saat Ini</span>
+                      </span>
+                    </div>
+                    <div className="text-xl font-display font-bold text-amber-300 tabular-nums transition-colors duration-200 group-hover:text-amber-200">
+                      {batteryDiagnostics.currentMa !== null ? (
+                        <SpringAnimatedNumber
+                          value={batteryDiagnostics.currentMa}
+                          decimals={0}
+                          locale={undefined}
+                          suffix=" mA"
+                        />
+                      ) : (
+                        '-'
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-400 tabular-nums">
+                      {batteryDiagnostics.wattageW !== null
+                        ? `${batteryDiagnostics.wattageW.toFixed(1)} W`
+                        : '-'}
+                      {batteryDiagnostics.voltageMv
+                        ? ` · ${(batteryDiagnostics.voltageMv / 1000).toFixed(2)}V`
+                        : ''}
+                    </div>
+                  </motion.div>
+
+                  <motion.div
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.26, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
+                    whileHover={{
+                      y: -3,
+                      scale: 1.012,
+                      transition: { type: 'spring', stiffness: 420, damping: 26 },
+                    }}
+                    whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
+                    className={`group relative overflow-hidden p-3.5 rounded-lg border space-y-1 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-sky-400/50 hover:bg-[#0E131C] hover:shadow-[0_12px_26px_-12px_rgba(56,189,248,0.2)] ${
+                      diagWarm
+                        ? 'border-red-500/55 bg-red-950/15 shadow-[0_0_20px_-12px_rgba(248,113,113,0.45)]'
+                        : 'border-slate-800 bg-[#0B0E15]'
+                    }`}
+                  >
+                    {diagWarm && !shouldReduceMotion && (
+                      <motion.div
+                        aria-hidden="true"
+                        animate={{ opacity: [0.3, 0.9, 0.3] }}
+                        transition={{
+                          duration: 1.4,
+                          repeat: Infinity,
+                          ease: 'easeInOut',
+                        }}
+                        className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-red-400/90 to-transparent"
+                      />
+                    )}
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                      <PulsingIndicatorDot
+                        accent={diagWarm ? 'red' : 'sky'}
+                        pulse={diagWarm || diagCharging}
+                        speed={diagWarm ? 'fast' : 'slow'}
+                      />
+                      <span>Muatan Tersimpan &amp; Suhu</span>
+                    </div>
+                    <div className="text-xl font-display font-bold text-slate-50 tabular-nums transition-colors duration-200 group-hover:text-white">
+                      {batteryDiagnostics.chargeCounterMah !== null
+                        ? `${batteryDiagnostics.chargeCounterMah.toLocaleString('id-ID')} mAh`
+                        : `${batteryDiagnostics.level ?? '-'}%`}
+                    </div>
+                    <div className="text-[11px] text-slate-400 tabular-nums">
+                      {batteryDiagnostics.statusText} ·{' '}
+                      {batteryDiagnostics.temperatureC !== null
+                        ? `${batteryDiagnostics.temperatureC.toFixed(1)} °C`
+                        : '-'}
+                    </div>
+                  </motion.div>
+                </div>
+
+                {/* Live Wattage Mini Graph inside Diagnostics */}
+                {miniWattData.length > 0 && (
+                  <div className="relative overflow-hidden rounded-lg border border-slate-800/90 bg-[#090B11] p-3.5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="inline-flex items-center gap-2 font-semibold text-slate-200">
+                        <PulsingIndicatorDot
+                          accent={diagCharging ? 'amber' : 'emerald'}
+                          pulse={diagCharging}
+                          speed={diagFastCharging ? 'fast' : 'normal'}
+                        />
+                        <span>Tren Daya Pengisian Live (Watt)</span>
+                      </span>
+                      <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono tabular-nums text-slate-400">
+                        {miniWattAvg !== null && (
+                          <span>
+                            Rata:{' '}
+                            <strong className="text-amber-300">
+                              {miniWattAvg.toFixed(1)}W
+                            </strong>
+                          </span>
+                        )}
+                        {miniWattPeak !== null && (
+                          <span>
+                            Puncak:{' '}
+                            <strong className="text-emerald-300">
+                              {miniWattPeak.toFixed(1)}W
+                            </strong>
+                          </span>
+                        )}
+                        {onSampleCharging && isUsbConnected && (
+                          <button
+                            type="button"
+                            disabled={isExecuting}
+                            onClick={() => void onSampleCharging(false)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-amber-400/40 bg-amber-400/10 text-amber-200 hover:bg-amber-400/20 transition-colors cursor-pointer disabled:opacity-45"
+                          >
+                            <RefreshCw className="w-2.5 h-2.5" />
+                            <span>Sampel</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="h-32 w-full cursor-crosshair">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <AreaChart
+                          data={miniWattData}
+                          margin={{ top: 6, right: 8, left: -18, bottom: 0 }}
+                        >
+                          <defs>
+                            <linearGradient
+                              id={miniGradId}
+                              x1="0"
+                              y1="0"
+                              x2="0"
+                              y2="1"
+                            >
+                              <stop
+                                offset="5%"
+                                stopColor="#F59E0B"
+                                stopOpacity={0.38}
+                              />
+                              <stop
+                                offset="95%"
+                                stopColor="#F59E0B"
+                                stopOpacity={0.02}
+                              />
+                            </linearGradient>
+                          </defs>
+                          <CartesianGrid
+                            strokeDasharray="3 3"
+                            stroke="#1E293B"
+                            vertical={false}
+                          />
+                          <XAxis
+                            dataKey="time"
+                            tick={{ fill: '#94A3B8', fontSize: 10 }}
+                            stroke="#334155"
+                            minTickGap={24}
+                          />
+                          <YAxis
+                            domain={[0, miniWattAxisMax]}
+                            tick={{ fill: '#FBBF24', fontSize: 10 }}
+                            stroke="#334155"
+                            unit="W"
+                          />
+                          <ReferenceLine
+                            y={18}
+                            stroke="#38BDF8"
+                            strokeDasharray="3 3"
+                            strokeOpacity={0.55}
+                          />
+                          <Tooltip
+                            cursor={{
+                              stroke: '#F59E0B',
+                              strokeWidth: 1,
+                              strokeDasharray: '4 4',
+                            }}
+                            contentStyle={{
+                              backgroundColor: '#080A0F',
+                              borderColor: '#334155',
+                              borderRadius: '0.65rem',
+                              fontSize: '11px',
+                            }}
+                            formatter={(value: unknown) => [
+                              `${Number(value).toFixed(1)} W`,
+                              'Daya Masuk',
+                            ]}
+                          />
+                          <Area
+                            type="monotone"
+                            dataKey="wattageW"
+                            stroke="#F59E0B"
+                            strokeWidth={2}
+                            fill={`url(#${miniGradId})`}
+                            dot={false}
+                            activeDot={{
+                              r: 4,
+                              fill: '#F59E0B',
+                              stroke: '#0B0E15',
+                              strokeWidth: 2,
+                            }}
+                            isAnimationActive={!shouldReduceMotion}
+                            animationDuration={320}
+                          />
+                        </AreaChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                )}
 
             {(() => {
               const healthPct = batteryDiagnostics.healthPercent;
@@ -1164,7 +1516,9 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
           onRunCommands={onRunCommandsWithResult ?? onRunCommands}
           onApplied={() => void onRefreshMetrics(true)}
         />
-      </div>
+          </div>
+        );
+      })()}
 
       {/* Live 33W Turbo Charge & Battery Health Curve */}
       {onSampleCharging && onResetChargingHistory && (

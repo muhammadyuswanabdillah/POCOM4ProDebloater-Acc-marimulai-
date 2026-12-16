@@ -95,10 +95,17 @@ export function buildChargeLimit80Commands(
   return cmds;
 }
 
-const SWITCH_SPRING = {
+const SWITCH_THUMB_SPRING = {
   type: 'spring' as const,
   stiffness: 520,
-  damping: 32,
+  damping: 24,
+  mass: 0.68,
+};
+
+const BUTTON_SPRING = {
+  type: 'spring' as const,
+  stiffness: 500,
+  damping: 24,
   mass: 0.65,
 };
 
@@ -129,6 +136,7 @@ export const ChargeLimit80Control: React.FC<ChargeLimit80ControlProps> = ({
   const [chargeLimit80Enabled, setChargeLimit80Enabled] = useChargeLimit80();
   const [showLimitCmdPreview, setShowLimitCmdPreview] = useState(false);
   const [copiedLimitCmd, setCopiedLimitCmd] = useState(false);
+  const [toggleNonce, setToggleNonce] = useState(0);
 
   const chargeLimitCommands = useMemo(
     () => buildChargeLimit80Commands(chargeLimit80Enabled, isCrossOemNonXiaomi),
@@ -155,11 +163,13 @@ export const ChargeLimit80Control: React.FC<ChargeLimit80ControlProps> = ({
         return;
       }
       setChargeLimit80Enabled(nextEnabled);
+      setToggleNonce((n) => n + 1);
       onApplied?.();
       return;
     }
 
     setChargeLimit80Enabled(nextEnabled);
+    setToggleNonce((n) => n + 1);
     notifyQuickProcess(
       nextEnabled
         ? 'Batas Pengisian 80% Diaktifkan'
@@ -196,33 +206,79 @@ export const ChargeLimit80Control: React.FC<ChargeLimit80ControlProps> = ({
   const containerClass =
     variant === 'inline-footer'
       ? 'pt-3.5 border-t border-slate-800/80 space-y-2.5'
-      : `p-4 rounded-xl border space-y-2.5 transition-colors ${
+      : `relative overflow-hidden p-4 rounded-xl border space-y-2.5 transition-colors duration-300 ${
           chargeLimit80Enabled
-            ? 'border-emerald-500/45 bg-emerald-500/[0.05]'
+            ? 'border-emerald-500/50 bg-emerald-500/[0.06] shadow-[0_0_28px_-14px_rgba(52,211,153,0.45)]'
             : 'border-slate-800 bg-[#0B0E15]'
         }`;
 
   return (
     <div className={containerClass}>
+      {variant === 'panel' && (
+        <motion.div
+          aria-hidden="true"
+          initial={false}
+          animate={{ opacity: chargeLimit80Enabled ? 1 : 0 }}
+          transition={{ duration: 0.25 }}
+          className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-emerald-400/75 to-transparent"
+        />
+      )}
+
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5">
         <div className="space-y-1 min-w-0">
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="inline-flex items-center gap-1.5 font-semibold text-slate-100">
-              <ShieldCheck
-                className={`w-4 h-4 shrink-0 ${
-                  chargeLimit80Enabled ? 'text-emerald-400' : 'text-slate-400'
-                }`}
-              />
+              <motion.span
+                initial={false}
+                animate={
+                  shouldReduceMotion
+                    ? undefined
+                    : { scale: chargeLimit80Enabled ? 1.08 : 1 }
+                }
+                transition={SWITCH_THUMB_SPRING}
+                className="relative inline-flex items-center justify-center shrink-0"
+              >
+                {chargeLimit80Enabled && !shouldReduceMotion && (
+                  <motion.span
+                    aria-hidden="true"
+                    animate={{
+                      opacity: [0.35, 0.75, 0.35],
+                      scale: [0.95, 1.35, 0.95],
+                    }}
+                    transition={{
+                      duration: isAtOrAbove80 ? 1.4 : 2.3,
+                      repeat: Infinity,
+                      ease: 'easeInOut',
+                    }}
+                    className="pointer-events-none absolute inset-0 rounded-full bg-emerald-400/40 blur-[4px]"
+                  />
+                )}
+                <ShieldCheck
+                  className={`relative z-10 w-4 h-4 transition-colors duration-200 ${
+                    chargeLimit80Enabled
+                      ? 'text-emerald-400 drop-shadow-[0_0_6px_rgba(52,211,153,0.75)]'
+                      : 'text-slate-400'
+                  }`}
+                />
+              </motion.span>
               <span>Batasi Kapasitas Pengisian Maksimal ke 80%</span>
             </span>
             <TelemetryStatBadge
               accent={chargeLimit80Enabled ? 'emerald' : 'slate'}
               pulse={chargeLimit80Enabled}
-              pulseSpeed="slow"
-              className="font-mono text-[11px]"
+              pulseSpeed={isAtOrAbove80 ? 'fast' : 'normal'}
+              className={`font-mono text-[11px] transition-shadow duration-300 ${
+                chargeLimit80Enabled
+                  ? 'border-emerald-400/55 shadow-[0_0_16px_-4px_rgba(52,211,153,0.6)]'
+                  : ''
+              }`}
             >
               <span>
-                {chargeLimit80Enabled ? 'Aktif · Maks 80%' : 'Nonaktif · 100%'}
+                {chargeLimit80Enabled
+                  ? isAtOrAbove80
+                    ? 'Terproteksi ≥80%'
+                    : 'Aktif · Maks 80%'
+                  : 'Nonaktif · 100%'}
               </span>
             </TelemetryStatBadge>
           </div>
@@ -239,41 +295,133 @@ export const ChargeLimit80Control: React.FC<ChargeLimit80ControlProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
+          <motion.button
             type="button"
             role="switch"
             aria-checked={chargeLimit80Enabled}
             aria-label="Batasi kapasitas pengisian maksimal ke 80%"
             disabled={isExecuting}
+            whileHover={
+              shouldReduceMotion || isExecuting
+                ? undefined
+                : { y: -1.5, scale: 1.02, transition: BUTTON_SPRING }
+            }
+            whileTap={
+              shouldReduceMotion || isExecuting
+                ? undefined
+                : { scale: 0.96, y: 0, transition: BUTTON_SPRING }
+            }
             onClick={() => void handleToggle()}
-            className={`group inline-flex items-center gap-2.5 min-h-[40px] px-3 py-1.5 rounded-lg border transition-colors cursor-pointer disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+            className={`relative group inline-flex items-center gap-2.5 min-h-[40px] px-3 py-1.5 rounded-lg border transition-all duration-200 cursor-pointer disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
               chargeLimit80Enabled
-                ? 'border-emerald-400/60 bg-emerald-400/12 text-emerald-200 hover:bg-emerald-400/18'
+                ? 'border-emerald-400/70 bg-emerald-400/[0.14] text-emerald-100 shadow-[0_0_22px_-6px_rgba(52,211,153,0.55)] hover:bg-emerald-400/20'
                 : 'border-slate-700 bg-[#090B10] text-slate-300 hover:border-slate-500'
             }`}
           >
-            <span
-              className={`relative inline-flex items-center w-11 h-6 rounded-full p-0.5 transition-colors duration-200 shrink-0 ${
-                chargeLimit80Enabled ? 'bg-emerald-400' : 'bg-slate-700'
-              }`}
-            >
+            {!shouldReduceMotion && toggleNonce > 0 && (
               <motion.span
-                animate={{ x: chargeLimit80Enabled ? 20 : 0 }}
-                transition={
-                  shouldReduceMotion ? { duration: 0 } : SWITCH_SPRING
-                }
-                className={`inline-block w-5 h-5 rounded-full shadow-sm ${
-                  chargeLimit80Enabled ? 'bg-slate-950' : 'bg-slate-100'
+                key={`toggle-ring-${toggleNonce}`}
+                aria-hidden="true"
+                initial={{ opacity: 0.75, scale: 0.96 }}
+                animate={{ opacity: 0, scale: 1.08 }}
+                transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+                className={`pointer-events-none absolute inset-0 rounded-[inherit] border ${
+                  chargeLimit80Enabled
+                    ? 'border-emerald-400/80'
+                    : 'border-slate-400/50'
                 }`}
               />
-            </span>
-            <span className="text-xs font-semibold tabular-nums whitespace-nowrap">
-              {chargeLimit80Enabled ? 'Batas 80% Aktif' : 'Izinkan 100%'}
-            </span>
-          </button>
+            )}
 
-          <button
+            <span className="relative inline-flex items-center shrink-0">
+              {chargeLimit80Enabled && !shouldReduceMotion && (
+                <motion.span
+                  aria-hidden="true"
+                  animate={{
+                    opacity: [0.45, 0.85, 0.45],
+                    scale: [1, 1.08, 1],
+                  }}
+                  transition={{
+                    duration: isAtOrAbove80 ? 1.4 : 2.2,
+                    repeat: Infinity,
+                    ease: 'easeInOut',
+                  }}
+                  className="pointer-events-none absolute -inset-1 rounded-full bg-emerald-400/30 blur-[5px]"
+                />
+              )}
+
+              <span
+                className={`relative inline-flex items-center w-11 h-6 rounded-full p-0.5 transition-all duration-250 ${
+                  chargeLimit80Enabled
+                    ? 'bg-emerald-400 shadow-[0_0_16px_-2px_rgba(52,211,153,0.85)]'
+                    : 'bg-slate-700 shadow-inner'
+                }`}
+              >
+                <motion.span
+                  initial={false}
+                  animate={{ x: chargeLimit80Enabled ? 20 : 0 }}
+                  transition={
+                    shouldReduceMotion ? { duration: 0 } : SWITCH_THUMB_SPRING
+                  }
+                  className={`relative inline-flex items-center justify-center w-5 h-5 rounded-full shadow-md ${
+                    chargeLimit80Enabled ? 'bg-slate-950' : 'bg-slate-100'
+                  }`}
+                >
+                  <motion.span
+                    initial={false}
+                    animate={{
+                      scale: chargeLimit80Enabled ? 1 : 0.72,
+                      opacity: chargeLimit80Enabled ? 1 : 0.5,
+                    }}
+                    transition={
+                      shouldReduceMotion ? { duration: 0 } : SWITCH_THUMB_SPRING
+                    }
+                    className={`w-2 h-2 rounded-full ${
+                      chargeLimit80Enabled
+                        ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.95)]'
+                        : 'bg-slate-400'
+                    }`}
+                  />
+                </motion.span>
+              </span>
+            </span>
+
+            <span className="relative inline-flex items-center overflow-hidden min-w-[94px] justify-start">
+              <AnimatePresence mode="popLayout" initial={false}>
+                <motion.span
+                  key={chargeLimit80Enabled ? 'limit-on' : 'limit-off'}
+                  initial={
+                    shouldReduceMotion ? false : { opacity: 0, y: 6 }
+                  }
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={
+                    shouldReduceMotion ? undefined : { opacity: 0, y: -6 }
+                  }
+                  transition={
+                    shouldReduceMotion
+                      ? { duration: 0 }
+                      : { type: 'spring', stiffness: 460, damping: 28 }
+                  }
+                  className="text-xs font-semibold tabular-nums whitespace-nowrap"
+                >
+                  {chargeLimit80Enabled ? 'Batas 80% Aktif' : 'Izinkan 100%'}
+                </motion.span>
+              </AnimatePresence>
+            </span>
+          </motion.button>
+
+          <motion.button
             type="button"
+            whileHover={
+              shouldReduceMotion
+                ? undefined
+                : { y: -1, scale: 1.02, transition: BUTTON_SPRING }
+            }
+            whileTap={
+              shouldReduceMotion
+                ? undefined
+                : { scale: 0.96, y: 0, transition: BUTTON_SPRING }
+            }
             onClick={() => void handleCopyCommands()}
             className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 text-xs font-semibold rounded-lg bg-slate-100 text-slate-950 hover:bg-white transition-colors cursor-pointer whitespace-nowrap"
           >
@@ -288,21 +436,39 @@ export const ChargeLimit80Control: React.FC<ChargeLimit80ControlProps> = ({
                 <span>Salin ADB</span>
               </>
             )}
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
             type="button"
             aria-expanded={showLimitCmdPreview}
+            whileHover={
+              shouldReduceMotion
+                ? undefined
+                : { y: -1, scale: 1.02, transition: BUTTON_SPRING }
+            }
+            whileTap={
+              shouldReduceMotion
+                ? undefined
+                : { scale: 0.96, y: 0, transition: BUTTON_SPRING }
+            }
             onClick={() => setShowLimitCmdPreview((prev) => !prev)}
             className="inline-flex items-center gap-1 min-h-[40px] px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-700 bg-[#090B10] text-slate-300 hover:border-slate-500 hover:text-slate-100 transition-colors cursor-pointer whitespace-nowrap"
           >
             <span>Skrip</span>
-            <ChevronDown
-              className={`w-3.5 h-3.5 transition-transform duration-150 ${
-                showLimitCmdPreview ? 'rotate-180 text-emerald-400' : ''
-              }`}
-            />
-          </button>
+            <motion.span
+              animate={{ rotate: showLimitCmdPreview ? 180 : 0 }}
+              transition={
+                shouldReduceMotion ? { duration: 0 } : SWITCH_THUMB_SPRING
+              }
+              className="inline-flex items-center justify-center"
+            >
+              <ChevronDown
+                className={`w-3.5 h-3.5 ${
+                  showLimitCmdPreview ? 'text-emerald-400' : ''
+                }`}
+              />
+            </motion.span>
+          </motion.button>
         </div>
       </div>
 
