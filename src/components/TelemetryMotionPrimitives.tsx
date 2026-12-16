@@ -148,31 +148,118 @@ interface SpringProgressBarProps {
   percent: number | null | undefined;
   trackClassName?: string;
   barClassName?: string;
+  delay?: number;
+  livePulse?: boolean;
+  pulseSpeed?: 'slow' | 'normal' | 'fast';
+  pulseAccent?: 'amber' | 'sky' | 'emerald' | 'red';
+  pulseTriggerKey?: string | number;
 }
+
+const PROGRESS_PULSE_GLOW: Record<
+  NonNullable<SpringProgressBarProps['pulseAccent']>,
+  { glow: string; tip: string }
+> = {
+  amber: {
+    glow: '0 0 12px rgba(251, 191, 36, 0.45)',
+    tip: 'bg-amber-100/90 shadow-[0_0_8px_rgba(253,224,71,0.95)]',
+  },
+  sky: {
+    glow: '0 0 12px rgba(56, 189, 248, 0.45)',
+    tip: 'bg-sky-100/90 shadow-[0_0_8px_rgba(125,211,252,0.95)]',
+  },
+  emerald: {
+    glow: '0 0 12px rgba(52, 211, 153, 0.45)',
+    tip: 'bg-emerald-100/90 shadow-[0_0_8px_rgba(110,231,183,0.95)]',
+  },
+  red: {
+    glow: '0 0 14px rgba(248, 113, 113, 0.55)',
+    tip: 'bg-red-100/90 shadow-[0_0_9px_rgba(252,165,165,0.95)]',
+  },
+};
 
 export const SpringProgressBar: React.FC<SpringProgressBarProps> = ({
   percent,
   trackClassName = 'w-full h-1.5 rounded-full bg-slate-800 overflow-hidden',
   barClassName = 'h-full rounded-full bg-amber-400',
+  delay = 0,
+  livePulse = false,
+  pulseSpeed = 'normal',
+  pulseAccent = 'amber',
+  pulseTriggerKey,
 }) => {
+  const shouldReduceMotion = Boolean(useReducedMotion());
   const clamped =
     typeof percent === 'number' && Number.isFinite(percent)
       ? Math.max(0, Math.min(100, percent))
       : 0;
 
+  const palette = PROGRESS_PULSE_GLOW[pulseAccent];
+  const sheenDuration =
+    pulseSpeed === 'fast' ? 1.55 : pulseSpeed === 'slow' ? 3.2 : 2.25;
+  const shouldAnimatePulse = livePulse && !shouldReduceMotion && clamped > 0;
+
   return (
-    <div className={trackClassName}>
+    <div className={`relative ${trackClassName}`}>
       <motion.div
-        className={barClassName}
-        initial={{ width: 0 }}
-        animate={{ width: `${clamped}%` }}
-        transition={{
-          type: 'spring',
-          stiffness: 155,
-          damping: 24,
-          mass: 0.9,
+        className={`relative overflow-hidden ${barClassName}`}
+        initial={shouldReduceMotion ? false : { width: 0, opacity: 0.65 }}
+        animate={{
+          width: `${clamped}%`,
+          opacity: 1,
+          boxShadow: shouldAnimatePulse ? palette.glow : 'none',
         }}
-      />
+        transition={
+          shouldReduceMotion
+            ? { duration: 0 }
+            : {
+                width: {
+                  type: 'spring',
+                  stiffness: 145,
+                  damping: 22,
+                  mass: 0.92,
+                  delay,
+                },
+                opacity: { duration: 0.22, delay },
+                boxShadow: { duration: 0.3 },
+              }
+        }
+      >
+        {shouldAnimatePulse && (
+          <>
+            <motion.span
+              aria-hidden="true"
+              animate={{ x: ['-120%', '240%'] }}
+              transition={{
+                duration: sheenDuration,
+                repeat: Infinity,
+                repeatDelay: 0.45,
+                ease: [0.4, 0, 0.2, 1],
+              }}
+              className="pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-white/40 to-transparent"
+            />
+            {pulseTriggerKey !== undefined && (
+              <motion.span
+                key={`sample-${pulseTriggerKey}`}
+                aria-hidden="true"
+                initial={{ opacity: 0.65, x: '-20%' }}
+                animate={{ opacity: 0, x: '110%' }}
+                transition={{ duration: 0.55, ease: 'easeOut' }}
+                className="pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/55 to-transparent"
+              />
+            )}
+            <motion.span
+              aria-hidden="true"
+              animate={{ opacity: [0.45, 1, 0.45], scaleY: [0.9, 1.15, 0.9] }}
+              transition={{
+                duration: sheenDuration * 0.8,
+                repeat: Infinity,
+                ease: 'easeInOut',
+              }}
+              className={`pointer-events-none absolute right-0 top-0 bottom-0 w-1.5 rounded-full ${palette.tip}`}
+            />
+          </>
+        )}
+      </motion.div>
     </div>
   );
 };

@@ -1,0 +1,92 @@
+{
+  "entities": {
+    "CloudProfile": {
+      "title": "CloudProfile",
+      "description": "Cross-device cloud profile containing debloat selections, custom packages, saved themes, system snapshots, per-app refresh rate/resolution rules, and battery/ad preferences.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the profile owner."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "User-assigned display name for the cloud profile."
+        },
+        "deviceModel": {
+          "type": "string",
+          "enum": ["4g", "5g", "universal"],
+          "description": "Target device profile model."
+        },
+        "selectedIds": {
+          "type": "array",
+          "description": "List of selected package IDs queued for debloat."
+        },
+        "customPackages": {
+          "type": "array",
+          "description": "Custom user-added package definitions."
+        },
+        "savedThemes": {
+          "type": "array",
+          "description": "Saved dashboard & device theme presets."
+        },
+        "systemSnapshots": {
+          "type": "array",
+          "description": "Saved ADB system settings snapshots."
+        },
+        "perAppRules": {
+          "type": "array",
+          "description": "Per-app refresh rate, render scale, and performance mode rules."
+        },
+        "completedAdSteps": {
+          "type": "array",
+          "description": "Completed HyperOS/MIUI ad-removal step identifiers."
+        },
+        "chargeLimit80": {
+          "type": "boolean",
+          "description": "Whether 80% battery charge limit guardian is enabled."
+        },
+        "autoBackupBeforeUninstall": {
+          "type": "boolean",
+          "description": "Whether automatic APK backup before uninstall is enabled."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the cloud profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the cloud profile was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "deviceModel",
+        "selectedIds",
+        "customPackages",
+        "savedThemes",
+        "systemSnapshots",
+        "perAppRules",
+        "completedAdSteps",
+        "chargeLimit80",
+        "autoBackupBeforeUninstall",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/cloudProfiles/{profileId}": {
+      "schema": {
+        "$ref": "#/entities/CloudProfile"
+      },
+      "description": "User-owned cloud profile configurations for cross-device sync."
+    }
+  }
+}

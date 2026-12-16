@@ -109,7 +109,9 @@ import { SpywareAuditPanel } from './SpywareAuditPanel';
 import { CustomFpsTarget } from './FloatingFpsOverlay';
 import { useProcessNotification } from './ProcessNotificationContext';
 import { BatteryHealthChargingSummaryCard } from './BatteryHealthChargingSummaryCard';
+import { BatteryCalibrationToolCard } from './BatteryCalibrationToolCard';
 import { SelectionCounterBadge } from './TelemetryMotionPrimitives';
+import { ParsedApkBundleItem } from '../utils/splitApkParser';
 
 export type OptimSubTab =
   | 'tweaks'
@@ -333,6 +335,9 @@ interface PerformanceTweaksProps {
   onBatchInstallApks: (files: FileList) => Promise<
     Array<{ filename: string; ok: boolean; message: string }>
   >;
+  onBatchInstallApkBundles?: (bundles: ParsedApkBundleItem[]) => Promise<
+    Array<{ filename: string; ok: boolean; message: string }>
+  >;
   onRunTerminalCommand: (cmd: string) => Promise<string | null>;
   onScanCustomRomReadiness: () => Promise<void> | void;
   onRefreshMonetState: () => Promise<void> | void;
@@ -485,6 +490,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
   onDownloadLargeFile,
   onDeleteLargeFile,
   onBatchInstallApks,
+  onBatchInstallApkBundles,
   onRunTerminalCommand,
   onScanCustomRomReadiness,
   onRefreshMonetState,
@@ -1091,6 +1097,21 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
               onRunCommands={onRunCommandsWithResult ?? onRunCommands}
             />
 
+            {/* Dedicated Battery Stats Reset & Calibration Tool */}
+            <BatteryCalibrationToolCard
+              isUsbConnected={isUsbConnected}
+              isExecuting={isExecuting}
+              isCrossOemNonXiaomi={isCrossOemNonXiaomi}
+              healthMetrics={healthMetrics}
+              batteryDiagnostics={batteryDiagnostics}
+              chargingSample={chargingSample}
+              onConnectUsb={onConnectUsb}
+              onRefreshMetrics={onRefreshMetrics}
+              onScanBatteryDiagnostics={onScanBatteryDiagnostics}
+              onReboot={onReboot}
+              onRunCommands={onRunCommandsWithResult ?? onRunCommands}
+            />
+
             {/* Cross-OEM Universal Refresh Rate (60–144Hz) & AOSP Optimizer */}
             <div className="border border-sky-500/35 bg-[#0D1018] rounded-xl p-5 space-y-4">
               <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 pb-3 border-b border-slate-800/80">
@@ -1672,15 +1693,20 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
               )}
             </div>
 
-            {/* Per-Game GPU Downscale & FPS Cap Studio */}
+            {/* Per-App Refresh Rate, Resolution & Display Density Override Manager */}
             <GameOverlayStudioPanel
               model={model}
               isUsbConnected={isUsbConnected}
               isExecuting={isExecuting}
+              isCrossOemNonXiaomi={isCrossOemNonXiaomi}
               userPackages={userPackages}
               overlayStates={gameOverlayStates}
+              displayDensity={displayDensity}
+              displaySize={displaySize}
               onConnectUsb={onConnectUsb}
               onScanGameOverlays={() => onScanGameOverlays?.()}
+              onRefreshDensity={onRefreshDensity}
+              onRefreshDisplaySize={onRefreshDisplaySize}
               onRunCommands={onRunCommands}
             />
 
@@ -3228,6 +3254,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             onScanEmptyFolders={onScanEmptyFolders}
             onDeleteEmptyFolders={onDeleteEmptyFolders}
             onBatchInstallApks={onBatchInstallApks}
+            onBatchInstallApkBundles={onBatchInstallApkBundles}
           />
         )}
 
@@ -3303,6 +3330,7 @@ export const PerformanceTweaks: React.FC<PerformanceTweaksProps> = ({
             selectedIds={selectedIds}
             isUsbConnected={isUsbConnected}
             isExecuting={isExecuting}
+            userPackages={userPackages}
             networkSignalInfo={networkSignalInfo}
             audioBluetoothState={audioBluetoothState}
             navLockState={navLockState}

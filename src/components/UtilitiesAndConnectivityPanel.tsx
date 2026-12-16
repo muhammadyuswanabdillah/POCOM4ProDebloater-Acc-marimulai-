@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Bluetooth,
   Check,
@@ -16,6 +16,7 @@ import {
   Usb,
   Volume2,
   Wifi,
+  Zap,
 } from 'lucide-react';
 import { DeviceModel } from '../data/pocoPackages';
 import { formatBytes } from '../utils/apkBackupDb';
@@ -31,11 +32,63 @@ import {
 } from '../utils/webAdb';
 import { useProcessNotification } from './ProcessNotificationContext';
 
+export const SHIZUKU_AUTOBRIDGE_STORAGE_KEY = 'poco_shizuku_autobridge_v1';
+const SHIZUKU_AUTOBRIDGE_EVENT = 'poco:shizuku-autobridge-change';
+
+export function loadShizukuAutoBridge(): boolean {
+  try {
+    return localStorage.getItem(SHIZUKU_AUTOBRIDGE_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function saveShizukuAutoBridge(enabled: boolean): void {
+  try {
+    localStorage.setItem(SHIZUKU_AUTOBRIDGE_STORAGE_KEY, String(enabled));
+    window.dispatchEvent(
+      new CustomEvent(SHIZUKU_AUTOBRIDGE_EVENT, { detail: enabled })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function useShizukuAutoBridge(): [boolean, (next: boolean) => void] {
+  const [enabled, setEnabled] = useState<boolean>(() => loadShizukuAutoBridge());
+  useEffect(() => {
+    const onSync = () => setEnabled(loadShizukuAutoBridge());
+    window.addEventListener(SHIZUKU_AUTOBRIDGE_EVENT, onSync);
+    window.addEventListener('storage', onSync);
+    return () => {
+      window.removeEventListener(SHIZUKU_AUTOBRIDGE_EVENT, onSync);
+      window.removeEventListener('storage', onSync);
+    };
+  }, []);
+  const update = (next: boolean) => {
+    setEnabled(next);
+    saveShizukuAutoBridge(next);
+  };
+  return [enabled, update];
+}
+
+const SHIZUKU_COMPANION_APPS = [
+  { id: 'io.github.s1204it.canta', label: 'Canta (Debloater)' },
+  { id: 'com.samolego.canta', label: 'Canta (Upstream)' },
+  { id: 'com.aistra.hail', label: 'Hail (App Freezer)' },
+  { id: 'rikka.appops', label: 'App Ops (Rikka)' },
+  { id: 'com.catchingnow.icebox', label: 'Ice Box Freezer' },
+  { id: 'com.rosan.dhizuku', label: 'Dhizuku' },
+  { id: 'org.lsposed.lspatch', label: 'LSPatch' },
+  { id: 'com.absinthe.libchecker', label: 'LibChecker' },
+];
+
 interface UtilitiesAndConnectivityPanelProps {
   model: DeviceModel;
   selectedIds: string[];
   isUsbConnected: boolean;
   isExecuting: boolean;
+  userPackages?: Set<string> | null;
   networkSignalInfo: NetworkSignalUsageInfo | null;
   audioBluetoothState: AudioBluetoothState | null;
   navLockState: NavAndLockScreenState | null;
@@ -69,6 +122,7 @@ export const UtilitiesAndConnectivityPanel: React.FC<
   selectedIds,
   isUsbConnected,
   isExecuting,
+  userPackages = null,
   networkSignalInfo,
   audioBluetoothState,
   navLockState,
@@ -103,6 +157,10 @@ export const UtilitiesAndConnectivityPanel: React.FC<
   const [bundleDarkDoze, setBundleDarkDoze] = useState(true);
   const [bundleTrim, setBundleTrim] = useState(true);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [shizukuAutoBridge, setShizukuAutoBridge] = useShizukuAutoBridge();
+  const detectedCompanions = userPackages
+    ? SHIZUKU_COMPANION_APPS.filter((app) => userPackages.has(app.id))
+    : [];
 
   const handleCopy = async (key: string, text: string) => {
     const confirmed = await confirmAction({
@@ -652,22 +710,51 @@ export const UtilitiesAndConnectivityPanel: React.FC<
 
       {/* 4. Shizuku Assistant & All-in-One Script Bundle */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        {/* Shizuku Assistant */}
+        {/* Shizuku Assistant & Auto-Bridge */}
         <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
           <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-800/80">
             <div>
-              <div className="text-xs font-medium text-slate-400">
-                Hak Akses ADB Lanjutan
+              <div className="text-xs font-medium text-amber-300 flex items-center gap-1.5">
+                <Zap className="w-3.5 h-3.5" />
+                <span>Hak Akses ADB Lanjutan · Shizuku Auto-Bridge</span>
               </div>
               <h2 className="text-base font-semibold text-slate-100 flex items-center gap-2 mt-1">
                 <ShieldCheck className="w-4 h-4 text-amber-400" />
-                <span>Asisten Aktivasi Shizuku</span>
+                <span>Asisten Aktivasi &amp; Auto-Bridge Shizuku</span>
               </h2>
               <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                Deteksi aplikasi Shizuku di perangkat Android dan jalankan layanan daemon-nya langsung lewat WebUSB agar aplikasi seperti Canta, Hail, atau Swift Backup siap pakai tanpa PC berulang kali.
+                Deteksi aplikasi Shizuku dan nyalakan daemon-nya otomatis saat kabel USB tersambung, sehingga aplikasi pendukung seperti Canta, Hail, atau App Ops langsung siap dipakai.
               </p>
             </div>
           </div>
+
+          <label className="flex items-center justify-between gap-3 p-3 rounded-lg border border-slate-800 bg-[#0B0E15] cursor-pointer">
+            <div className="space-y-0.5">
+              <div className="text-xs font-semibold text-slate-100">
+                Auto-Bridge Shizuku Saat USB Terhubung
+              </div>
+              <div className="text-[11px] text-slate-400">
+                Otomatis jalankan <code className="font-mono text-amber-300">start.sh</code> jika Shizuku terdeteksi belum aktif saat HP terhubung via WebUSB.
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={shizukuAutoBridge}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setShizukuAutoBridge(next);
+                notifyQuickProcess(
+                  'Shizuku Auto-Bridge',
+                  'Menyimpan preferensi...',
+                  next ? 'Mengaktifkan Auto-Bridge...' : 'Mematikan Auto-Bridge...',
+                  next
+                    ? 'Shizuku akan otomatis dinyalakan saat WebUSB terhubung.'
+                    : 'Auto-Bridge Shizuku dinonaktifkan.'
+                );
+              }}
+              className="w-4 h-4 accent-amber-400 shrink-0"
+            />
+          </label>
 
           {shizukuStatus && (
             <div className="grid grid-cols-2 gap-2.5 text-xs">
@@ -695,6 +782,30 @@ export const UtilitiesAndConnectivityPanel: React.FC<
                     : 'Belum Aktif'}
                 </div>
               </div>
+            </div>
+          )}
+
+          {userPackages && (
+            <div className="p-3 rounded-lg border border-slate-800 bg-[#0B0E15] space-y-1.5">
+              <div className="text-[11px] font-medium text-slate-400">
+                Aplikasi Ekosistem Shizuku Terpasang ({detectedCompanions.length}):
+              </div>
+              {detectedCompanions.length === 0 ? (
+                <div className="text-[11px] text-slate-500">
+                  Belum terdeteksi Canta, Hail, App Ops, atau Dhizuku di profil user.
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {detectedCompanions.map((comp) => (
+                    <span
+                      key={comp.id}
+                      className="px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-[11px] text-emerald-300 font-medium"
+                    >
+                      {comp.label}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

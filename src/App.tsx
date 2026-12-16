@@ -124,6 +124,13 @@ import {
   saveApkBackup,
   saveAppDataBackup,
 } from './utils/apkBackupDb';
+import { loadShizukuAutoBridge } from './components/UtilitiesAndConnectivityPanel';
+import { ParsedApkBundleItem } from './utils/splitApkParser';
+import {
+  CloudProfileRecord,
+  savePerAppDisplayRules,
+} from './utils/cloudProfileSync';
+import { CHARGE_LIMIT_80_STORAGE_KEY } from './components/ChargeLimit80Control';
 
 const STORAGE_KEYS = {
   model: 'poco_debloat_model_v1',
@@ -1083,6 +1090,28 @@ function AppContent() {
       } catch {
         // Ignore initial sdcard listing failure
       }
+
+      // Shizuku Auto-Bridge when USB connects
+      try {
+        const shizukuSt = await client.getShizukuStatus();
+        setShizukuStatus(shizukuSt);
+        if (loadShizukuAutoBridge() && shizukuSt.installed && !shizukuSt.running) {
+          progressProcess(nId, 'Shizuku Auto-Bridge: mengaktifkan daemon...', 92);
+          const out = await client.startShizukuService();
+          const refreshedShizuku = await client.getShizukuStatus();
+          setShizukuStatus(refreshedShizuku);
+          appendLog('shizuku auto-bridge', out, 'ok');
+          notifyQuickProcess(
+            'Shizuku Auto-Bridge Aktif',
+            'Mendeteksi layanan Shizuku di HP...',
+            'Menjalankan daemon start.sh otomatis...',
+            'Daemon Shizuku berhasil diaktifkan otomatis via WebUSB.'
+          );
+        }
+      } catch {
+        // Ignore optional Shizuku auto-bridge check failure
+      }
+
       const successDetail = `Terhubung ke ${info.modelName} (${info.deviceCodename} · Android ${info.androidVersion}).`;
       setUsbModalState({
         open: true,
@@ -1956,6 +1985,76 @@ function AppContent() {
     }
   };
 
+  const handleApplyCloudProfile = (
+    profile: CloudProfileRecord,
+    scope: {
+      debloat?: boolean;
+      themes?: boolean;
+      perApp?: boolean;
+      snapshotsAndBattery?: boolean;
+    } = {}
+  ) => {
+    const applyDebloat = scope.debloat !== false;
+    const applyThemes = scope.themes !== false;
+    const applyPerApp = scope.perApp !== false;
+    const applySnapshotsAndBattery = scope.snapshotsAndBattery !== false;
+
+    if (applyDebloat) {
+      setModel(profile.deviceModel);
+      setCustomPackages(profile.customPackages);
+      setSelectedIds(sanitizePackageIdList(profile.selectedIds));
+      setCompletedAdSteps(profile.completedAdSteps);
+      setAutoBackupBeforeUninstall(profile.autoBackupBeforeUninstall);
+    }
+
+    try {
+      if (applyThemes) {
+        localStorage.setItem(
+          STORAGE_KEYS.savedThemes,
+          JSON.stringify(profile.savedThemes)
+        );
+        window.dispatchEvent(new CustomEvent('poco:themes-updated'));
+      }
+      if (applySnapshotsAndBattery) {
+        localStorage.setItem(
+          SYSTEM_SNAPSHOTS_STORAGE_KEY,
+          JSON.stringify(profile.systemSnapshots)
+        );
+        window.dispatchEvent(new CustomEvent('poco-system-snapshot-updated'));
+        localStorage.setItem(
+          CHARGE_LIMIT_80_STORAGE_KEY,
+          String(Boolean(profile.chargeLimit80))
+        );
+        window.dispatchEvent(
+          new CustomEvent('poco:charge-limit-80-change', {
+            detail: Boolean(profile.chargeLimit80),
+          })
+        );
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+
+    if (applyPerApp) {
+      savePerAppDisplayRules(profile.perAppRules);
+    }
+
+    const restoredParts: string[] = [];
+    if (applyDebloat) restoredParts.push(`${profile.selectedIds.length} paket`);
+    if (applyPerApp) restoredParts.push(`${profile.perAppRules.length} aturan per-app`);
+    if (applyThemes) restoredParts.push(`${profile.savedThemes.length} tema`);
+    if (applySnapshotsAndBattery) {
+      restoredParts.push(`${profile.systemSnapshots.length} snapshot`);
+    }
+
+    notifyQuickProcess(
+      `Profil Cloud "${profile.name}" Diterapkan`,
+      'Memulihkan konfigurasi terpilih dari Cloud...',
+      'Menyinkronkan ke perangkat/browser ini...',
+      `${restoredParts.join(', ') || 'Profil'} berhasil dimuat.`
+    );
+  };
+
   const handleChangeModel = (nextModel: DeviceModel) => {
     setModel(nextModel);
     setSelectedIds((prev) =>
@@ -2612,6 +2711,77 @@ function AppContent() {
         nId,
         okCount > 0 ? 'success' : 'error',
         `Sideload selesai: ${okCount} dari ${files.length} APK berhasil terpasang.`
+      );
+      return results;
+    } finally {
+      setBackupProgressText(null);
+      setIsExecuting(false);
+    }
+  };
+
+  const handleBatchInstallApkBundles = async (
+    bundles: ParsedApkBundleItem[]
+  ): Promise<Array<{ filename: string; ok: boolean; message: string }>> => {
+    const client = adbRef.current;
+    if (!client || !client.isConnected() || bundles.length === 0) return [];
+
+    const totalSplits = bundles.reduce((sum, b) => sum + b.splits.length, 0);
+    const totalBytes = bundles.reduce((sum, b) => sum + b.totalBytes, 0);
+
+    const confirmed = await confirmAction({
+      title: `Instal ${bundles.length} Bundel / File APK (${totalSplits} split)?`,
+      message:
+        'Seluruh APK dan bundel Split-APK (.apkm/.xapk/.apks) dalam antrean akan dikirim dan dipasang ke perangkat Android Anda lewat sesi pm install WebUSB.',
+      details: `${bundles
+        .map(
+          (b) =>
+            `${b.bundleName} (${b.kind === 'split-bundle' ? `${b.splits.length} splits` : 'APK'}, ${formatBytes(b.totalBytes)})`
+        )
+        .join('\n')}\n\nTotal ukuran: ${formatBytes(totalBytes)}`,
+      confirmLabel: 'Instal Semua Antrean',
+    });
+    if (!confirmed) return [];
+
+    const results: Array<{ filename: string; ok: boolean; message: string }> = [];
+    const nId = startProcess(
+      `Batch Split-APK Installer (${bundles.length} item)`,
+      'Menyiapkan instalasi bundel & APK ke perangkat Android...'
+    );
+    setIsExecuting(true);
+
+    try {
+      await waitBriefUiBeat();
+      let okCount = 0;
+      for (let i = 0; i < bundles.length; i++) {
+        const bundle = bundles[i];
+        const pct = Math.round(((i + 0.3) / bundles.length) * 100);
+        try {
+          const msgProgress = `Memasang (${i + 1}/${bundles.length}): ${bundle.bundleName}...`;
+          setBackupProgressText(msgProgress);
+          progressProcess(nId, msgProgress, pct);
+          const out = await client.installApkFiles(
+            bundle.splits,
+            bundle.packageId,
+            (msg) => {
+              setBackupProgressText(msg);
+              progressProcess(nId, msg, pct);
+            }
+          );
+          appendLog(`pm install ${bundle.bundleName}`, out, 'ok');
+          results.push({ filename: bundle.bundleName, ok: true, message: out });
+          okCount++;
+        } catch (err) {
+          const msg =
+            err instanceof Error ? err.message : 'Gagal memasang bundel APK.';
+          appendLog(`pm install ${bundle.bundleName}`, msg, 'error');
+          results.push({ filename: bundle.bundleName, ok: false, message: msg });
+        }
+      }
+      await scanInstalledPackages(client);
+      finishProcess(
+        nId,
+        okCount > 0 ? 'success' : 'error',
+        `Sideload Split-APK selesai: ${okCount} dari ${bundles.length} bundel berhasil terpasang.`
       );
       return results;
     } finally {
@@ -5631,6 +5801,10 @@ function AppContent() {
                     onImportProfileJson={handleImportProfileJson}
                     customPackagesCount={customPackages.length}
                     completedAdStepsCount={completedAdSteps.length}
+                    customPackages={customPackages}
+                    completedAdSteps={completedAdSteps}
+                    autoBackupBeforeUninstall={autoBackupBeforeUninstall}
+                    onApplyCloudProfile={handleApplyCloudProfile}
                     currentSdcardPath={currentSdcardPath}
                     sdCardEntries={sdCardEntries}
                     quickFolderSizes={quickFolderSizes}
@@ -5763,6 +5937,7 @@ function AppContent() {
                     onDownloadLargeFile={handleDownloadLargeFile}
                     onDeleteLargeFile={handleDeleteLargeFile}
                     onBatchInstallApks={handleBatchInstallApks}
+                    onBatchInstallApkBundles={handleBatchInstallApkBundles}
                     onRunTerminalCommand={handleRunTerminalCommand}
                     onScanCustomRomReadiness={handleScanCustomRomReadiness}
                     onRefreshMonetState={handleRefreshMonetState}

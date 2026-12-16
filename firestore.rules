@@ -1,0 +1,133 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidCloudProfile(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'name',
+          'deviceModel',
+          'selectedIds',
+          'customPackages',
+          'savedThemes',
+          'systemSnapshots',
+          'perAppRules',
+          'completedAdSteps',
+          'chargeLimit80',
+          'autoBackupBeforeUninstall',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'name',
+          'deviceModel',
+          'selectedIds',
+          'customPackages',
+          'savedThemes',
+          'systemSnapshots',
+          'perAppRules',
+          'completedAdSteps',
+          'chargeLimit80',
+          'autoBackupBeforeUninstall',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.ownerId == request.auth.uid
+        && data.name is string
+        && data.name.size() >= 1
+        && data.name.size() <= 80
+        && data.deviceModel is string
+        && data.deviceModel in ['4g', '5g', 'universal']
+        && data.selectedIds is list
+        && data.selectedIds.size() <= 500
+        && (data.selectedIds.size() == 0 || data.selectedIds[0] is string)
+        && data.customPackages is list
+        && data.customPackages.size() <= 100
+        && (data.customPackages.size() == 0 || data.customPackages[0] is map)
+        && data.savedThemes is list
+        && data.savedThemes.size() <= 20
+        && (data.savedThemes.size() == 0 || data.savedThemes[0] is map)
+        && data.systemSnapshots is list
+        && data.systemSnapshots.size() <= 12
+        && (data.systemSnapshots.size() == 0 || data.systemSnapshots[0] is map)
+        && data.perAppRules is list
+        && data.perAppRules.size() <= 60
+        && (data.perAppRules.size() == 0 || data.perAppRules[0] is map)
+        && data.completedAdSteps is list
+        && data.completedAdSteps.size() <= 50
+        && (data.completedAdSteps.size() == 0 || data.completedAdSteps[0] is string)
+        && data.chargeLimit80 is bool
+        && data.autoBackupBeforeUninstall is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /cloudProfiles/{profileId} {
+      allow get: if isSignedIn()
+        && isValidId(profileId)
+        && existing().ownerId == request.auth.uid;
+
+      allow list: if isSignedIn()
+        && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedEmail()
+        && isValidId(profileId)
+        && isValidCloudProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedEmail()
+        && isValidId(profileId)
+        && isValidCloudProfile(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'deviceModel',
+          'selectedIds',
+          'customPackages',
+          'savedThemes',
+          'systemSnapshots',
+          'perAppRules',
+          'completedAdSteps',
+          'chargeLimit80',
+          'autoBackupBeforeUninstall',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedEmail()
+        && isValidId(profileId)
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}

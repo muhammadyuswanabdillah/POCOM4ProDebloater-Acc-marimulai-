@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import {
   Archive,
+  Cloud,
   Download,
   RotateCcw,
   Trash2,
@@ -23,7 +24,47 @@ import {
 } from './FileTransferPanel';
 import { useProcessNotification } from './ProcessNotificationContext';
 import { SelectionCounterBadge } from './TelemetryMotionPrimitives';
-import { DeviceModel } from '../data/pocoPackages';
+import { DeviceModel, PocoPackage } from '../data/pocoPackages';
+import { CloudProfileRecord } from '../utils/cloudProfileSync';
+import { CloudProfileSyncCard } from './CloudProfileSyncCard';
+import {
+  CloudProfileSyncModal,
+  CloudRestoreScope,
+} from './CloudProfileSyncModal';
+
+class CloudSyncErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+  static getDerivedStateFromError(error: unknown) {
+    return {
+      hasError: true,
+      message: error instanceof Error ? error.message : 'Terjadi kesalahan Cloud Sync.',
+    };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="p-4 rounded-xl border border-rose-500/40 bg-rose-500/10 text-xs text-rose-200 space-y-2">
+          <div className="font-semibold">Sinkronisasi Cloud mengalami gangguan:</div>
+          <div className="font-mono text-[11px] break-all">{this.state.message}</div>
+          <button
+            type="button"
+            onClick={() => this.setState({ hasError: false, message: '' })}
+            className="px-3 py-1 rounded bg-rose-500/20 border border-rose-400/40 text-rose-100 hover:bg-rose-500/30 cursor-pointer"
+          >
+            Muat Ulang Panel Cloud Sync
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 import {
   ApkBackupRecord,
   AppDataBackupRecord,
@@ -67,6 +108,13 @@ interface BackupRestoreViewProps {
   onImportProfileJson: (file: File) => Promise<boolean>;
   customPackagesCount: number;
   completedAdStepsCount: number;
+  customPackages?: PocoPackage[];
+  completedAdSteps?: string[];
+  autoBackupBeforeUninstall?: boolean;
+  onApplyCloudProfile?: (
+    profile: CloudProfileRecord,
+    scope?: CloudRestoreScope
+  ) => void;
   // File transfer props
   currentSdcardPath: string;
   sdCardEntries: DeviceFileEntry[] | null;
@@ -111,6 +159,10 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
   onImportProfileJson,
   customPackagesCount,
   completedAdStepsCount,
+  customPackages = [],
+  completedAdSteps = [],
+  autoBackupBeforeUninstall = true,
+  onApplyCloudProfile,
   currentSdcardPath,
   sdCardEntries,
   quickFolderSizes,
@@ -128,6 +180,7 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
 }) => {
   const { notifyQuickProcess, confirmAction } = useProcessNotification();
   const [subTab, setSubTab] = useState<VaultSubTab>('apk');
+  const [isCloudModalOpen, setIsCloudModalOpen] = useState(false);
   const apkInputRef = useRef<HTMLInputElement | null>(null);
   const tarInputRef = useRef<HTMLInputElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
@@ -314,13 +367,25 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
     <div className="space-y-6">
       <section className="bg-[#12161F] border border-slate-800/90 rounded-xl p-5 sm:p-6">
         <div className="flex flex-col gap-4 pb-5 border-b border-slate-800/80">
-          <div>
-            <h1 className="text-xl sm:text-2xl font-display font-bold text-slate-50">
-              Pusat Backup, Transfer File &amp; Pemulihan Lokal
-            </h1>
-            <p className="text-sm text-slate-300 mt-1 max-w-3xl">
-              Cadangkan file instalasi (<code className="font-mono text-amber-300">.apk</code>), folder data aplikasi (<code className="font-mono text-amber-300">/sdcard/Android/data</code>), foto/dokumen memori HP ke PC atau perangkat lain, serta konfigurasi profil debloat Anda.
-            </p>
+          <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3">
+            <div>
+              <h1 className="text-xl sm:text-2xl font-display font-bold text-slate-50">
+                Pusat Backup, Transfer File &amp; Pemulihan Lokal
+              </h1>
+              <p className="text-sm text-slate-300 mt-1 max-w-3xl">
+                Cadangkan file instalasi (<code className="font-mono text-amber-300">.apk</code>), folder data aplikasi (<code className="font-mono text-amber-300">/sdcard/Android/data</code>), foto/dokumen memori HP ke PC atau perangkat lain, serta konfigurasi profil debloat Anda.
+              </p>
+            </div>
+            {onApplyCloudProfile && (
+              <button
+                type="button"
+                onClick={() => setIsCloudModalOpen(true)}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-sky-400 text-slate-950 hover:bg-sky-300 transition-colors cursor-pointer whitespace-nowrap self-start shrink-0"
+              >
+                <Cloud className="w-4 h-4 shrink-0" />
+                <span>Sinkronisasi Cloud</span>
+              </button>
+            )}
           </div>
 
           <div className="flex flex-wrap gap-1 p-1 bg-[#0B0E15] border border-slate-800 rounded-lg self-start">
@@ -401,8 +466,8 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
                   : 'text-slate-400 hover:text-slate-100'
               }`}
             >
-              <FileJson className="w-3.5 h-3.5 shrink-0" />
-              <span>Profil JSON</span>
+              <Cloud className="w-3.5 h-3.5 shrink-0" />
+              <span>Profil &amp; Cloud Sync</span>
             </button>
           </div>
         </div>
@@ -864,6 +929,20 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
 
           return (
             <div className="pt-5 space-y-5">
+              {/* Cloud Profile Sync (Firebase Auth + Firestore) */}
+              {onApplyCloudProfile && (
+                <CloudSyncErrorBoundary>
+                  <CloudProfileSyncCard
+                    model={model}
+                    selectedIds={selectedIds}
+                    customPackages={customPackages}
+                    completedAdSteps={completedAdSteps}
+                    autoBackupBeforeUninstall={autoBackupBeforeUninstall}
+                    onApplyCloudProfile={onApplyCloudProfile}
+                  />
+                </CloudSyncErrorBoundary>
+              )}
+
               {/* Summary Inventory Strip */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="rounded-xl border border-slate-800 bg-[#0D1018] p-3.5">
@@ -1415,6 +1494,21 @@ export const BackupRestoreView: React.FC<BackupRestoreViewProps> = ({
           </div>
         </div>
       </section>
+
+      {onApplyCloudProfile && (
+        <CloudSyncErrorBoundary>
+          <CloudProfileSyncModal
+            isOpen={isCloudModalOpen}
+            onClose={() => setIsCloudModalOpen(false)}
+            model={model}
+            selectedIds={selectedIds}
+            customPackages={customPackages}
+            completedAdSteps={completedAdSteps}
+            autoBackupBeforeUninstall={autoBackupBeforeUninstall}
+            onApplyCloudProfile={onApplyCloudProfile}
+          />
+        </CloudSyncErrorBoundary>
+      )}
     </div>
   );
 };

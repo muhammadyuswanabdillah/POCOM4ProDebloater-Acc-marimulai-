@@ -216,6 +216,14 @@ export const CustomRomAndThemePanel: React.FC<CustomRomAndThemePanelProps> = ({
     loadSavedCustomThemes()
   );
 
+  useEffect(() => {
+    const syncThemes = () => {
+      setSavedThemes(loadSavedCustomThemes());
+    };
+    window.addEventListener('poco:themes-updated', syncThemes);
+    return () => window.removeEventListener('poco:themes-updated', syncThemes);
+  }, []);
+
   // Local custom wallpaper photos (Homescreen + optional Lockscreen)
   const [customPhotoUrl, setCustomPhotoUrl] = useState<string | null>(null);
   const [customPhotoName, setCustomPhotoName] = useState<string | null>(null);

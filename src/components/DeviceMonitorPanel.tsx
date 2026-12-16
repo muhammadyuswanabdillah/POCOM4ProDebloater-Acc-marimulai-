@@ -699,148 +699,301 @@ export const DeviceMonitorPanel: React.FC<DeviceMonitorPanelProps> = ({
             })()}
 
             {/* RAM */}
-            <motion.div
-              initial={{ opacity: 0, y: 12, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              transition={{
-                type: 'spring',
-                stiffness: 340,
-                damping: 26,
-                mass: 0.85,
-                delay: 0.04,
-              }}
-              whileHover={{
-                y: -3,
-                scale: 1.012,
-                transition: { type: 'spring', stiffness: 420, damping: 26 },
-              }}
-              whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
-              className="group relative overflow-hidden p-4 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-2 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-amber-400/50 hover:bg-[#0E131C] hover:shadow-[0_12px_28px_-12px_rgba(245,158,11,0.22)]"
-            >
-              <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-amber-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-              <div className="flex items-center justify-between text-xs text-slate-400">
-                <span className="inline-flex items-center gap-1.5">
-                  <PulsingIndicatorDot
-                    accent="amber"
-                    pulse={isLiveHealth}
-                    speed="normal"
-                  />
-                  <Cpu className="w-3.5 h-3.5 text-amber-400 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3" />
-                  <span>RAM Fisik</span>
-                </span>
-                <TelemetryStatBadge
-                  accent={ramPct >= 85 ? 'red' : 'amber'}
-                  pulse={isLiveHealth || ramPct >= 80}
-                  pulseSpeed={ramPct >= 85 ? 'fast' : 'normal'}
-                  entranceDelay={0.07}
-                  className="font-mono"
+            {(() => {
+              const isRamHigh = ramPct >= 85;
+              const isRamPulseActive = isLiveHealth || ramPct >= 80;
+              return (
+                <motion.div
+                  initial={
+                    shouldReduceMotion
+                      ? false
+                      : { opacity: 0, y: 14, scale: 0.97 }
+                  }
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={{
+                    type: 'spring',
+                    stiffness: 340,
+                    damping: 25,
+                    mass: 0.85,
+                    delay: 0.05,
+                  }}
+                  whileHover={
+                    shouldReduceMotion
+                      ? undefined
+                      : {
+                          y: -3,
+                          scale: 1.012,
+                          transition: {
+                            type: 'spring',
+                            stiffness: 420,
+                            damping: 26,
+                          },
+                        }
+                  }
+                  whileTap={
+                    shouldReduceMotion
+                      ? undefined
+                      : { scale: 0.992, transition: { duration: 0.1 } }
+                  }
+                  className={`group relative overflow-hidden p-4 rounded-lg bg-[#0B0E15] border space-y-2.5 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:bg-[#0E131C] ${
+                    isRamHigh
+                      ? 'border-red-500/55 shadow-[0_0_24px_-12px_rgba(248,113,113,0.4)] hover:border-red-400/75 hover:shadow-[0_12px_28px_-12px_rgba(248,113,113,0.3)]'
+                      : isLiveHealth
+                      ? 'border-amber-400/40 shadow-[0_0_22px_-12px_rgba(245,158,11,0.32)] hover:border-amber-400/60 hover:shadow-[0_12px_28px_-12px_rgba(245,158,11,0.28)]'
+                      : 'border-slate-800 hover:border-amber-400/50 hover:shadow-[0_12px_28px_-12px_rgba(245,158,11,0.22)]'
+                  }`}
                 >
-                  <NumberTicker
-                    value={ramPct}
-                    decimals={0}
-                    suffix="% terpakai"
-                  />
-                </TelemetryStatBadge>
-              </div>
-              <div className="text-2xl font-display font-bold text-slate-50 tabular-nums transition-colors duration-200 group-hover:text-white flex items-baseline gap-1.5">
-                <NumberTicker
-                  value={metrics.memAvailableMb}
-                  decimals={0}
-                  suffix=" MB"
-                  highlightOnChange
-                />
-                <span className="text-xs font-normal text-slate-400">bebas</span>
-              </div>
-              <SpringProgressBar
-                percent={ramPct}
-                trackClassName="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden"
-                barClassName="h-full bg-amber-400 rounded-full group-hover:bg-amber-300 transition-colors duration-200"
-              />
-              <div className="text-[11px] font-mono text-slate-400 tabular-nums flex flex-wrap items-center gap-x-1">
-                <span className="font-sans">Total:</span>
-                <NumberTicker
-                  value={metrics.memTotalMb}
-                  decimals={0}
-                  suffix=" MB"
-                />
-                {metrics.swapTotalMb > 0 ? (
-                  <span className="inline-flex items-center gap-1">
-                    <span>·</span>
-                    <span className="font-sans">Swap/Ekstensi:</span>
+                  {isRamPulseActive && !shouldReduceMotion && (
+                    <>
+                      <motion.div
+                        aria-hidden="true"
+                        animate={{ opacity: [0.25, 0.85, 0.25] }}
+                        transition={{
+                          duration: isRamHigh ? 1.5 : 2.3,
+                          repeat: Infinity,
+                          ease: 'easeInOut',
+                        }}
+                        className={`pointer-events-none absolute inset-x-0 top-0 h-[1.5px] bg-gradient-to-r from-transparent ${
+                          isRamHigh ? 'via-red-400/80' : 'via-amber-400/80'
+                        } to-transparent`}
+                      />
+                      <motion.div
+                        aria-hidden="true"
+                        animate={{
+                          opacity: [0.06, 0.18, 0.06],
+                          scale: [0.96, 1.04, 0.96],
+                        }}
+                        transition={{
+                          duration: isRamHigh ? 1.8 : 2.8,
+                          repeat: Infinity,
+                          ease: 'easeInOut',
+                        }}
+                        className={`pointer-events-none absolute -top-10 -right-8 w-28 h-28 rounded-full blur-2xl ${
+                          isRamHigh ? 'bg-red-500/20' : 'bg-amber-400/20'
+                        }`}
+                      />
+                    </>
+                  )}
+                  <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-amber-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+                  <div className="relative flex items-center justify-between text-xs text-slate-400">
+                    <span className="inline-flex items-center gap-1.5">
+                      <PulsingIndicatorDot
+                        accent={isRamHigh ? 'red' : 'amber'}
+                        pulse={isRamPulseActive}
+                        speed={isRamHigh ? 'fast' : 'normal'}
+                      />
+                      <Cpu
+                        className={`w-3.5 h-3.5 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3 ${
+                          isRamHigh ? 'text-red-400' : 'text-amber-400'
+                        }`}
+                      />
+                      <span>RAM Fisik</span>
+                    </span>
+                    <TelemetryStatBadge
+                      accent={isRamHigh ? 'red' : 'amber'}
+                      pulse={isRamPulseActive}
+                      pulseSpeed={isRamHigh ? 'fast' : 'normal'}
+                      entranceDelay={0.07}
+                      className="font-mono"
+                    >
+                      <NumberTicker
+                        value={ramPct}
+                        decimals={0}
+                        suffix="% terpakai"
+                      />
+                    </TelemetryStatBadge>
+                  </div>
+                  <div className="relative text-2xl font-display font-bold text-slate-50 tabular-nums transition-colors duration-200 group-hover:text-white flex items-baseline gap-1.5">
                     <NumberTicker
-                      value={metrics.swapTotalMb}
+                      value={metrics.memAvailableMb}
+                      decimals={0}
+                      suffix=" MB"
+                      highlightOnChange
+                    />
+                    <span className="text-xs font-normal text-slate-400">
+                      bebas
+                    </span>
+                  </div>
+                  <SpringProgressBar
+                    percent={ramPct}
+                    delay={0.12}
+                    livePulse
+                    pulseSpeed={
+                      isRamHigh ? 'fast' : isLiveHealth ? 'normal' : 'slow'
+                    }
+                    pulseAccent={isRamHigh ? 'red' : 'amber'}
+                    pulseTriggerKey={healthSampleTick}
+                    trackClassName="w-full h-2 rounded-full bg-slate-900/95 border border-slate-800/80 overflow-hidden"
+                    barClassName={`h-full rounded-full transition-colors duration-200 ${
+                      isRamHigh
+                        ? 'bg-gradient-to-r from-red-500 to-rose-400'
+                        : 'bg-gradient-to-r from-amber-500 to-amber-300 group-hover:from-amber-400 group-hover:to-amber-200'
+                    }`}
+                  />
+                  <div className="relative text-[11px] font-mono text-slate-400 tabular-nums flex flex-wrap items-center gap-x-1">
+                    <span className="font-sans">Total:</span>
+                    <NumberTicker
+                      value={metrics.memTotalMb}
                       decimals={0}
                       suffix=" MB"
                     />
-                  </span>
-                ) : (
-                  <span className="font-sans">· Swap Nonaktif</span>
-                )}
-              </div>
-            </motion.div>
+                    {metrics.swapTotalMb > 0 ? (
+                      <span className="inline-flex items-center gap-1">
+                        <span>·</span>
+                        <span className="font-sans">Swap/Ekstensi:</span>
+                        <NumberTicker
+                          value={metrics.swapTotalMb}
+                          decimals={0}
+                          suffix=" MB"
+                        />
+                      </span>
+                    ) : (
+                      <span className="font-sans">· Swap Nonaktif</span>
+                    )}
+                  </div>
+                </motion.div>
+              );
+            })()}
 
             {/* Storage */}
-            <motion.div
-              initial={{ opacity: 0, y: 12, scale: 0.98 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              transition={{
-                type: 'spring',
-                stiffness: 340,
-                damping: 26,
-                mass: 0.85,
-                delay: 0.08,
-              }}
-              whileHover={{
-                y: -3,
-                scale: 1.012,
-                transition: { type: 'spring', stiffness: 420, damping: 26 },
-              }}
-              whileTap={{ scale: 0.992, transition: { duration: 0.1 } }}
-              className="group relative overflow-hidden p-4 rounded-lg bg-[#0B0E15] border border-slate-800 space-y-2 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:border-sky-400/50 hover:bg-[#0E131C] hover:shadow-[0_12px_28px_-12px_rgba(56,189,248,0.22)]"
-            >
-              <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-sky-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-              <div className="flex items-center justify-between text-xs text-slate-400">
-                <span className="inline-flex items-center gap-1.5">
-                  <PulsingIndicatorDot
-                    accent="sky"
-                    pulse={isLiveHealth}
-                    speed="slow"
-                  />
-                  <HardDrive className="w-3.5 h-3.5 text-sky-400 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3" />
-                  <span>Penyimpanan (/data)</span>
-                </span>
-                <TelemetryStatBadge
-                  accent={storagePct >= 90 ? 'red' : 'sky'}
-                  pulse={isLiveHealth}
-                  pulseSpeed="slow"
-                  entranceDelay={0.11}
-                  className="font-mono"
+            {(() => {
+              const isStorageHigh = storagePct >= 90;
+              const isStoragePulseActive = isLiveHealth || storagePct >= 85;
+              return (
+                <motion.div
+                  initial={
+                    shouldReduceMotion
+                      ? false
+                      : { opacity: 0, y: 14, scale: 0.97 }
+                  }
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  transition={{
+                    type: 'spring',
+                    stiffness: 340,
+                    damping: 25,
+                    mass: 0.85,
+                    delay: 0.1,
+                  }}
+                  whileHover={
+                    shouldReduceMotion
+                      ? undefined
+                      : {
+                          y: -3,
+                          scale: 1.012,
+                          transition: {
+                            type: 'spring',
+                            stiffness: 420,
+                            damping: 26,
+                          },
+                        }
+                  }
+                  whileTap={
+                    shouldReduceMotion
+                      ? undefined
+                      : { scale: 0.992, transition: { duration: 0.1 } }
+                  }
+                  className={`group relative overflow-hidden p-4 rounded-lg bg-[#0B0E15] border space-y-2.5 transition-[border-color,box-shadow,background-color] duration-250 ease-out hover:bg-[#0E131C] ${
+                    isStorageHigh
+                      ? 'border-red-500/55 shadow-[0_0_24px_-12px_rgba(248,113,113,0.4)] hover:border-red-400/75 hover:shadow-[0_12px_28px_-12px_rgba(248,113,113,0.3)]'
+                      : isLiveHealth
+                      ? 'border-sky-400/40 shadow-[0_0_22px_-12px_rgba(56,189,248,0.32)] hover:border-sky-400/60 hover:shadow-[0_12px_28px_-12px_rgba(56,189,248,0.28)]'
+                      : 'border-slate-800 hover:border-sky-400/50 hover:shadow-[0_12px_28px_-12px_rgba(56,189,248,0.22)]'
+                  }`}
                 >
-                  <SpringAnimatedNumber
-                    value={storagePct}
-                    decimals={0}
-                    suffix="% terisi"
+                  {isStoragePulseActive && !shouldReduceMotion && (
+                    <>
+                      <motion.div
+                        aria-hidden="true"
+                        animate={{ opacity: [0.22, 0.82, 0.22] }}
+                        transition={{
+                          duration: isStorageHigh ? 1.5 : 2.6,
+                          repeat: Infinity,
+                          ease: 'easeInOut',
+                        }}
+                        className={`pointer-events-none absolute inset-x-0 top-0 h-[1.5px] bg-gradient-to-r from-transparent ${
+                          isStorageHigh ? 'via-red-400/80' : 'via-sky-400/80'
+                        } to-transparent`}
+                      />
+                      <motion.div
+                        aria-hidden="true"
+                        animate={{
+                          opacity: [0.06, 0.16, 0.06],
+                          scale: [0.96, 1.04, 0.96],
+                        }}
+                        transition={{
+                          duration: isStorageHigh ? 1.8 : 3.0,
+                          repeat: Infinity,
+                          ease: 'easeInOut',
+                        }}
+                        className={`pointer-events-none absolute -top-10 -right-8 w-28 h-28 rounded-full blur-2xl ${
+                          isStorageHigh ? 'bg-red-500/20' : 'bg-sky-400/20'
+                        }`}
+                      />
+                    </>
+                  )}
+                  <div className="pointer-events-none absolute inset-x-0 top-0 h-[1px] bg-gradient-to-r from-transparent via-sky-400/75 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+                  <div className="relative flex items-center justify-between text-xs text-slate-400">
+                    <span className="inline-flex items-center gap-1.5">
+                      <PulsingIndicatorDot
+                        accent={isStorageHigh ? 'red' : 'sky'}
+                        pulse={isStoragePulseActive}
+                        speed={isStorageHigh ? 'fast' : 'slow'}
+                      />
+                      <HardDrive
+                        className={`w-3.5 h-3.5 transition-transform duration-200 ease-out group-hover:scale-110 group-hover:-rotate-3 ${
+                          isStorageHigh ? 'text-red-400' : 'text-sky-400'
+                        }`}
+                      />
+                      <span>Penyimpanan (/data)</span>
+                    </span>
+                    <TelemetryStatBadge
+                      accent={isStorageHigh ? 'red' : 'sky'}
+                      pulse={isStoragePulseActive}
+                      pulseSpeed={isStorageHigh ? 'fast' : 'slow'}
+                      entranceDelay={0.11}
+                      className="font-mono"
+                    >
+                      <SpringAnimatedNumber
+                        value={storagePct}
+                        decimals={0}
+                        suffix="% terisi"
+                      />
+                    </TelemetryStatBadge>
+                  </div>
+                  <div className="relative text-2xl font-display font-bold text-slate-50 tabular-nums transition-colors duration-200 group-hover:text-white flex items-baseline gap-1.5">
+                    <NumberTicker
+                      value={metrics.storageFreeGb}
+                      decimals={1}
+                      suffix=" GB"
+                      highlightOnChange
+                    />
+                    <span className="text-xs font-normal text-slate-400">
+                      kosong
+                    </span>
+                  </div>
+                  <SpringProgressBar
+                    percent={storagePct}
+                    delay={0.18}
+                    livePulse
+                    pulseSpeed={
+                      isStorageHigh ? 'fast' : isLiveHealth ? 'normal' : 'slow'
+                    }
+                    pulseAccent={isStorageHigh ? 'red' : 'sky'}
+                    pulseTriggerKey={healthSampleTick}
+                    trackClassName="w-full h-2 rounded-full bg-slate-900/95 border border-slate-800/80 overflow-hidden"
+                    barClassName={`h-full rounded-full transition-colors duration-200 ${
+                      isStorageHigh
+                        ? 'bg-gradient-to-r from-red-500 to-rose-400'
+                        : 'bg-gradient-to-r from-sky-500 to-cyan-300 group-hover:from-sky-400 group-hover:to-cyan-200'
+                    }`}
                   />
-                </TelemetryStatBadge>
-              </div>
-              <div className="text-2xl font-display font-bold text-slate-50 tabular-nums transition-colors duration-200 group-hover:text-white">
-                <SpringAnimatedNumber
-                  value={metrics.storageFreeGb}
-                  decimals={1}
-                  suffix=" GB"
-                />{' '}
-                <span className="text-xs font-normal text-slate-400">kosong</span>
-              </div>
-              <SpringProgressBar
-                percent={storagePct}
-                trackClassName="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden"
-                barClassName="h-full bg-sky-400 rounded-full group-hover:bg-sky-300 transition-colors duration-200"
-              />
-              <div className="text-[11px] text-slate-400 tabular-nums">
-                Terpakai {storageUsedGb.toFixed(1)} GB dari{' '}
-                {metrics.storageTotalGb.toFixed(1)} GB
-              </div>
-            </motion.div>
+                  <div className="relative text-[11px] text-slate-400 tabular-nums">
+                    Terpakai {storageUsedGb.toFixed(1)} GB dari{' '}
+                    {metrics.storageTotalGb.toFixed(1)} GB
+                  </div>
+                </motion.div>
+              );
+            })()}
           </div>
         )}
       </div>

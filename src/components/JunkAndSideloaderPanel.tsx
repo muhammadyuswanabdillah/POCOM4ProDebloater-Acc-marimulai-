@@ -11,9 +11,15 @@ import {
   HardDrive,
   FolderX,
   Layers,
+  PackagePlus,
+  X,
 } from 'lucide-react';
 import { CLEAN_REPLACEMENT_APPS } from '../data/pocoPackages';
 import { formatBytes } from '../utils/apkBackupDb';
+import {
+  ParsedApkBundleItem,
+  parseDroppedOrSelectedApkFiles,
+} from '../utils/splitApkParser';
 import { LargeSdcardFile } from '../utils/webAdb';
 import {
   downloadTextFile,
@@ -47,6 +53,9 @@ interface JunkAndSideloaderPanelProps {
   onBatchInstallApks: (files: FileList) => Promise<
     Array<{ filename: string; ok: boolean; message: string }>
   >;
+  onBatchInstallApkBundles?: (bundles: ParsedApkBundleItem[]) => Promise<
+    Array<{ filename: string; ok: boolean; message: string }>
+  >;
 }
 
 export const JunkAndSideloaderPanel: React.FC<JunkAndSideloaderPanelProps> = ({
@@ -65,11 +74,16 @@ export const JunkAndSideloaderPanel: React.FC<JunkAndSideloaderPanelProps> = ({
   onScanEmptyFolders,
   onDeleteEmptyFolders,
   onBatchInstallApks,
+  onBatchInstallApkBundles,
 }) => {
   const { notifyQuickProcess, confirmAction } = useProcessNotification();
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
   const [minLargeMb, setMinLargeMb] = useState<number>(50);
   const apkInputRef = useRef<HTMLInputElement | null>(null);
+  const [isDraggingApk, setIsDraggingApk] = useState(false);
+  const [isParsingBundles, setIsParsingBundles] = useState(false);
+  const [queuedBundles, setQueuedBundles] = useState<ParsedApkBundleItem[]>([]);
+  const [bundleWarnings, setBundleWarnings] = useState<string[]>([]);
   const [installResults, setInstallResults] = useState<
     Array<{ filename: string; ok: boolean; message: string }>
   >([]);
@@ -99,14 +113,79 @@ export const JunkAndSideloaderPanel: React.FC<JunkAndSideloaderPanelProps> = ({
     );
   };
 
+  const enqueueIncomingFiles = async (files: FileList | File[]) => {
+    const arr = Array.from(files);
+    if (arr.length === 0) return;
+    setIsParsingBundles(true);
+    setBundleWarnings([]);
+    try {
+      const { items, warnings } = await parseDroppedOrSelectedApkFiles(arr);
+      if (warnings.length > 0) {
+        setBundleWarnings(warnings);
+      }
+      if (items.length > 0) {
+        setQueuedBundles((prev) => {
+          const map = new Map<string, ParsedApkBundleItem>();
+          for (const existing of prev) {
+            map.set(existing.bundleName, existing);
+          }
+          for (const next of items) {
+            map.set(next.bundleName, next);
+          }
+          return Array.from(map.values()).slice(0, 20);
+        });
+      }
+    } finally {
+      setIsParsingBundles(false);
+    }
+  };
+
   const handleFilesSelected = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
-    const results = await onBatchInstallApks(files);
-    setInstallResults(results);
+    await enqueueIncomingFiles(files);
     e.target.value = '';
+  };
+
+  const handleDropApkFiles = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDraggingApk(false);
+    if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+      await enqueueIncomingFiles(e.dataTransfer.files);
+    }
+  };
+
+  const handleInstallQueuedBundles = async () => {
+    if (!isUsbConnected || isExecuting || queuedBundles.length === 0) return;
+    if (onBatchInstallApkBundles) {
+      const results = await onBatchInstallApkBundles(queuedBundles);
+      setInstallResults(results);
+      const failedNames = new Set(
+        results.filter((r) => !r.ok).map((r) => r.filename)
+      );
+      setQueuedBundles((prev) =>
+        prev.filter((item) => failedNames.has(item.bundleName))
+      );
+      return;
+    }
+
+    // Legacy fallback for single .apk FileList if bundle handler isn't provided
+    const dt = new DataTransfer();
+    queuedBundles.forEach((b) => {
+      const split = b.splits[0];
+      if (split) {
+        dt.items.add(
+          new File([new Uint8Array(split.data)], split.filename, {
+            type: 'application/vnd.android.package-archive',
+          })
+        );
+      }
+    });
+    const results = await onBatchInstallApks(dt.files);
+    setInstallResults(results);
   };
 
   const handleDownloadJunkScript = async (format: 'bat' | 'sh') => {
@@ -435,38 +514,35 @@ export const JunkAndSideloaderPanel: React.FC<JunkAndSideloaderPanelProps> = ({
         )}
       </div>
 
-      {/* Section 2: Clean Replacement Apps + Batch APK Sideloader */}
+      {/* Section 2: Clean Replacement Apps + Batch Drag-and-Drop APK / Split-APK Sideloader */}
       <div className="border border-slate-800 bg-[#0D1018] rounded-xl p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-3 border-b border-slate-800/80">
           <div>
             <h2 className="text-base font-semibold text-slate-100 flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-amber-400" />
-              <span>Pengganti Aplikasi Bebas Iklan &amp; Batch APK Sideloader</span>
+              <span>
+                Batch Drag-and-Drop APK &amp; Split-APKs (.apkm / .xapk / .apks)
+              </span>
             </h2>
             <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-              Setelah menghapus browser, pemutar media, atau pembersih bawaan penuh iklan, gunakan alternatif ringan di bawah, atau instal beberapa file <code className="font-mono text-amber-300">.apk</code> sekaligus dari komputer ke HP Android lewat WebUSB.
+              Seret dan lepas banyak file <code className="font-mono text-amber-300">.apk</code> maupun bundel Split-APK (<code className="font-mono text-amber-300">.apkm</code>, <code className="font-mono text-amber-300">.xapk</code>, <code className="font-mono text-amber-300">.apks</code>) langsung dari komputer untuk diekstrak di browser lalu dipasang ke HP lewat sesi <code className="font-mono text-slate-300">pm install-create</code> WebUSB.
             </p>
           </div>
 
-          <div className="shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              disabled={!isUsbConnected || isExecuting}
+              disabled={isExecuting || isParsingBundles}
               onClick={() => apkInputRef.current?.click()}
-              title={
-                isUsbConnected
-                  ? 'Pilih satu atau lebih file .apk dari komputer untuk diinstal ke HP'
-                  : 'Hubungkan USB untuk menginstal file .apk langsung dari komputer'
-              }
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-700 bg-[#0B0E15] text-slate-100 hover:border-amber-400/70 transition-colors disabled:opacity-45 cursor-pointer whitespace-nowrap"
             >
-              <Upload className="w-3.5 h-3.5" />
-              <span>Instal Massal File .APK</span>
+              <Upload className="w-3.5 h-3.5 text-amber-400" />
+              <span>Pilih File (.apk/.apkm/.xapk)</span>
             </button>
             <input
               ref={apkInputRef}
               type="file"
-              accept=".apk"
+              accept=".apk,.apkm,.xapk,.apks"
               multiple
               onChange={handleFilesSelected}
               className="hidden"
@@ -474,10 +550,151 @@ export const JunkAndSideloaderPanel: React.FC<JunkAndSideloaderPanelProps> = ({
           </div>
         </div>
 
+        {/* Interactive Drag-and-Drop Zone */}
+        <div
+          onDragEnter={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setIsDraggingApk(true);
+          }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!isDraggingApk) setIsDraggingApk(true);
+          }}
+          onDragLeave={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setIsDraggingApk(false);
+          }}
+          onDrop={(e) => void handleDropApkFiles(e)}
+          onClick={() => apkInputRef.current?.click()}
+          className={`rounded-xl border-2 border-dashed p-5 text-center transition-colors cursor-pointer ${
+            isDraggingApk
+              ? 'border-amber-400 bg-amber-400/10'
+              : 'border-slate-700/90 bg-[#090B10] hover:border-slate-500'
+          }`}
+        >
+          <div className="flex flex-col items-center gap-1.5">
+            <PackagePlus
+              className={`w-7 h-7 ${
+                isDraggingApk ? 'text-amber-300' : 'text-slate-400'
+              }`}
+            />
+            <div className="text-xs font-semibold text-slate-100">
+              {isParsingBundles
+                ? 'Membongkar arsip Split-APK (.apkm / .xapk)...'
+                : isDraggingApk
+                ? 'Lepaskan file di sini untuk masuk ke antrean instalasi!'
+                : 'Seret & lepas file .APK, .APKM, .XAPK, atau .APKS ke kotak ini'}
+            </div>
+            <div className="text-[11px] text-slate-400">
+              Mendukung multi-file batch, bundel APKMirror (.apkm), dan APKPure (.xapk) hingga 1 GB per bundel.
+            </div>
+          </div>
+        </div>
+
+        {bundleWarnings.length > 0 && (
+          <div className="p-3 rounded-lg border border-amber-500/40 bg-amber-500/10 space-y-1 text-xs text-amber-200">
+            {bundleWarnings.map((w, idx) => (
+              <div key={idx} className="flex items-start gap-2">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
+                <span>{w}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {queuedBundles.length > 0 && (
+          <div className="p-3.5 rounded-xl border border-slate-800 bg-[#0B0E15] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-slate-100 tabular-nums">
+                Antrean Instalasi Siap Pasang ({queuedBundles.length} bundel/APK ·{' '}
+                {formatBytes(
+                  queuedBundles.reduce((sum, b) => sum + b.totalBytes, 0)
+                )}
+                )
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isExecuting}
+                  onClick={() => setQueuedBundles([])}
+                  className="px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-slate-700 text-slate-300 hover:border-slate-500 disabled:opacity-40 cursor-pointer"
+                >
+                  Kosongkan Antrean
+                </button>
+                <button
+                  type="button"
+                  disabled={!isUsbConnected || isExecuting || isParsingBundles}
+                  onClick={() => void handleInstallQueuedBundles()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-amber-400 text-slate-950 hover:bg-amber-300 disabled:opacity-45 cursor-pointer whitespace-nowrap"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>
+                    {isUsbConnected
+                      ? `Instal Semua Antrean (${queuedBundles.length})`
+                      : 'Hubungkan USB untuk Instal'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <div className="divide-y divide-slate-800/80 max-h-56 overflow-y-auto">
+              {queuedBundles.map((bundle) => (
+                <div
+                  key={bundle.id}
+                  className="py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase ${
+                          bundle.kind === 'split-bundle'
+                            ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
+                            : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                        }`}
+                      >
+                        {bundle.kind === 'split-bundle'
+                          ? `Split Bundle (${bundle.splits.length} APK)`
+                          : 'Single APK'}
+                      </span>
+                      <span className="font-mono font-semibold text-slate-100 truncate">
+                        {bundle.bundleName}
+                      </span>
+                      <span className="text-slate-400 tabular-nums">
+                        {formatBytes(bundle.totalBytes)}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-400 font-mono truncate">
+                      {bundle.packageId ? `${bundle.packageId} · ` : ''}
+                      {bundle.splits.map((s) => s.filename).join(', ')}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isExecuting}
+                    onClick={() =>
+                      setQueuedBundles((prev) =>
+                        prev.filter((item) => item.id !== bundle.id)
+                      )
+                    }
+                    className="self-start sm:self-center p-1.5 rounded-md border border-slate-800 text-slate-400 hover:text-rose-400 hover:border-rose-500/40 cursor-pointer shrink-0"
+                    title="Hapus dari antrean"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {installResults.length > 0 && (
           <div className="space-y-1.5 p-3 rounded-lg bg-[#080A0F] border border-slate-800">
             <div className="text-xs font-semibold text-slate-200 mb-1">
-              Hasil Sideload APK:
+              Hasil Sideload APK / Split-APK:
             </div>
             {installResults.map((res, idx) => (
               <div
